@@ -44,6 +44,14 @@ struct WorkspaceSessionRow: View {
         }
         .focusable(false)
         .padding(.leading, 13)
+        .onDrag {
+            WorkspaceSessionDrag(surface: surface, in: model).itemProvider
+        } preview: {
+            Label(title.isEmpty ? "终端" : title, systemImage: icon)
+                .lineLimit(1)
+                .padding(8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+        }
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help([surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.rawValue]
@@ -55,6 +63,16 @@ struct WorkspaceSessionRow: View {
             Button("重命名会话…") {
                 model.selectSession(surface)
                 surface.promptTitle()
+            }
+            if let focused = model.focusedSession {
+                let layout = WorkspaceLayout(id: focused.id)
+                if focused !== surface {
+                    Button("移到当前会话右侧") { layout.apply(.move(entry.id, .right), in: model) }
+                    Button("移到当前会话下方") { layout.apply(.move(entry.id, .below), in: model) }
+                }
+                if entry.location.split != nil {
+                    Button("移到独立标签页") { layout.apply(.detach(entry.id), in: model) }
+                }
             }
             if let project = section.project {
                 Button("新建任务组…") { model.groupRequest = .init(project: project, selected: [entry.id]) }

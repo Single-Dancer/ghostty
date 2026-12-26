@@ -199,6 +199,8 @@ extension Ghostty {
         private(set) var workspaceCheckFailure: String?
         private(set) var workspaceCheckout: WorkspaceCheckout?
         private(set) var workspaceAgent: WorkspaceAgentSession?
+        /// Follows the live pane through transfers and undo without archiving a command.
+        let hasCustomCommand: Bool
         private var overviewModifiers = WorkspaceOverview.Modifiers()
 
         /// Returns the underlying C value for the surface. See "note" on surfaceModel.
@@ -253,6 +255,7 @@ extension Ghostty {
         init(_ app: ghostty_app_t, baseConfig: SurfaceConfiguration? = nil, uuid: UUID? = nil) {
             self.markedText = NSMutableAttributedString()
             self.workspaceSession = baseConfig?.workspaceSession ?? WorkspaceSession()
+            self.hasCustomCommand = baseConfig?.command?.isEmpty == false || baseConfig?.workspaceAgent != nil
 
             // Our initial config always is our application wide config.
             if let appDelegate = NSApplication.shared.delegate as? AppDelegate {

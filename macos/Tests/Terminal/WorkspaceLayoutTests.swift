@@ -1,0 +1,120 @@
+import AppKit
+import Testing
+@testable import Ghostty
+
+@MainActor
+@Suite(
+    // Creating and closing tabs changes the host's key window and undo stack.
+    .serialized,
+    .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate }
+)
+struct WorkspaceLayoutTests {
+    private func makeSurface(in ghostty: Ghostty.App) throws -> Ghostty.SurfaceView {
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession = WorkspaceSession(projectID: UUID(), groupID: UUID())
+        config.workingDirectory = "/dev/null" // Placeholder without a child process.
+        return Ghostty.SurfaceView(try #require(ghostty.app), baseConfig: config)
+    }
+
+    private func makeTab() throws -> TerminalController {
+        let ghostty = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let view = try makeSurface(in: ghostty)
+        let controller = TerminalController(ghostty, withSurfaceTree: .init(view: view))
+        controller.sidebar.setMode(.workspace)
+        let window = try #require(controller.window as? TerminalWindow)
+        window.tabbingIdentifier = UUID().uuidString
+        controller.focusedSurface = view
+        return controller
+    }
+
+    @Test func rejectsStaleTargetsUnrelatedWindowsAndSinglePaneDetachment() throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let other = try makeTab()
+        defer { other.window?.close() }
+        let target = try #require(current.surfaceTree.first)
+        let source = try #require(other.surfaceTree.first)
+        let layout = WorkspaceLayout(id: target.id)
+        let model = current.sidebar
+        #expect(!layout.perform(.move(source.id, .right), in: model))
+        #expect(!layout.perform(.move(target.id, .below), in: model))
+        #expect(!layout.perform(.detach(target.id), in: model))
+        #expect(!layout.perform(.move(UUID(), .right), in: model))
+        #expect(current.surfaceTree.first === target)
+        #expect(other.surfaceTree.first === source)
+    }
+
+    @Test(arguments: [WorkspaceLayout.Position.right, .below])
+    func repositionsExistingSplitWithoutLosingIdentityOrMembership(position: WorkspaceLayout.Position) throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let target = try #require(current.surfaceTree.first)
+        let source = try makeSurface(in: current.ghostty)
+        let session = source.workspaceSession
+        current.surfaceTree = try current.surfaceTree.inserting(view: source, at: target, direction: .left)
+        let layout = WorkspaceLayout(id: target.id)
+        current.focusedSurface = source
+        #expect(!layout.perform(.move(source.id, position), in: current.sidebar))
+        #expect(current.surfaceTree.first === source)
+        current.focusedSurface = target
+        #expect(layout.perform(.move(source.id, position), in: current.sidebar))
+        guard case .split(let split) = current.surfaceTree.root else {
+            Issue.record("Expected two live panes")
+            return
+        }
+        #expect(split.direction == (position == .right ? .horizontal : .vertical))
+        #expect(split.left == .leaf(view: target))
+        #expect(split.right == .leaf(view: source))
+        #expect(source.workspaceSession == session)
+        #expect(TerminalController.controller(owning: source) === current)
+    }
+
+    @Test func dropIgnoresClosedTabsThatStillReferenceTheMovingSurface() throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let original = try makeTab()
+        let source = try #require(original.surfaceTree.first)
+        let target = try #require(current.surfaceTree.first)
+        let operation = TerminalSplitOperation.drop(.init(payload: source, destination: target, zone: .left))
+        original.window?.close()
+        current.performSplitAction(operation)
+        #expect(!current.surfaceTree.contains(source))
+
+        let live = try makeTab()
+        defer { live.window?.close() }
+        let sibling = try #require(live.surfaceTree.first)
+        live.surfaceTree = try live.surfaceTree.inserting(view: source, at: sibling, direction: .right)
+        withExtendedLifetime(original) { current.performSplitAction(operation) }
+        #expect(current.surfaceTree.first === source)
+        #expect(!live.surfaceTree.contains(source))
+        #expect(live.surfaceTree.first === sibling)
+    }
+
+    @Test func detachTransfersOnlyTheSelectedViewIntoTheSameWindowGroup() throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let target = try #require(current.surfaceTree.first)
+        let source = try makeSurface(in: current.ghostty)
+        source.workspaceSession.order = 3
+        let previousFocus = Date(timeIntervalSince1970: 1)
+        source.workspaceSession.lastFocused = previousFocus
+        let session = source.workspaceSession
+        current.surfaceTree = try current.surfaceTree.inserting(view: source, at: target, direction: .right)
+        let layout = WorkspaceLayout(id: target.id)
+        try #require(layout.perform(.detach(source.id), in: current.sidebar))
+        let detached = try #require(TerminalController.controller(owning: source) as? TerminalController)
+        defer { detached.window?.close() }
+        #expect(detached !== current)
+        #expect(current.surfaceTree.first === target)
+        #expect(!current.surfaceTree.contains(source))
+        #expect(detached.surfaceTree.first === source)
+        #expect(detached.sidebar.mode == .workspace)
+        #expect(current.window?.tabGroup?.windows.contains { $0 === detached.window } == true)
+        // AppKit may make the detached tab key synchronously, advancing lastFocused.
+        #expect(source.workspaceSession.projectID == session.projectID)
+        #expect(source.workspaceSession.groupID == session.groupID)
+        #expect(source.workspaceSession.order == session.order)
+        let lastFocused = try #require(source.workspaceSession.lastFocused)
+        #expect(lastFocused >= previousFocus)
+    }
+}

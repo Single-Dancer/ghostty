@@ -258,14 +258,24 @@ class BaseTerminalController: NSWindowController,
             return controller
         }
 
-        if let controller = surface.window?.windowController as? BaseTerminalController,
+        if let window = surface.window, window.contentView != nil,
+           let controller = window.windowController as? BaseTerminalController,
            controller.surfaceTree.contains(surface) {
             return controller
         }
 
         return NSApp.windows
+            .filter { $0.contentView != nil }
             .compactMap { $0.windowController as? BaseTerminalController }
             .first { $0.surfaceTree.contains(surface) }
+    }
+
+    /// Locate a recreated tab by its live views, without accepting partial matches.
+    static func liveOwner(of tree: SplitTree<Ghostty.SurfaceView>) -> BaseTerminalController? {
+        guard let first = tree.first, let owner = controller(owning: first),
+              owner.window?.contentView != nil,
+              owner.surfaceTree.elementsEqual(tree, by: { $0 === $1 }) else { return nil }
+        return owner
     }
 
     private static func updateSurfaceControllers(
@@ -593,6 +603,14 @@ class BaseTerminalController: NSWindowController,
 
     // MARK: Notifications
 
+    /// A closed tab retained across a transfer or undo can still contain
+    /// the same view. Only the current owner may respond to its broadcasts.
+    func ownedSurface(for notification: Notification) -> Ghostty.SurfaceView? {
+        guard let surface = notification.object as? Ghostty.SurfaceView,
+              Self.surfaceControllers.object(forKey: surface) === self else { return nil }
+        return surface
+    }
+
     @objc private func didChangeScreenParametersNotification(_ notification: Notification) {
         // If we have a window that is visible and it is outside the bounds of the
         // screen then we clamp it back to within the screen.
@@ -652,20 +670,17 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyCommandPaletteDidToggle(_ notification: Notification) {
-        guard let surfaceView = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(surfaceView) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         toggleCommandPalette(nil)
     }
 
     @objc private func ghosttyMaximizeDidToggle(_ notification: Notification) {
-        guard let window else { return }
-        guard let surfaceView = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(surfaceView) else { return }
+        guard ownedSurface(for: notification) != nil, let window else { return }
         window.zoom(nil)
     }
 
     @objc private func ghosttyDidCloseSurface(_ notification: Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard let node = surfaceTree.root?.node(view: target) else { return }
         closeSurface(
             node,
@@ -673,9 +688,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyDidNewSplit(_ notification: Notification) {
-        // The target must be within our tree
-        guard let oldView = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.root?.node(view: oldView) != nil else { return }
+        guard let oldView = ownedSurface(for: notification) else { return }
 
         // Notification must contain our base config
         let configAny = notification.userInfo?[Ghostty.Notification.NewSurfaceConfigKey]
@@ -697,19 +710,14 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyDidEqualizeSplits(_ notification: Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-
-        // Check if target surface is in current controller's tree
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
 
         // Equalize the splits
         surfaceTree = surfaceTree.equalized()
     }
 
     @objc private func ghosttyDidFocusSplit(_ notification: Notification) {
-        // The target must be within our tree
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.root?.node(view: target) != nil else { return }
+        guard let target = ownedSurface(for: notification) else { return }
 
         // Get the direction from the notification
         guard let directionAny = notification.userInfo?[Ghostty.Notification.SplitDirectionKey] else { return }
@@ -739,8 +747,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyDidToggleSplitZoom(_ notification: Notification) {
-        // The target must be within our tree
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard let targetNode = surfaceTree.root?.node(view: target) else { return }
 
         // Toggle the zoomed state
@@ -767,8 +774,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyDidResizeSplit(_ notification: Notification) {
-        // The target must be within our tree
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard let targetNode = surfaceTree.root?.node(view: target) else { return }
 
         // Extract direction and amount from notification
@@ -799,8 +805,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttyDidPresentTerminal(_ notification: Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard let target = ownedSurface(for: notification) else { return }
 
         // Bring the window to front and focus the surface.
         window?.makeKeyAndOrderFront(nil)
@@ -815,7 +820,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @objc private func ghosttySurfaceDragEndedNoTarget(_ notification: Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard let targetNode = surfaceTree.root?.node(view: target) else { return }
 
         // If our tree isn't split, then we never create a new window, because
@@ -883,6 +888,11 @@ class BaseTerminalController: NSWindowController,
     // MARK: TerminalViewDelegate
 
     func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
+        bindFocusedSurface(to)
+    }
+
+    /// Moving a pane changes the title source even when no keyboard focus event fires.
+    func bindFocusedSurface(_ to: Ghostty.SurfaceView?) {
         let lastFocusedSurface = focusedSurface
         focusedSurface = to
 
@@ -982,6 +992,9 @@ class BaseTerminalController: NSWindowController,
         destination: Ghostty.SurfaceView,
         zone: TerminalSplitDropZone
     ) {
+        // The asynchronous drag can finish after the destination has closed.
+        guard source !== destination, window?.contentView != nil, surfaceTree.contains(destination) else { return }
+
         // Map drop zone to split direction
         let direction: SplitTree<Ghostty.SurfaceView>.NewDirection = switch zone {
         case .top: .up
@@ -1010,20 +1023,10 @@ class BaseTerminalController: NSWindowController,
             return
         }
 
-        // Source is not in our tree - search other windows
-        var sourceController: BaseTerminalController?
-        var sourceNode: SplitTree<Ghostty.SurfaceView>.Node?
-        for window in NSApp.windows {
-            guard let controller = window.windowController as? BaseTerminalController else { continue }
-            guard controller !== self else { continue }
-            if let node = controller.surfaceTree.root?.node(view: source) {
-                sourceController = controller
-                sourceNode = node
-                break
-            }
-        }
-
-        guard let sourceController, let sourceNode else {
+        // NSApp.windows may still contain a closed tab retained for undo,
+        // whose old tree also references this surface.
+        guard let sourceController = Self.controller(owning: source),
+              sourceController !== self, sourceController.window?.contentView != nil else {
             Ghostty.logger.warning("source surface not found in any window during drop")
             return
         }
@@ -1039,21 +1042,12 @@ class BaseTerminalController: NSWindowController,
             return
         }
 
-        // Treat our undo below as a full group.
-        undoManager?.beginUndoGrouping()
-        undoManager?.setActionName("Move Split")
-        defer {
-            undoManager?.endUndoGrouping()
-        }
-
-        // Remove the node from the source.
-        sourceController.removeSurfaceNode(sourceNode)
-
-        // Add in the surface to our tree
-        replaceSurfaceTree(
-            newTree,
-            moveFocusTo: source,
-            moveFocusFrom: focusedSurface)
+        // Either tab can be recreated by a later undo. Keep both changes in
+        // one action independent of the lifetime of either controller.
+        _ = WorkspaceLayoutTransfer.perform(
+            moving: source, from: sourceController, to: self, result: newTree,
+            foreground: focusedSurface ?? destination
+        )
     }
 
     func performAction(_ action: String, on surfaceView: Ghostty.SurfaceView) {
@@ -1244,6 +1238,7 @@ class BaseTerminalController: NSWindowController,
     func windowWillClose(_ notification: Notification) {
         guard let window else { return }
 
+        Self.updateSurfaceControllers(self, from: surfaceTree, to: .init())
         for surfaceView in surfaceTree {
             cancelPendingClipboardConfirmation(for: surfaceView)
         }

@@ -51,10 +51,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// re-showing a tab/window that was already closed.
     private var pendingInitialPresentation: DispatchWorkItem?
 
-    /// This is set to false by init if the window managed by this controller should not be restorable.
-    /// For example, terminals executing custom scripts are not restorable.
-    private var restorable: Bool = true
-
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private(set) var derivedConfig: DerivedConfig
 
@@ -68,13 +64,6 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
          withSurfaceTree tree: SplitTree<Ghostty.SurfaceView>? = nil,
          parent: NSWindow? = nil
     ) {
-        // The window we manage is not restorable if we've specified a command
-        // to execute. We do this because the restored window is meaningless at the
-        // time of writing this: it'd just restore to a shell in the same directory
-        // as the script. We may want to revisit this behavior when we have scrollback
-        // restoration.
-        self.restorable = (base?.command ?? "") == ""
-
         // Setup our initial derived config based on the current app config
         self.derivedConfig = DerivedConfig(ghostty.config)
 
@@ -173,6 +162,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     override func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
         super.surfaceTreeDidChange(from: from, to: to)
 
+        syncRestoration()
         // Whenever our surface tree changes in any way (new split, close split, etc.)
         // we want to invalidate our state.
         invalidateRestorableState()
@@ -578,7 +568,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if notification.object == nil {
             // Update our derived config
             self.derivedConfig = DerivedConfig(config)
-            syncRestoration(config)
+            syncRestoration()
 
             // If we have no surfaces in our window (is that possible?) then we update
             // our window appearance based on the root config. If we have surfaces, we
@@ -594,13 +584,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         /// ``TerminalController/focusedSurfaceDidChange(to:)``
     }
 
-    /// Updates the loaded window's restoration policy from the app configuration.
-    private func syncRestoration(_ config: Ghostty.Config) {
+    /// Preserve ordinary shells in mixed layouts. A command-only window would
+    /// restore as unrelated empty shells because commands are never archived.
+    private func syncRestoration() {
         guard isWindowLoaded, let window else { return }
-        // Setting all three of these is required for restoration to work.
-        window.isRestorable = restorable && config.windowSaveState != "never"
-        window.restorationClass = TerminalWindowRestoration.self
-        window.identifier = .init(String(describing: TerminalWindowRestoration.self))
+        window.isRestorable = derivedConfig.saveWindowState && surfaceTree.contains { !$0.hasCustomCommand }
     }
 
     /// Update the accessory view of each tab according to the keyboard
@@ -759,11 +747,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 let newController = TerminalController(ghostty, with: undoState)
 
                 if registerRedo {
+                    // Undoing a detach can replace this controller before redo.
+                    // Only close a tab that still owns the entire restored tree.
                     undoManager.registerUndo(
-                        withTarget: newController,
+                        withTarget: ghostty,
                         expiresAfter: newController.undoExpiration
-                    ) { target in
-                        target.closeTabImmediately()
+                    ) { [tree = undoState.surfaceTree] _ in
+                        (TerminalController.liveOwner(of: tree) as? TerminalController)?.closeTabImmediately()
                     }
                 }
             }
@@ -1145,7 +1135,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // use whatever the latest app-level config is.
         let config = ghostty.config
 
-        syncRestoration(config)
+        window.restorationClass = TerminalWindowRestoration.self
+        window.identifier = .init(String(describing: TerminalWindowRestoration.self))
+        syncRestoration()
 
         // If we have only a single surface (no splits) and there is a default size then
         // we should resize to that default size.
@@ -1570,8 +1562,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // MARK: - TerminalViewDelegate
 
     override func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
-        super.focusedSurfaceDidChange(to: to)
+        bindFocusedSurface(to)
         sidebar.recordWorkspaceFocus(to)
+    }
+
+    /// Rebind title, directory and appearance while moving panes. Only a real
+    /// focus event should mark replies read or update workspace recency.
+    override func bindFocusedSurface(_ surface: Ghostty.SurfaceView?) {
+        super.bindFocusedSurface(surface)
 
         // We always cancel our event listener
         surfaceAppearanceCancellables.removeAll()
@@ -1610,7 +1608,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // MARK: - Notifications
 
     @objc private func onMoveTab(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard target == self.focusedSurface else { return }
         guard let window = self.window else { return }
 
@@ -1682,7 +1680,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     @objc private func onGotoTab(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard target == self.focusedSurface else { return }
         guard let window = self.window else { return }
 
@@ -1734,37 +1732,32 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     @objc private func onCloseTab(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         closeTab(self)
     }
 
     @objc private func onCloseOtherTabs(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         closeOtherTabs(self)
     }
 
     @objc private func onCloseTabsOnTheRight(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         closeTabsOnTheRight(self)
     }
 
     @objc private func onCloseWindow(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         closeWindow(self)
     }
 
     @objc private func onResetWindowSize(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
-        guard surfaceTree.contains(target) else { return }
+        guard ownedSurface(for: notification) != nil else { return }
         returnToDefaultSize(nil)
     }
 
     @objc private func onToggleFullscreen(notification: SwiftUI.Notification) {
-        guard let target = notification.object as? Ghostty.SurfaceView else { return }
+        guard let target = ownedSurface(for: notification) else { return }
         guard target == self.focusedSurface else { return }
 
         // Get the fullscreen mode we want to toggle
@@ -1782,6 +1775,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     struct DerivedConfig {
         let backgroundColor: Color
+        let saveWindowState: Bool
         let macosWindowButtons: Ghostty.MacOSWindowButtons
         let macosTitlebarStyle: Ghostty.Config.MacOSTitlebarStyle
         let maximize: Bool
@@ -1790,6 +1784,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         init() {
             self.backgroundColor = Color(NSColor.windowBackgroundColor)
+            self.saveWindowState = true
             self.macosWindowButtons = .visible
             self.macosTitlebarStyle = .default
             self.maximize = false
@@ -1799,6 +1794,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         init(_ config: Ghostty.Config) {
             self.backgroundColor = config.backgroundColor
+            self.saveWindowState = config.windowSaveState != "never"
             self.macosWindowButtons = config.macosWindowButtons
             self.macosTitlebarStyle = config.macosTitlebarStyle
             self.maximize = config.maximize

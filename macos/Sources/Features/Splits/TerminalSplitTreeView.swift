@@ -105,7 +105,7 @@ private struct TerminalSplitLeaf: View {
                 // so it is a proper invalid drop zone.
                 if !isSelfDragging {
                     Color.clear
-                        .onDrop(of: [.ghosttySurfaceId], delegate: SplitDropDelegate(
+                        .onDrop(of: [.ghosttySurfaceId, .ghosttyWorkspaceSession], delegate: SplitDropDelegate(
                             dropState: $dropState,
                             viewSize: geometry.size,
                             destinationSurface: surfaceView,
@@ -142,7 +142,10 @@ private struct TerminalSplitLeaf: View {
         let action: (TerminalSplitOperation) -> Void
 
         func validateDrop(info: DropInfo) -> Bool {
-            info.hasItemsConforming(to: [.ghosttySurfaceId])
+            if info.hasItemsConforming(to: [.ghosttyWorkspaceSession]) {
+                return WorkspaceSessionDrag.canDrop(on: destinationSurface)
+            }
+            return info.hasItemsConforming(to: [.ghosttySurfaceId])
         }
 
         func dropEntered(info: DropInfo) {
@@ -165,6 +168,23 @@ private struct TerminalSplitLeaf: View {
         func performDrop(info: DropInfo) -> Bool {
             let zone = TerminalSplitDropZone.calculate(at: info.location, in: viewSize)
             dropState = .idle
+
+            // A rejected sidebar item must never fall back to an unrestricted native drop.
+            if info.hasItemsConforming(to: [.ghosttyWorkspaceSession]) {
+                guard WorkspaceSessionDrag.canDrop(on: destinationSurface),
+                      let provider = info.itemProviders(for: [.ghosttyWorkspaceSession]).first else { return false }
+                _ = provider.loadTransferable(type: WorkspaceSessionDrag.self) { [weak destinationSurface] result in
+                    guard case .success(let drag) = result else {
+                        Ghostty.logger.warning("Could not load a workspace session drag")
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        guard let destinationSurface, let source = drag.source(for: destinationSurface) else { return }
+                        action(.drop(.init(payload: source, destination: destinationSurface, zone: zone)))
+                    }
+                }
+                return true
+            }
 
             // Load the dropped surface asynchronously using Transferable
             let providers = info.itemProviders(for: [.ghosttySurfaceId])
