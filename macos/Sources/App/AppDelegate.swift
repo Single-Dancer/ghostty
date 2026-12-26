@@ -75,6 +75,7 @@ class AppDelegate: NSObject,
     @IBOutlet private var menuQuickTerminal: NSMenuItem?
     @IBOutlet private var menuTerminalInspector: NSMenuItem?
     @IBOutlet private var menuCommandPalette: NSMenuItem?
+    private weak var menuSessionSwitcher: NSMenuItem?
 
     @IBOutlet private var menuEqualizeSplits: NSMenuItem?
     @IBOutlet private var menuMoveSplitDividerUp: NSMenuItem?
@@ -327,7 +328,7 @@ class AppDelegate: NSObject,
         }
 
         // Setup our menu
-        TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
+        menuSessionSwitcher = TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
         setupMenuImages()
 
         // Setup signal handlers
@@ -1260,6 +1261,8 @@ extension AppDelegate {
         syncMenuShortcut(config, action: "toggle_window_float_on_top", menuItem: self.menuFloatOnTop)
         syncMenuShortcut(config, action: "inspector:toggle", menuItem: self.menuTerminalInspector)
         syncMenuShortcut(config, action: "toggle_command_palette", menuItem: self.menuCommandPalette)
+        syncMenuShortcut(config, action: TerminalController.sessionSwitcherAction, menuItem: menuSessionSwitcher)
+        TerminalController.all.forEach { $0.sidebar.syncSessionSwitcherShortcut(config) }
 
         syncMenuShortcut(config, action: "toggle_secure_input", menuItem: self.menuSecureInput)
 

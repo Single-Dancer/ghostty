@@ -8,7 +8,41 @@ struct TerminalWorkspaceTests {
         let menu = NSMenu()
         TerminalController.installSidebarMenuItem(in: menu)
         let actions = menu.items.compactMap { $0.action.map(NSStringFromSelector) }
-        #expect(actions == ["toggleTerminalSidebar:", "showLightSidebar:", "showProjectWorkspace:"])
+        #expect(actions == ["toggleTerminalSidebar:", "showLightSidebar:", "showProjectWorkspace:", "showSessionSwitcher:"])
+    }
+
+    @Test func sessionSwitcherShortcutTracksConfigurationChanges() throws {
+        let menu = NSMenu()
+        let item = try #require(TerminalController.installSidebarMenuItem(in: menu))
+        let config = try TemporaryConfig("")
+        let sidebar = TerminalSidebarModel()
+        let manager = Ghostty.MenuShortcutManager()
+        func sync() {
+            manager.reset()
+            manager.syncMenuShortcut(config, action: TerminalController.sessionSwitcherAction, menuItem: item)
+            sidebar.syncSessionSwitcherShortcut(config)
+        }
+        sync()
+        #expect(item.action == #selector(TerminalController.showSessionSwitcher(_:)))
+        #expect(sidebar.sessionSwitcherShortcut == "⌘P")
+        #expect(item.keyEquivalent == "p")
+        #expect(item.keyEquivalentModifierMask == .command)
+        for binding in ["clear", "super+p=unbind", "super+p=new_tab"] {
+            try config.reload("keybind=\(binding)")
+            sync()
+            #expect(item.keyEquivalent.isEmpty)
+            #expect(item.keyEquivalentModifierMask.isEmpty)
+            #expect(sidebar.sessionSwitcherShortcut == nil)
+        }
+        try config.reload("keybind=clear\nkeybind=super+shift+j=show_session_switcher")
+        sync()
+        #expect(item.keyEquivalent == "j")
+        #expect(item.keyEquivalentModifierMask == [.command, .shift])
+        #expect(sidebar.sessionSwitcherShortcut == "⇧⌘J")
+        try config.reload("")
+        sync()
+        #expect(item.keyEquivalent == "p")
+        #expect(item.keyEquivalentModifierMask == .command)
     }
 
     @Test func restoringAHiddenWorkspaceKeepsItsMode() throws {

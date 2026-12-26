@@ -7128,6 +7128,11 @@ pub const Keybinds = struct {
         if (comptime builtin.target.os.tag.isDarwin()) {
             try self.set.put(
                 alloc,
+                .{ .key = .{ .unicode = 'p' }, .mods = .{ .super = true } },
+                .show_session_switcher,
+            );
+            try self.set.put(
+                alloc,
                 .{ .key = .{ .unicode = 'q' }, .mods = .{ .super = true } },
                 .{ .quit = {} },
             );

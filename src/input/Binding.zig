@@ -812,6 +812,9 @@ pub const Action = union(enum) {
     /// version can be found by running `ghostty +version`.
     toggle_command_palette,
 
+    /// Search the tabs and splits in the current macOS workspace window.
+    show_session_switcher,
+
     /// Toggle the quick terminal.
     ///
     /// The quick terminal, also known as the "Quake-style" or drop-down
@@ -1428,6 +1431,7 @@ pub const Action = union(enum) {
             .toggle_secure_input,
             .toggle_mouse_reporting,
             .toggle_command_palette,
+            .show_session_switcher,
             .toggle_background_opacity,
             .show_on_screen_keyboard,
             .reset_window_size,

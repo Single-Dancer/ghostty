@@ -9,6 +9,7 @@ extension Ghostty.SurfaceView {
               let scrollbar, scrollbar.len > 0, scrollbar.offset <= scrollbar.total else { return false }
         if let owner = window.windowController as? TerminalController {
             guard !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
+                  !owner.sidebar.isSessionSwitcherActive,
                   owner.workspaceFocus.accepts(id) else { return false }
         }
         return scrollbar.total - scrollbar.offset == scrollbar.len
@@ -153,7 +154,7 @@ extension TerminalSidebarModel {
     func selectSession(_ surface: Ghostty.SurfaceView) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               let window = owner.window,
-              current.window === window || tabs.contains(where: { $0.window === window }) else { return }
+              windowTabs.contains(where: { $0.window === window }) else { return }
         owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
         owner.workspaceFocus.select(surface.id) {
             window.makeKeyAndOrderFront(nil)

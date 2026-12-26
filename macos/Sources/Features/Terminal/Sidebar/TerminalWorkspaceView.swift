@@ -14,6 +14,11 @@ struct TerminalWorkspaceView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.foreground.opacity(0.7))
                 Spacer()
+                Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 24, height: 24)
+                }
+                .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
+                .accessibilityLabel("快速切换会话")
                 WorkspaceLayoutButton(model: model)
                 Button { model.current.window?.terminalController?.showLightSidebar(nil) } label: {
                     Image(systemName: "sidebar.left").frame(width: 24, height: 24)

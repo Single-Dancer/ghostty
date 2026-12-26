@@ -54,7 +54,7 @@ struct WorkspaceOverviewTests {
 
     @MainActor
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func onlyOverviewSheetModifiersAreIsolatedAndParentTitleIsRestored() throws {
+    func sessionSheetModifiersAreIsolatedAndParentTitleIsRestored() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let controller = TerminalController(app, withSurfaceTree: .init())
         let parent = TerminalWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
@@ -76,11 +76,25 @@ struct WorkspaceOverviewTests {
         #expect(parent.title == "updated")
         controller.sidebar.showsAgentOverview = false
         #expect(!WorkspaceOverview.containsEvent(from: sheet))
+
+        let sidebar = controller.sidebar
+        sidebar.current.window = parent
+        sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
+        #expect(WorkspaceOverview.containsEvent(from: sheet))
+        sidebar.sessionSwitcher = nil
+        // Queued modifier events can still refer to the sheet after cancellation.
+        #expect(WorkspaceOverview.containsEvent(from: sheet))
+        #expect(!WorkspaceOverview.containsEvent(from: parent))
+        sheet.owner = nil
+        #expect(!WorkspaceOverview.containsEvent(from: sheet))
+        sidebar.finishSessionSwitch(to: nil)
+        sheet.owner = parent
+        #expect(!WorkspaceOverview.containsEvent(from: sheet))
     }
 
     @MainActor
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func focusedSurfaceNeedsVisibleLastRowAndNoOverview() throws {
+    func focusedSurfaceNeedsVisibleLastRowAndNoSessionSheet() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
         config.workspaceSession.projectID = UUID()
@@ -104,8 +118,25 @@ struct WorkspaceOverviewTests {
         #expect(!surface.workspaceReplyVisible)
         controller.sidebar.overviewTarget = nil
         #expect(surface.workspaceReplyVisible)
-        window.reading = false
+
+        let sidebar = controller.sidebar
+        sidebar.current.window = window
+        sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
         #expect(!surface.workspaceReplyVisible)
+        sidebar.sessionSwitcher = nil
+        // The source is briefly the key window again before deferred navigation.
+        #expect(!surface.workspaceReplyVisible)
+        sidebar.finishSessionSwitch(to: nil)
+        #expect(surface.workspaceReplyVisible)
+
+        sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
+        sidebar.sessionSwitcher = nil
+        #expect(!surface.workspaceReplyVisible)
+        window.reading = false
+        sidebar.finishSessionSwitch(to: UUID())
+        #expect(!surface.workspaceReplyVisible)
+        window.reading = true
+        #expect(surface.workspaceReplyVisible)
     }
 
     private final class Sheet: NSWindow {

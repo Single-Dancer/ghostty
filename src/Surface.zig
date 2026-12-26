@@ -5620,6 +5620,12 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
             {},
         ),
 
+        .show_session_switcher => return try self.rt_app.performAction(
+            .{ .surface = self },
+            .show_session_switcher,
+            {},
+        ),
+
         .toggle_background_opacity => return try self.rt_app.performAction(
             .{ .surface = self },
             .toggle_background_opacity,

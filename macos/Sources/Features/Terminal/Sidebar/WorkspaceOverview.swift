@@ -46,7 +46,8 @@ enum WorkspaceOverview {
 
     @MainActor
     static func containsEvent(from window: NSWindow?) -> Bool {
-        (window?.sheetParent?.windowController as? TerminalController)?.sidebar.showsAgentOverview == true
+        guard let sidebar = (window?.sheetParent?.windowController as? TerminalController)?.sidebar else { return false }
+        return sidebar.showsAgentOverview || sidebar.isSessionSwitcherActive
     }
 
     /// A press and release can straddle the sheet. Match them per surface

@@ -46,6 +46,15 @@ final class TerminalSidebarModel: ObservableObject {
     @Published var newSessionRequest: WorkspaceSessionRequest?
     @Published var groupRequest: WorkspaceGroupRequest?
     @Published var historyProject: WorkspaceProject?
+    @Published var sessionSwitcher: WorkspaceSessionSearch? {
+        willSet {
+            // SwiftUI clears the item before AppKit detaches the sheet and
+            // restores the source's first responder, including on cancellation.
+            if sessionSwitcher != nil && newValue == nil { isDismissingSessionSwitcher = true }
+        }
+    }
+    var isDismissingSessionSwitcher = false
+    var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
     @Published var showsAgentOverview = false
     weak var overviewTarget: Ghostty.SurfaceView?
     weak var previousSession: Ghostty.SurfaceView?
@@ -54,6 +63,7 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private(set) var mode: TerminalSidebarMode = .light
     @Published private(set) var background = Color.clear
     @Published private(set) var foreground = Color.primary
+    @Published private(set) var sessionSwitcherShortcut: String?
     private(set) var isAvailable = false
     private weak var observedGroup: NSWindowTabGroup?
     private var windowsObservation: NSKeyValueObservation?
@@ -72,12 +82,18 @@ final class TerminalSidebarModel: ObservableObject {
     func attach(to window: TerminalWindow, config: Ghostty.Config) {
         current.window = window
         current.title = window.title
+        syncSessionSwitcherShortcut(config)
         // An explicit titlebar-tabs style owns its own tab strip. Borderless
         // windows and the hidden-titlebar style don't support native tabs.
         isAvailable = config.windowDecorations && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
         isVisible = isAvailable && isVisible
         tabs = [current]
+    }
+
+    func syncSessionSwitcherShortcut(_ config: Ghostty.Config) {
+        let shortcut = config.keyboardShortcut(for: TerminalController.sessionSwitcherAction)?.description
+        if sessionSwitcherShortcut != shortcut { sessionSwitcherShortcut = shortcut }
     }
 
     func syncColors(config: Ghostty.Config, backgroundColor: NSColor?) {
@@ -107,6 +123,13 @@ final class TerminalSidebarModel: ObservableObject {
         refresh()
     }
 
+    var windowTabs: [TerminalSidebarTab] {
+        let items = current.window?.tabGroup?.windows.compactMap {
+            ($0.windowController as? TerminalController)?.sidebar.current
+        } ?? []
+        return items.isEmpty ? [current] : items
+    }
+
     func refresh() {
         guard let window = current.window else { return }
         let group = isVisible ? window.tabGroup : nil
@@ -126,17 +149,17 @@ final class TerminalSidebarModel: ObservableObject {
             if !tabs.isEmpty { tabs = [] }
             return
         }
-        let items = group?.windows.compactMap {
-            ($0.windowController as? TerminalController)?.sidebar.current
-        } ?? []
-        let ordered = items.isEmpty ? [current] : items
+        let ordered = windowTabs
         if !tabs.elementsEqual(ordered, by: { $0 === $1 }) { tabs = ordered }
     }
 }
 
 extension TerminalController {
-    static func installSidebarMenuItem(in menu: NSMenu?) {
-        guard let menu else { return }
+    static let sessionSwitcherAction = "show_session_switcher"
+
+    @discardableResult
+    static func installSidebarMenuItem(in menu: NSMenu?) -> NSMenuItem? {
+        guard let menu else { return nil }
         let item = NSMenuItem(
             title: "Show Sidebar",
             action: #selector(toggleTerminalSidebar(_:)),
@@ -146,7 +169,19 @@ extension TerminalController {
         menu.insertItem(item, at: 0)
         menu.insertItem(withTitle: "轻量侧栏", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
         menu.insertItem(withTitle: "项目工作区", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
-        menu.insertItem(.separator(), at: 3)
+        let switcher = menu.insertItem(withTitle: "快速切换会话…", action: #selector(showSessionSwitcher(_:)), keyEquivalent: "", at: 3)
+        menu.insertItem(.separator(), at: 4)
+        return switcher
+    }
+
+    var canShowSessionSwitcher: Bool {
+        sidebar.isAvailable && window?.isKeyWindow == true && window?.attachedSheet == nil &&
+            !commandPaletteIsShowing && !sidebar.showsAgentOverview && !sidebar.isSessionSwitcherActive
+    }
+
+    @IBAction func showSessionSwitcher(_ sender: Any?) {
+        guard canShowSessionSwitcher else { return }
+        sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
     }
 
     @IBAction func toggleTerminalSidebar(_ sender: Any?) {

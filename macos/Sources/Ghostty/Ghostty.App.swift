@@ -701,6 +701,13 @@ extension Ghostty {
             case GHOSTTY_ACTION_TOGGLE_COMMAND_PALETTE:
                 toggleCommandPalette(app, target: target)
 
+            case GHOSTTY_ACTION_SHOW_SESSION_SWITCHER:
+                guard target.tag == GHOSTTY_TARGET_SURFACE,
+                      let surface = target.target.surface,
+                      let controller = surfaceView(from: surface)?.window?.windowController as? TerminalController,
+                      controller.canShowSessionSwitcher else { return false }
+                controller.showSessionSwitcher(nil)
+
             case GHOSTTY_ACTION_TOGGLE_MAXIMIZE:
                 toggleMaximize(app, target: target)
 

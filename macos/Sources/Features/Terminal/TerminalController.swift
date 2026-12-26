@@ -1158,6 +1158,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
             }
             .modifier(WorkspaceOverviewBackdrop(model: sidebar))
+            .modifier(WorkspaceSessionSwitcherPresenter(model: sidebar))
         }
 
         // Set the initial content size on the container so that
@@ -1812,6 +1813,9 @@ extension TerminalController {
         case #selector(toggleTerminalSidebar):
             item.title = sidebar.isVisible ? "Hide Sidebar" : "Show Sidebar"
             return sidebar.isAvailable
+
+        case #selector(showSessionSwitcher):
+            return canShowSessionSwitcher
 
         case #selector(showLightSidebar), #selector(showProjectWorkspace):
             let mode: TerminalSidebarMode = item.action == #selector(showLightSidebar) ? .light : .workspace
