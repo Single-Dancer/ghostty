@@ -37,8 +37,11 @@ struct TerminalSidebarView: View {
             .padding(TerminalSidebarModel.inset)
             .background(model.background)
             .foregroundStyle(model.foreground)
-            .sheet(item: $model.newSessionProject) { project in
-                WorkspaceNewSessionView(model: model, project: project)
+            .sheet(item: $model.newSessionRequest) { request in
+                WorkspaceNewSessionView(model: model, request: request)
+            }
+            .sheet(item: $model.groupRequest) { request in
+                WorkspaceGroupEditor(model: model, request: request)
             }
             .sheet(item: $model.historyProject) { project in
                 WorkspaceConversationView(model: model, initialProject: project)

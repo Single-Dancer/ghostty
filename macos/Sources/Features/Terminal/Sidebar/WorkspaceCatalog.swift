@@ -7,12 +7,19 @@ struct WorkspaceProject: Identifiable, Codable, Equatable {
     var name: String
     var isCollapsed = false
     var conversations: [WorkspaceConversation]?
+    var groups: [WorkspaceTaskGroup]?
+
+    func group(_ id: UUID?) -> WorkspaceTaskGroup? {
+        guard let id else { return nil }
+        return groups?.first { $0.id == id }
+    }
 }
 
 /// Stored with the native surface, so moving a split or undoing a close keeps
 /// its membership. A shell changing directories never reassigns a session.
 struct WorkspaceSession: Codable, Equatable {
     var projectID: UUID?
+    var groupID: UUID?
     var order: Int?
     var lastFocused: Date?
 }
@@ -121,15 +128,15 @@ final class WorkspaceCatalog: ObservableObject {
 
     func recordConversation(
         _ id: UUID, tool: WorkspaceAgent, title: String?, projectID: UUID, directory: URL,
-        projectDirectory: URL? = nil
+        projectDirectory: URL? = nil, groupID: UUID? = nil, worktree: WorkspaceWorktree? = nil
     ) {
         guard storageError == nil, let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
-        let root = (projectDirectory ?? projects[index].directory).pathComponents
+        let root = (worktree?.directory ?? projectDirectory ?? projects[index].directory).pathComponents
         guard directory.pathComponents.starts(with: root) else { return }
         let record = WorkspaceConversation(
             tool: tool, sessionID: id, name: title,
             subdirectory: directory.pathComponents.dropFirst(root.count).joined(separator: "/"),
-            updated: Date()
+            updated: Date(), groupID: projects[index].group(groupID)?.id, worktree: worktree
         )
         // Older entries might have been written under a reassigned sidebar
         // group. Repair only this conversation, in the same preferences write.
@@ -149,5 +156,83 @@ final class WorkspaceCatalog: ObservableObject {
               let position = projects[index].conversations?.firstIndex(where: { $0.tool == tool && $0.sessionID == id }),
               projects[index].conversations?[position].name != name else { return }
         projects[index].conversations?[position].name = name
+    }
+
+    func relocateConversation(
+        _ requested: WorkspaceConversation, in project: WorkspaceProject, to directory: URL
+    ) async throws -> WorkspaceConversation {
+        guard let tree = requested.worktree else { throw WorkspaceLaunchError.directoryChanged }
+        let moved = try tree.reselect(directory, in: project.directory)
+        try await moved.validateGit(for: project.directory)
+        guard storageError == nil else { throw DirectoryError.storageUnavailable }
+        // The picker can stay open while another window edits or resumes this conversation.
+        guard let index = projects.firstIndex(where: { $0.id == project.id && $0.directory == project.directory }),
+              let row = projects[index].conversations?.firstIndex(where: { $0.id == requested.id }),
+              var current = projects[index].conversations?[row],
+              tree == current.worktree, current.subdirectory == requested.subdirectory else {
+            throw WorkspaceLaunchError.directoryChanged
+        }
+        guard current.liveSurface == nil else { throw WorkspaceLaunchError.conversationInUse }
+        let selected = try project.sessionDirectory(directory, in: self, worktree: moved)
+        // Selecting the new root of a moved tree repairs its address. Selecting
+        // a child or the existing root explicitly changes the starting folder.
+        if moved.directory.path == tree.directory.path || selected.path != moved.directory.path {
+            let relative = selected.pathComponents.dropFirst(moved.directory.pathComponents.count)
+            current.subdirectory = relative.joined(separator: "/")
+        }
+        current.worktree = moved
+        projects[index].conversations?[row] = current
+        return current
+    }
+}
+
+extension WorkspaceCatalog {
+    @discardableResult
+    func saveGroup(in projectID: UUID, name: String, editing group: WorkspaceTaskGroup? = nil) throws -> UUID {
+        guard storageError == nil else { throw DirectoryError.storageUnavailable }
+        guard let index = projects.firstIndex(where: { $0.id == projectID }) else { throw WorkspaceGroupError.changed }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw WorkspaceGroupError.empty }
+        var groups = projects[index].groups ?? []
+        guard !groups.contains(where: { $0.id != group?.id && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame })
+        else { throw WorkspaceGroupError.duplicate }
+        let id = group?.id ?? UUID()
+        if let group {
+            guard let position = groups.firstIndex(where: { $0.id == group.id && $0.name == group.name }) else {
+                throw WorkspaceGroupError.changed
+            }
+            groups[position].name = trimmed
+        } else {
+            groups.append(WorkspaceTaskGroup(id: id, name: trimmed))
+        }
+        projects[index].groups = groups
+        return id
+    }
+
+    func setGroupCollapsed(_ collapsed: Bool, in projectID: UUID, groupID: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == projectID }),
+              let position = projects[index].groups?.firstIndex(where: { $0.id == groupID }),
+              projects[index].groups?[position].isCollapsed != collapsed else { return }
+        projects[index].groups?[position].isCollapsed = collapsed
+    }
+
+    func dissolveGroup(in projectID: UUID, groupID: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
+        var project = projects[index]
+        project.groups?.removeAll { $0.id == groupID }
+        if var history = project.conversations {
+            for position in history.indices where history[position].groupID == groupID {
+                history[position].groupID = nil
+            }
+            project.conversations = history
+        }
+        projects[index] = project
+    }
+
+    func moveConversation(_ id: UUID, tool: WorkspaceAgent, in projectID: UUID, to groupID: UUID?) {
+        guard let index = projects.firstIndex(where: { $0.id == projectID }),
+              let position = projects[index].conversations?.firstIndex(where: { $0.tool == tool && $0.sessionID == id })
+        else { return }
+        projects[index].conversations?[position].groupID = projects[index].group(groupID)?.id
     }
 }

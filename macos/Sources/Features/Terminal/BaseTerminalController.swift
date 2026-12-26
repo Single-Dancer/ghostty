@@ -297,9 +297,7 @@ class BaseTerminalController: NSWindowController,
         // Create a new surface view
         guard let ghostty_app = ghostty.app else { return nil }
         var splitConfig = config ?? Ghostty.SurfaceConfiguration()
-        if splitConfig.workspaceSession.projectID == nil {
-            splitConfig.workspaceSession.projectID = oldView.workspaceSession.projectID
-        }
+        splitConfig.inheritSplitWorkspace(oldView.workspaceSession, checkout: oldView.workspaceCheckout)
         let newView = Ghostty.SurfaceView(ghostty_app, baseConfig: splitConfig)
 
         // Do the split

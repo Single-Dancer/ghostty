@@ -33,15 +33,17 @@ extension TerminalSidebarModel {
         }
     }
 
-    func openSession(in project: WorkspaceProject) {
+    func openSession(in project: WorkspaceProject, groupID: UUID? = nil) {
         do {
-            try newSession(in: project)
+            try newSession(in: project, groupID: groupID)
         } catch {
-            presentWorkspaceError(error, directory: project.directory, project: project)
+            presentWorkspaceError(error, directory: project.directory, project: project, groupID: groupID)
         }
     }
 
-    private func presentWorkspaceError(_ error: Error, directory: URL, project: WorkspaceProject? = nil) {
+    private func presentWorkspaceError(
+        _ error: Error, directory: URL, project: WorkspaceProject? = nil, groupID: UUID? = nil
+    ) {
         guard let window = current.window else { return }
         let alert = NSAlert()
         alert.messageText = error.localizedDescription
@@ -56,7 +58,7 @@ extension TerminalSidebarModel {
         alert.addButton(withTitle: "取消")
         alert.beginSheetModal(for: window) { [weak self] response in
             switch response {
-            case .alertFirstButtonReturn: self?.openSession(in: project)
+            case .alertFirstButtonReturn: self?.openSession(in: project, groupID: groupID)
             case .alertSecondButtonReturn: self?.chooseDirectory(for: project)
             default: break
             }

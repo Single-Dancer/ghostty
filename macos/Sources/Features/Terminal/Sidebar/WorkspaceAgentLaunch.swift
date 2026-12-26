@@ -2,12 +2,13 @@ import AppKit
 import GhosttyKit
 
 enum WorkspaceLaunchError: LocalizedError {
-    case outsideProject, missingExecutable, invalidConfiguration
+    case outsideProject, outsideWorktree, missingExecutable, invalidConfiguration
     case directoryChanged, conversationInUse
 
     var errorDescription: String? {
         switch self {
         case .outsideProject: return "请选择项目目录或它的子目录。"
+        case .outsideWorktree: return "请选择当前工作树的根目录或它的子目录。"
         case .missingExecutable: return "找不到当前应用的可执行文件，无法接入会话事件。"
         case .invalidConfiguration: return "无法生成会话的事件配置。"
         case .directoryChanged: return "目录已变更，请重新确认项目和会话目录。"
@@ -18,17 +19,21 @@ enum WorkspaceLaunchError: LocalizedError {
 
 extension WorkspaceProject {
     @MainActor
-    func sessionDirectory(_ selection: URL?, in catalog: WorkspaceCatalog? = nil) throws -> URL {
+    func sessionDirectory(
+        _ selection: URL?, in catalog: WorkspaceCatalog? = nil, worktree: WorkspaceWorktree? = nil
+    ) throws -> URL {
         if let catalog, catalog.projects.first(where: { $0.id == id })?.directory.path != directory.path {
             throw WorkspaceLaunchError.directoryChanged
         }
         // The catalog stores a canonical path. A new link at that path must
         // never silently redefine the project boundary or the saved child.
-        let root = try WorkspaceCatalog.checkedDirectory(directory)
-        guard directory.path == root.path else { throw WorkspaceLaunchError.directoryChanged }
+        let projectRoot = try WorkspaceCatalog.checkedDirectory(directory)
+        guard directory.path == projectRoot.path else { throw WorkspaceLaunchError.directoryChanged }
+        try worktree?.validate(for: projectRoot)
+        let root = worktree?.directory ?? projectRoot
         let child = try selection.map(WorkspaceCatalog.checkedDirectory) ?? root
         guard child.pathComponents.starts(with: root.pathComponents) else {
-            throw WorkspaceLaunchError.outsideProject
+            throw worktree == nil ? WorkspaceLaunchError.outsideProject : WorkspaceLaunchError.outsideWorktree
         }
         if let selection, selection.path != child.path { throw WorkspaceLaunchError.directoryChanged }
         guard FileManager.default.isReadableFile(atPath: child.path) else {
@@ -127,13 +132,22 @@ extension TerminalSidebarModel {
         name: String = "",
         directory selection: URL? = nil,
         splitRight: Bool = false,
-        resumeID: UUID? = nil
+        resumeID: UUID? = nil,
+        groupID: UUID? = nil,
+        worktree: WorkspaceWorktree? = nil
     ) throws -> TerminalController? {
-        let directory = try project.sessionDirectory(selection, in: .shared)
+        let directory = try project.sessionDirectory(selection, in: .shared, worktree: worktree)
+        let catalog = WorkspaceCatalog.shared
+        if let groupID, catalog.projects.first(where: { $0.id == project.id })?.group(groupID) == nil {
+            throw WorkspaceGroupError.changed
+        }
         guard let window = current.window, let controller = window.terminalController else { return nil }
         var config = Ghostty.SurfaceConfiguration()
         config.context = splitRight ? GHOSTTY_SURFACE_CONTEXT_SPLIT : GHOSTTY_SURFACE_CONTEXT_TAB
         config.workingDirectory = directory.path
+        config.workspaceSession.groupID = groupID
+        config.workspaceProjectDirectory = project.directory
+        config.workspaceWorktree = worktree
         if let agent {
             if let resumeID {
                 try WorkspaceConversationRegistry.shared.requireAvailable(agent, sessionID: resumeID)
@@ -141,12 +155,12 @@ extension TerminalSidebarModel {
             guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
             config.command = try agent.command(executable: executable, resumeID: resumeID)
             config.workspaceAgent = agent
-            config.workspaceProjectDirectory = project.directory
             config.workspaceResumeID = resumeID
         }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         config.workspaceTitle = title.isEmpty ? nil : title
-        WorkspaceCatalog.shared.setCollapsed(false, for: project.id)
+        catalog.setCollapsed(false, for: project.id)
+        if let groupID { catalog.setGroupCollapsed(false, in: project.id, groupID: groupID) }
         if splitRight {
             config.workspaceSession.projectID = project.id
             guard let focus = focusedSession,

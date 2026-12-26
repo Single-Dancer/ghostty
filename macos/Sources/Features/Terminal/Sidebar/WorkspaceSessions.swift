@@ -95,10 +95,10 @@ extension TerminalSidebarModel {
         current.window?.terminalController?.focusedSurface
     }
 
-    func workspaceSections(in catalog: WorkspaceCatalog) -> [WorkspaceSection] {
+    func workspaceSections(in catalog: WorkspaceCatalog, tabs: [TerminalSidebarTab]? = nil) -> [WorkspaceSection] {
         let projectIDs = Set(catalog.projects.map(\.id))
         var entries: [WorkspaceSection.Entry] = []
-        for (tabIndex, tab) in tabs.enumerated() {
+        for (tabIndex, tab) in (tabs ?? self.tabs).enumerated() {
             guard let tree = tab.window?.terminalController?.surfaceTree else { continue }
             for (index, surface) in tree.enumerated() {
                 let location = WorkspaceLocation(tab: tabIndex + 1, split: tree.isSplit ? index + 1 : nil)
@@ -142,10 +142,19 @@ extension TerminalSidebarModel {
         }
     }
 
+    func revealSession(_ session: WorkspaceSession, in catalog: WorkspaceCatalog) {
+        guard isVisible, mode == .workspace,
+              let project = catalog.projects.first(where: { $0.id == session.projectID }),
+              project.group(session.groupID)?.id == session.groupID else { return }
+        catalog.setCollapsed(false, for: project.id)
+        if let groupID = session.groupID { catalog.setGroupCollapsed(false, in: project.id, groupID: groupID) }
+    }
+
     func selectSession(_ surface: Ghostty.SurfaceView) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               let window = owner.window,
               current.window === window || tabs.contains(where: { $0.window === window }) else { return }
+        owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
         owner.workspaceFocus.select(surface.id) {
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
@@ -170,7 +179,9 @@ extension TerminalSidebarModel {
 
     func assign(_ surface: Ghostty.SurfaceView, to projectID: UUID?) {
         guard surface.workspaceSession.projectID != projectID else { return }
-        surface.workspaceSession = WorkspaceSession(projectID: projectID)
+        let project = WorkspaceCatalog.shared.projects.first { $0.id == projectID }
+        let groupID = project.flatMap { surface.launchGroupID(in: $0) }
+        surface.workspaceSession = WorkspaceSession(projectID: projectID, groupID: groupID)
         if let projectID {
             WorkspaceCatalog.shared.setCollapsed(false, for: projectID)
             if focusedSession === surface { recordWorkspaceFocus(surface) }

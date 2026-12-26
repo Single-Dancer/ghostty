@@ -932,6 +932,15 @@ extension Ghostty {
             return true
         }
 
+        /// The native config carries the shell's cwd, but only the source view knows its checkout.
+        static func inheritedSurfaceConfiguration(
+            _ native: ghostty_surface_config_s, checkout: WorkspaceCheckout?
+        ) -> SurfaceConfiguration {
+            var config = SurfaceConfiguration(from: native)
+            config.inheritWorkspaceCheckout(checkout)
+            return config
+        }
+
         private static func newWindow(_ app: ghostty_app_t, target: ghostty_target_s) {
             switch target.tag {
             case GHOSTTY_TARGET_APP:
@@ -948,7 +957,10 @@ extension Ghostty {
                     name: Notification.ghosttyNewWindow,
                     object: surfaceView,
                     userInfo: [
-                        Notification.NewSurfaceConfigKey: SurfaceConfiguration(from: ghostty_surface_inherited_config(surface, GHOSTTY_SURFACE_CONTEXT_WINDOW)),
+                        Notification.NewSurfaceConfigKey: inheritedSurfaceConfiguration(
+                            ghostty_surface_inherited_config(surface, GHOSTTY_SURFACE_CONTEXT_WINDOW),
+                            checkout: surfaceView.workspaceCheckout
+                        ),
                     ]
                 )
 
@@ -984,7 +996,10 @@ extension Ghostty {
                     name: Notification.ghosttyNewTab,
                     object: surfaceView,
                     userInfo: [
-                        Notification.NewSurfaceConfigKey: SurfaceConfiguration(from: ghostty_surface_inherited_config(surface, GHOSTTY_SURFACE_CONTEXT_TAB)),
+                        Notification.NewSurfaceConfigKey: inheritedSurfaceConfiguration(
+                            ghostty_surface_inherited_config(surface, GHOSTTY_SURFACE_CONTEXT_TAB),
+                            checkout: surfaceView.workspaceCheckout
+                        ),
                     ]
                 )
 

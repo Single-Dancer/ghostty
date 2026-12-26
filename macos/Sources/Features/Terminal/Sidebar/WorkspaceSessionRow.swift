@@ -16,13 +16,13 @@ struct WorkspaceSessionRow: View {
     var body: some View {
         Button { model.selectSession(surface) } label: {
             HStack(spacing: 9) {
-                Image(systemName: surface.workspaceAgent == nil ? "terminal" : "sparkle")
+                Image(systemName: icon)
                     .font(.system(size: 13))
                     .foregroundStyle(model.foreground.opacity(selected ? 1 : 0.7))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title.isEmpty ? "终端" : title)
                         .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    Text(verbatim: detail)
+                    detail
                         .font(.system(size: 11))
                         .foregroundStyle(model.foreground.opacity(0.65))
                         .truncationMode(.head)
@@ -46,7 +46,8 @@ struct WorkspaceSessionRow: View {
         .padding(.leading, 13)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help([surface.pwd, status?.phase.rawValue].compactMap { $0 }.joined(separator: "\n"))
+        .help([surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.rawValue]
+            .compactMap { $0 }.joined(separator: "\n"))
         // Avoid invalidating the sidebar for unrelated surface changes such as mouse movement.
         .onReceive(surface.$title) { title = $0 }
         .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
@@ -54,6 +55,20 @@ struct WorkspaceSessionRow: View {
             Button("重命名会话…") {
                 model.selectSession(surface)
                 surface.promptTitle()
+            }
+            if let project = section.project {
+                Button("新建任务组…") { model.groupRequest = .init(project: project, selected: [entry.id]) }
+                if let groups = project.groups, !groups.isEmpty {
+                    Menu("移至任务组") {
+                        ForEach(groups) { group in
+                            Button(group.name) { model.assignGroup(surface, to: group.id) }
+                                .disabled(surface.workspaceSession.groupID == group.id)
+                        }
+                    }
+                    if project.group(surface.workspaceSession.groupID) != nil {
+                        Button("移出任务组") { model.assignGroup(surface, to: nil) }
+                    }
+                }
             }
             Menu("移至项目") {
                 ForEach(projects) { project in
@@ -79,10 +94,25 @@ struct WorkspaceSessionRow: View {
         }
     }
 
-    private var detail: String {
+    private var icon: String {
+        if surface.workspaceAgent?.worktree != nil { return "arrow.triangle.branch" }
+        return surface.workspaceAgent == nil ? "terminal" : "sparkle"
+    }
+
+    @ViewBuilder
+    private var detail: some View {
         if let agent = surface.workspaceAgent, let status {
-            return "\(agent.tool.rawValue) · \(status.phase.rawValue)"
+            let label = "\(agent.tool.rawValue) · \(status.phase.rawValue)"
+            if agent.tool == .claude {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: label).fixedSize()
+                    Text(verbatim: "Claude · \(status.phase.rawValue)").accessibilityLabel(label)
+                }
+            } else {
+                Text(verbatim: label)
+            }
+        } else {
+            Text(verbatim: entry.location.detail(directory: directory, project: section.project?.name, title: title))
         }
-        return entry.location.detail(directory: directory, project: section.project?.name, title: title)
     }
 }

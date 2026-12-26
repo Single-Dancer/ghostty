@@ -5,15 +5,18 @@ struct WorkspaceConversation: Codable, Equatable, Identifiable {
     let tool: WorkspaceAgent
     let sessionID: UUID
     var name: String?
-    let subdirectory: String
+    var subdirectory: String
     let updated: Date
+    var groupID: UUID?
+    var worktree: WorkspaceWorktree?
 
     var id: String { "\(tool.rawValue)/\(sessionID)" }
 
     @MainActor
     func directory(in project: WorkspaceProject) throws -> URL {
-        let location = project.directory.appendingPathComponent(subdirectory, isDirectory: true)
-        return try project.sessionDirectory(location)
+        let root = worktree?.directory ?? project.directory
+        let location = subdirectory.isEmpty ? root : root.appendingPathComponent(subdirectory, isDirectory: true)
+        return try project.sessionDirectory(location, worktree: worktree)
     }
 
     @MainActor
@@ -38,6 +41,7 @@ struct WorkspaceConversationView: View {
     @ObservedObject private var registry = WorkspaceConversationRegistry.shared
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
+    @State private var relocating = false
     @State private var relocatedRoot: URL?
     @State private var retry: (item: WorkspaceConversation, resume: Bool, root: URL)?
 
@@ -72,9 +76,16 @@ struct WorkspaceConversationView: View {
             if let failure {
                 Text(verbatim: failure).foregroundStyle(.red).lineLimit(3).truncationMode(.middle)
                 if let retry, let project, project.directory == retry.root {
+                    if let tree = retry.item.worktree {
+                        let path = tree.directory.appendingPathComponent(retry.item.subdirectory).path
+                        Text(verbatim: path).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                            .help(path).textSelection(.enabled)
+                    }
                     HStack {
                         Button("重试") { open(retry.item, in: project, resume: retry.resume) }
-                        Button("重新定位…") { relocate(retry.item, in: project, resume: retry.resume) }
+                        if retry.item.worktree?.hasRecordedIdentity != false {
+                            Button("重新定位…") { relocate(retry.item, in: project, resume: retry.resume) }
+                        }
                     }
                 }
             }
@@ -82,6 +93,8 @@ struct WorkspaceConversationView: View {
         .buttonStyle(.automatic)
         .padding(20)
         .frame(width: 520)
+        .disabled(relocating)
+        .interactiveDismissDisabled(relocating)
         .onChange(of: project?.directory) { directory in
             guard let retry, retry.root != directory else { return }
             self.retry = nil
@@ -97,6 +110,9 @@ struct WorkspaceConversationView: View {
                 Text(verbatim: item.name ?? "\(item.tool.rawValue) · \(location)").font(.headline)
                 HStack(spacing: 5) {
                     Text(verbatim: item.tool.rawValue)
+                    if let tree = item.worktree {
+                        Label(tree.directory.lastPathComponent, systemImage: "arrow.triangle.branch")
+                    }
                     Text(item.updated, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
                         .environment(\.locale, Locale(identifier: "zh_CN"))
                     Text(verbatim: String(item.sessionID.uuidString.suffix(8))).monospaced()
@@ -127,7 +143,7 @@ struct WorkspaceConversationView: View {
             .accessibilityLabel("更多对话操作")
         }
         .frame(height: 64)
-        .help("\(location) · \(item.sessionID.uuidString)")
+        .help("\(item.worktree?.directory.path ?? location) · \(item.sessionID.uuidString)")
     }
 
     private func visit(_ item: WorkspaceConversation) {
@@ -148,7 +164,8 @@ struct WorkspaceConversationView: View {
 
     private func open(_ item: WorkspaceConversation, in project: WorkspaceProject,
                       resume: Bool = true, directory: URL? = nil) {
-        guard project.directory == confirmedRoot, self.project?.directory == confirmedRoot else {
+        guard project.directory == confirmedRoot, let project = self.project, project.directory == confirmedRoot,
+              let item = project.conversations?.first(where: { $0.id == item.id }) else {
             retry = nil
             failure = nil
             return
@@ -163,7 +180,8 @@ struct WorkspaceConversationView: View {
             let location = try directory ?? item.directory(in: project)
             guard try model.newSession(
                 in: project, agent: item.tool, name: item.name ?? "", directory: location,
-                resumeID: resume ? item.sessionID : nil
+                resumeID: resume ? item.sessionID : nil, groupID: project.group(item.groupID)?.id,
+                worktree: item.worktree
             ) != nil else {
                 failure = "无法在当前窗口新建标签。"
                 retry = nil
@@ -181,7 +199,13 @@ struct WorkspaceConversationView: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        if !missingRoot { panel.directoryURL = project.directory }
+        if !missingRoot, let tree = item.worktree {
+            panel.directoryURL = (try? tree.validate(for: project.directory)) != nil
+                ? tree.directory : project.directory.deletingLastPathComponent()
+            panel.message = "选择移动后的工作树根目录以保留原子目录，或选择树内新的启动目录。"
+        } else if !missingRoot {
+            panel.directoryURL = project.directory
+        }
         panel.prompt = missingRoot ? "重新定位项目" : "用于此对话"
         guard panel.runModal() == .OK, let location = panel.url else { return }
         guard self.project?.directory.path == project.directory.path else {
@@ -189,16 +213,34 @@ struct WorkspaceConversationView: View {
             retry = nil
             return
         }
-        guard missingRoot else {
-            open(item, in: project, resume: resume, directory: location)
+        if !missingRoot, item.worktree != nil {
+            relocating = true
+            Task { @MainActor in
+                defer { relocating = false }
+                await relocateWorktree(item, in: project, to: location, resume: resume)
+            }
             return
         }
         do {
-            try catalog.relocate(project.id, to: location)
-            if let updated = self.project {
+            if missingRoot {
+                try catalog.relocate(project.id, to: location)
+                guard let updated = self.project else { throw WorkspaceLaunchError.directoryChanged }
                 relocatedRoot = updated.directory
                 open(item, in: updated, resume: resume)
+            } else {
+                open(item, in: project, resume: resume, directory: location)
             }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    private func relocateWorktree(
+        _ item: WorkspaceConversation, in project: WorkspaceProject, to location: URL, resume: Bool
+    ) async {
+        do {
+            let updated = try await catalog.relocateConversation(item, in: project, to: location)
+            open(updated, in: project, resume: resume)
         } catch {
             failure = error.localizedDescription
         }

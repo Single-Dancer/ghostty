@@ -43,7 +43,8 @@ final class TerminalSidebarModel: ObservableObject {
     static let width: CGFloat = 160
     static let inset: CGFloat = 6
     let current = TerminalSidebarTab()
-    @Published var newSessionProject: WorkspaceProject?
+    @Published var newSessionRequest: WorkspaceSessionRequest?
+    @Published var groupRequest: WorkspaceGroupRequest?
     @Published var historyProject: WorkspaceProject?
     @Published var showsAgentOverview = false
     weak var overviewTarget: Ghostty.SurfaceView?

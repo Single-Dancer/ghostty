@@ -195,6 +195,9 @@ extension Ghostty {
 
         /// A missing workspace directory must not prevent restoring sibling splits.
         @Published private(set) var pendingWorkspaceLaunch: SurfaceConfiguration?
+        @Published private(set) var isCheckingWorkspace = false
+        private(set) var workspaceCheckFailure: String?
+        private(set) var workspaceCheckout: WorkspaceCheckout?
         private(set) var workspaceAgent: WorkspaceAgentSession?
         private var overviewModifiers = WorkspaceOverview.Modifiers()
 
@@ -404,7 +407,8 @@ extension Ghostty {
 
             var config = baseConfig ?? SurfaceConfiguration()
             if let title = config.workspaceTitle { titleOverride = title }
-            if workspaceSession.projectID != nil || config.workspaceAgent != nil {
+            workspaceCheckout = config.workspaceCheckout
+            if workspaceSession.projectID != nil || config.workspaceAgent != nil || config.workspaceWorktree != nil {
                 do {
                     try config.prepareWorkspaceDirectory(in: .shared)
                 } catch {
@@ -417,7 +421,11 @@ extension Ghostty {
                 }
                 pwd = config.workingDirectory
             }
-            startSurface(app, config: config)
+            if let tree = config.workspaceWorktree {
+                checkWorkspace(tree, config: config)
+            } else {
+                startSurface(app, config: config)
+            }
         }
 
         private func startSurface(_ app: ghostty_app_t, config: SurfaceConfiguration) {
@@ -450,11 +458,47 @@ extension Ghostty {
             registerForDraggedTypes(Array(Self.dropTypes))
         }
 
+        func setPendingWorkspaceGroup(_ id: UUID?) {
+            pendingWorkspaceLaunch?.workspaceSession.groupID = id
+        }
+
+        // A valid registration can still point Git at a different working directory.
+        // Reserve the resume ID while Git checks both roots off the UI thread.
+        private func checkWorkspace(_ tree: WorkspaceWorktree, config: SurfaceConfiguration) {
+            workspaceCheckFailure = nil
+            isCheckingWorkspace = true
+            pendingWorkspaceLaunch = config
+            if config.workspaceResumeID != nil { WorkspaceConversationRegistry.shared.register(self) }
+            Task { @MainActor [weak self] in
+                defer { self?.isCheckingWorkspace = false }
+                do {
+                    guard let project = config.workspaceProjectDirectory else { throw WorkspaceGitError.invalidWorktree }
+                    try await tree.validateGit(for: project)
+                    // Re-read group edits and check ownership, paths and registration
+                    // again after the asynchronous call, including native redo.
+                    guard let self, var current = self.pendingWorkspaceLaunch else { return }
+                    try current.prepareWorkspaceDirectory(in: .shared, excluding: self)
+                    self.startPendingWorkspace(current)
+                } catch {
+                    self?.workspaceCheckFailure = error.localizedDescription
+                }
+            }
+        }
+
         func retryWorkspaceLaunch(in directory: URL? = nil) throws {
-            guard var config = pendingWorkspaceLaunch, surface == nil,
-                  let owner = BaseTerminalController.controller(owning: self),
-                  let app = owner.ghostty.app else { return }
+            guard !isCheckingWorkspace, var config = pendingWorkspaceLaunch, surface == nil else { return }
             try config.prepareWorkspaceDirectory(in: .shared, excluding: self, selection: directory)
+            if let tree = config.workspaceWorktree {
+                checkWorkspace(tree, config: config)
+            } else {
+                startPendingWorkspace(config)
+            }
+        }
+
+        private func startPendingWorkspace(_ config: SurfaceConfiguration) {
+            guard let owner = BaseTerminalController.controller(owning: self),
+                  let app = owner.ghostty.app else { return }
+            workspaceCheckout = config.workspaceCheckout
             pendingWorkspaceLaunch = nil
             pwd = config.workingDirectory
             startSurface(app, config: config)
@@ -464,7 +508,7 @@ extension Ghostty {
             ghostty_surface_set_display_id(surface, window.screen?.displayID ?? 0)
             viewDidChangeBackingProperties()
             owner.syncSurfaceTreeOcclusionState()
-            window.makeFirstResponder(self)
+            if !isCheckingWorkspace || owner.focusedSurface === self { window.makeFirstResponder(self) }
             owner.syncFocusToSurfaceTree()
             window.invalidateRestorableState()
         }
@@ -1988,6 +2032,7 @@ extension Ghostty {
             case title
             case isUserSetTitle
             case workspaceSession
+            case workspaceCheckout
         }
 
         required convenience init(from decoder: Decoder) throws {
@@ -2004,6 +2049,7 @@ extension Ghostty {
             config.workingDirectory = try container.decode(String?.self, forKey: .pwd)
             config.workspaceSession = try container.decodeIfPresent(WorkspaceSession.self, forKey: .workspaceSession)
                 ?? WorkspaceSession()
+            config.inheritWorkspaceCheckout(try container.decodeIfPresent(WorkspaceCheckout.self, forKey: .workspaceCheckout))
             let savedTitle = try container.decodeIfPresent(String.self, forKey: .title)
             let isUserSetTitle = try container.decodeIfPresent(Bool.self, forKey: .isUserSetTitle) ?? false
 
@@ -2028,6 +2074,7 @@ extension Ghostty {
             if workspaceSession != WorkspaceSession() {
                 try container.encode(workspaceSession, forKey: .workspaceSession)
             }
+            try container.encodeIfPresent(workspaceCheckout, forKey: .workspaceCheckout)
         }
     }
 }

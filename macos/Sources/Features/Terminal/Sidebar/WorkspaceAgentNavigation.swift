@@ -21,9 +21,6 @@ extension TerminalSidebarModel {
     func visitAgent(_ surface: Ghostty.SurfaceView) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               tabs.contains(where: { $0.window === owner.window }) else { return }
-        if mode == .workspace, let projectID = surface.workspaceSession.projectID {
-            WorkspaceCatalog.shared.setCollapsed(false, for: projectID)
-        }
         if let current = focusedSession, current !== surface {
             owner.sidebar.previousSession = current
             owner.sidebar.objectWillChange.send()

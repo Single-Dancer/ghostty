@@ -78,14 +78,29 @@ struct TerminalWorkspaceView: View {
                     .padding(.vertical, 5)
             }
             if section.project?.isCollapsed != true {
-                ForEach(section.entries) { entry in
-                    WorkspaceSessionRow(
-                        model: model, entry: entry, section: section,
-                        projects: catalog.projects, selected: entry.id == selection,
-                        status: entry.surface.workspaceAgent?.status
-                    )
+                let grouped = section.groupedEntries()
+                if let project = section.project {
+                    ForEach(project.groups ?? []) { group in
+                        let subset = WorkspaceSection(project: project, entries: grouped[group.id] ?? [])
+                        WorkspaceGroupHeader(model: model, project: project, group: group, section: subset)
+                        if !group.isCollapsed {
+                            rows(subset, selection: selection)
+                                .padding(.leading, 17)
+                        }
+                    }
                 }
+                rows(WorkspaceSection(project: section.project, entries: grouped[nil] ?? []), selection: selection)
             }
+        }
+    }
+
+    private func rows(_ section: WorkspaceSection, selection: UUID?) -> some View {
+        ForEach(section.entries) { entry in
+            WorkspaceSessionRow(
+                model: model, entry: entry, section: section,
+                projects: catalog.projects, selected: entry.id == selection,
+                status: entry.surface.workspaceAgent?.status
+            )
         }
     }
 
@@ -129,7 +144,7 @@ struct TerminalWorkspaceView: View {
                 .help("最近对话")
                 .accessibilityLabel("\(project.name) 最近对话")
             }
-            Button { model.newSessionProject = project } label: {
+            Button { model.newSessionRequest = .init(project: project) } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 24, height: 28)
@@ -139,8 +154,9 @@ struct TerminalWorkspaceView: View {
             .help("新建 Codex、Claude Code 或 Shell 会话")
         }
         .contextMenu {
-            Button("新建会话…") { model.newSessionProject = project }
+            Button("新建会话…") { model.newSessionRequest = .init(project: project) }
             Button("新建 Shell") { model.openSession(in: project) }
+            Button("新建任务组…") { model.groupRequest = .init(project: project) }
             Button("重命名项目…") { model.renameProject(project) }
             Button("重新定位…") { model.chooseDirectory(for: project) }
             Divider()

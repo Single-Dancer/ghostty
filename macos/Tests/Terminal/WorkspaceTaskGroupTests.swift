@@ -1,0 +1,158 @@
+import AppKit
+import Testing
+@testable import Ghostty
+
+@MainActor
+struct WorkspaceTaskGroupTests {
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func restoredSplitRemainsVisibleAfterItsGroupWasDissolved() throws {
+        let app = try #require((NSApp?.delegate as? AppDelegate)?.ghostty.app)
+        let group = WorkspaceTaskGroup(id: UUID(), name: "任务")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var project = WorkspaceProject(id: UUID(), directory: directory, name: "Project", groups: [group])
+        let entries = [group.id, nil, UUID()].enumerated().map { index, id in
+            var config = Ghostty.SurfaceConfiguration()
+            config.workspaceSession = WorkspaceSession(projectID: project.id, groupID: id)
+            config.workingDirectory = directory.path
+            let surface = Ghostty.SurfaceView(app, baseConfig: config)
+            return WorkspaceSection.Entry(surface: surface, location: WorkspaceLocation(tab: 1, split: index + 1))
+        }
+        let grouped = WorkspaceSection(project: project, entries: entries).groupedEntries()
+        #expect(grouped[group.id]?.map(\.id) == [entries[0].id])
+        #expect(grouped[nil]?.map(\.id) == [entries[1].id, entries[2].id])
+        project.groups = []
+        let dissolved = WorkspaceSection(project: project, entries: entries).groupedEntries()
+        #expect(dissolved[nil]?.map(\.id) == entries.map(\.id))
+    }
+
+    @Test func restoredSurfacePreservesGroupAndAcceptsLegacySession() throws {
+        let project = UUID()
+        let group = UUID()
+        let legacy = Data(#"{"projectID":"\#(project)"}"#.utf8)
+        let session = try JSONDecoder().decode(WorkspaceSession.self, from: legacy)
+        #expect(session.projectID == project)
+
+        let data = Data(#"{"projectID":"\#(project)","groupID":"\#(group)"}"#.utf8)
+        let restored = try JSONDecoder().decode(WorkspaceSession.self, from: data)
+        let saved = try JSONEncoder().encode(restored)
+        let fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: String])
+        #expect(fields["groupID"] == group.uuidString)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func groupingAndDissolvingPreserveManualOrderWithoutMovingNativeSplits() throws {
+        let first = WorkspaceTaskGroup(id: UUID(), name: "第一组")
+        let second = WorkspaceTaskGroup(id: UUID(), name: "第二组")
+        let project = WorkspaceProject(
+            id: UUID(), directory: URL(fileURLWithPath: "/dev/null"), name: "Project", groups: [first, second]
+        )
+        let entries = try makeEntries(project)
+        let native = entries.map(\.id)
+        let all = Set(native)
+        func section() -> WorkspaceSection {
+            WorkspaceSection(project: project, entries: entries.sorted {
+                ($0.surface.workspaceSession.order ?? .max) < ($1.surface.workspaceSession.order ?? .max)
+            })
+        }
+        func members(_ id: UUID?) -> [UUID] { section().groupedEntries()[id]?.map(\.id) ?? [] }
+        let model = TerminalSidebarModel()
+        model.moveSession(entries[1].surface, in: section(), by: -1)
+        section().moveMembers([native[0], native[1]], to: first.id)
+        #expect(members(first.id) == [native[1], native[0]])
+        section().moveMembers([native[2]], to: second.id)
+        section().moveMembers(all, to: second.id)
+        #expect(members(second.id) == [native[2], native[1], native[0]])
+        model.moveSession(entries[0].surface, in: section(), by: -1)
+        section().moveMembers(all, to: nil)
+        #expect(members(nil) == [native[2], native[0], native[1]])
+        #expect(entries.map(\.id) == native)
+        #expect(entries.map(\.location.tab) == [1, 1, 2])
+        #expect(entries.map(\.location.split) == [1, 2, nil])
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func editorIdentifiesOnlyAmbiguousRowsByTabAndSplit() throws {
+        let project = WorkspaceProject(id: UUID(), directory: URL(fileURLWithPath: "/dev/null"), name: "Project")
+        let entries = try makeEntries(project)
+        let section = WorkspaceSection(project: project, entries: entries)
+        let rows = WorkspaceGroupEditor.rows(in: section, editing: nil)
+        #expect(rows.map(\.position) == ["标签 1 · 分屏 1", "标签 1 · 分屏 2", "标签 2"])
+        #expect(rows.map(\.accessibilityLabel) == [
+            "任务，标签 1 · 分屏 1，Shell", "任务，标签 1 · 分屏 2，Shell", "任务，标签 2，Shell",
+        ])
+        entries[2].surface.titleOverride = "另一任务"
+        let unique = try #require(WorkspaceGroupEditor.rows(in: section, editing: nil).last)
+        #expect(unique.position == nil)
+        #expect(unique.accessibilityLabel == "另一任务，Shell")
+    }
+
+    private func makeEntries(_ project: WorkspaceProject) throws -> [WorkspaceSection.Entry] {
+        let app = try #require((NSApp?.delegate as? AppDelegate)?.ghostty.app)
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = project.id
+        config.workingDirectory = project.directory.path
+        config.workspaceTitle = "任务"
+        return [WorkspaceLocation(tab: 1, split: 1), .init(tab: 1, split: 2), .init(tab: 2, split: nil)].map {
+            WorkspaceSection.Entry(surface: Ghostty.SurfaceView(app, baseConfig: config), location: $0)
+        }
+    }
+
+    @Test func onlyAVisibleWorkspaceExpandsAnExistingGroupForNavigation() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let group = try catalog.saveGroup(in: project.id, name: "任务")
+        let session = WorkspaceSession(projectID: project.id, groupID: group)
+        let workspace = TerminalSidebarModel()
+        workspace.setMode(.workspace)
+        let light = TerminalSidebarModel()
+        catalog.setCollapsed(true, for: project.id)
+        catalog.setGroupCollapsed(true, in: project.id, groupID: group)
+        light.revealSession(session, in: catalog)
+        workspace.setVisible(false)
+        workspace.revealSession(session, in: catalog)
+        workspace.setVisible(true)
+        workspace.revealSession(WorkspaceSession(projectID: project.id, groupID: UUID()), in: catalog)
+        #expect(catalog.projects.first?.isCollapsed == true)
+        #expect(catalog.projects.first?.group(group)?.isCollapsed == true)
+        workspace.revealSession(session, in: catalog)
+        #expect(catalog.projects.first?.isCollapsed == false)
+        #expect(catalog.projects.first?.group(group)?.isCollapsed == false)
+    }
+
+    @Test func catalogPersistsTaskGroupsAndDissolvesWithoutLosingHistory() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let groupID = try catalog.saveGroup(in: project.id, name: "  文章搜索 ")
+        #expect(throws: WorkspaceGroupError.duplicate) {
+            try catalog.saveGroup(in: project.id, name: "文章搜索")
+        }
+        #expect(throws: WorkspaceGroupError.empty) {
+            try catalog.saveGroup(in: project.id, name: "\n ")
+        }
+        let conversation = UUID()
+        catalog.recordConversation(conversation, tool: .codex, title: nil, projectID: project.id,
+                                   directory: project.directory, groupID: groupID)
+        catalog.setGroupCollapsed(true, in: project.id, groupID: groupID)
+        let restored = WorkspaceCatalog(defaults: defaults)
+        let saved = try #require(restored.projects.first)
+        #expect(saved.group(groupID)?.isCollapsed == true)
+        #expect(saved.group(groupID)?.name == "文章搜索")
+        #expect(saved.conversations?.first?.groupID == groupID)
+        let renamed = try restored.saveGroup(in: project.id, name: "搜索", editing: saved.group(groupID))
+        #expect(renamed == groupID)
+        restored.dissolveGroup(in: project.id, groupID: groupID)
+        let updated = try #require(WorkspaceCatalog(defaults: defaults).projects.first)
+        #expect(updated.group(groupID) == nil)
+        #expect(updated.conversations?.first?.sessionID == conversation)
+        #expect(updated.conversations?.first?.groupID == nil)
+        #expect(throws: WorkspaceGroupError.changed) {
+            try restored.saveGroup(in: project.id, name: "失效", editing: saved.group(groupID))
+        }
+    }
+}

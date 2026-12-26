@@ -140,7 +140,9 @@ extension Ghostty {
                 HighlightOverlay(highlighted: surfaceView.highlighted)
 
                 // If our surface is not healthy, then we render an error view over it.
-                if let pending = surfaceView.pendingWorkspaceLaunch {
+                if surfaceView.isCheckingWorkspace {
+                    ProgressView("正在核对工作树…")
+                } else if let pending = surfaceView.pendingWorkspaceLaunch {
                     WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
                 } else if !surfaceView.healthy {
                     Rectangle().fill(ghostty.config.backgroundColor)
@@ -579,6 +581,8 @@ extension Ghostty {
         var workspaceSession = WorkspaceSession()
         var workspaceAgent: WorkspaceAgent?
         var workspaceProjectDirectory: URL?
+        var workspaceWorktree: WorkspaceWorktree?
+        var inheritedWorkspaceProjectID: UUID?
         var workspaceResumeID: UUID?
         var workspaceTitle: String?
 

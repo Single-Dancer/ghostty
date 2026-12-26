@@ -54,7 +54,9 @@ enum WorkspaceAgentHook {
 final class WorkspaceAgentSession: ObservableObject {
     let tool: WorkspaceAgent
     let launchProjectID: UUID?
+    fileprivate(set) var launchGroupID: UUID?
     private let projectDirectory: URL?
+    let worktree: WorkspaceWorktree?
     private let directory: URL
     private weak var surface: Ghostty.SurfaceView?
     @Published private(set) var status = WorkspaceAgentStatus()
@@ -69,7 +71,10 @@ final class WorkspaceAgentSession: ObservableObject {
         self.surface = surface
         sessionID = config.workspaceResumeID
         launchProjectID = config.workspaceSession.projectID
+        launchGroupID = surface.workspaceSession.projectID == launchProjectID
+            ? surface.workspaceSession.groupID : config.workspaceSession.groupID
         projectDirectory = config.workspaceProjectDirectory
+        worktree = config.workspaceWorktree
         guard let path = config.workingDirectory, let physical = realpath(path, nil) else {
             throw WorkspaceCatalog.DirectoryError.unavailable
         }
@@ -137,7 +142,8 @@ final class WorkspaceAgentSession: ObservableObject {
         }
         WorkspaceCatalog.shared.recordConversation(
             id, tool: tool, title: surface.titleOverride, projectID: launchProjectID,
-            directory: directory, projectDirectory: projectDirectory
+            directory: directory, projectDirectory: projectDirectory,
+            groupID: launchGroupID, worktree: worktree
         )
         if event.kind != .submitted { hasTurn = false }
     }
@@ -162,5 +168,42 @@ final class WorkspaceAgentSession: ObservableObject {
         guard changedBadge, let surface,
               let owner = TerminalController.controller(owning: surface) as? TerminalController else { return }
         owner.sidebar.workspaceTreeDidChange()
+    }
+}
+
+@MainActor
+extension Ghostty.SurfaceView {
+    /// A project move never changes the CLI's launch project. Retain the last
+    /// group there even before the CLI starts or has a conversation ID.
+    func updateLaunchGroup(in catalog: WorkspaceCatalog) {
+        guard let projectID = workspaceSession.projectID else { return }
+        let tool: WorkspaceAgent
+        let sessionID: UUID?
+        if let agent = workspaceAgent {
+            guard agent.launchProjectID == projectID else { return }
+            agent.launchGroupID = workspaceSession.groupID
+            tool = agent.tool
+            sessionID = agent.sessionID
+        } else {
+            guard let pending = pendingWorkspaceLaunch, let agent = pending.workspaceAgent,
+                  pending.workspaceSession.projectID == projectID else { return }
+            setPendingWorkspaceGroup(workspaceSession.groupID)
+            tool = agent
+            sessionID = pending.workspaceResumeID
+        }
+        guard let sessionID,
+              WorkspaceConversationRegistry.shared.surface(for: tool, sessionID: sessionID, excluding: self) == nil
+        else { return }
+        catalog.moveConversation(sessionID, tool: tool, in: projectID, to: workspaceSession.groupID)
+    }
+
+    func launchGroupID(in project: WorkspaceProject) -> UUID? {
+        if let agent = workspaceAgent {
+            guard project.id == agent.launchProjectID else { return nil }
+            return project.group(agent.launchGroupID)?.id
+        }
+        guard let pending = pendingWorkspaceLaunch, pending.workspaceAgent != nil,
+              pending.workspaceSession.projectID == project.id else { return nil }
+        return project.group(pending.workspaceSession.groupID)?.id
     }
 }
