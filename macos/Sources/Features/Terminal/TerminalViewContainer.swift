@@ -39,14 +39,18 @@ class TerminalViewContainer: NSView {
     /// a valid intrinsic size, this fallback is no longer used.
     var initialContentSize: NSSize?
 
+    // Keep the terminal's requested columns independent of sidebar visibility.
+    weak var sidebar: TerminalSidebarModel?
+
     override var intrinsicContentSize: NSSize {
         let hostingSize = terminalView.intrinsicContentSize
         // The hosting view returns a valid size once SwiftUI has laid out
         // with the correct idealWidth/idealHeight. Before that (when
         // @FocusedValue hasn't propagated), it returns a tiny default.
         // Fall back to initialContentSize in that case.
-        if let initialContentSize,
-           hostingSize.width < initialContentSize.width || hostingSize.height < initialContentSize.height {
+        guard var initialContentSize else { return hostingSize }
+        initialContentSize.width += sidebar?.layoutWidth ?? 0
+        if hostingSize.width < initialContentSize.width || hostingSize.height < initialContentSize.height {
             return initialContentSize
         }
         return hostingSize

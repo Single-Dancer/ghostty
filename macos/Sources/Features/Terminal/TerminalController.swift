@@ -61,6 +61,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// The notification cancellable for focused surface property changes.
     private var surfaceAppearanceCancellables: Set<AnyCancellable> = []
 
+    let sidebar = TerminalSidebarModel()
+
     init(_ ghostty: Ghostty.App,
          withBaseConfig base: Ghostty.SurfaceConfiguration? = nil,
          withSurfaceTree tree: SplitTree<Ghostty.SurfaceView>? = nil,
@@ -444,6 +446,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Create a new window and add it to the parent
         let controller = TerminalController.init(ghostty, withBaseConfig: baseConfig)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
+        controller.sidebar.setVisible(parentController.sidebar.isVisible)
         guard let window = controller.window else { return controller }
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors
@@ -593,6 +596,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// changes, when a window is closed, and when tabs are reordered
     /// with the mouse.
     func relabelTabs() {
+        sidebar.refresh()
+
         // We only listen for frame changes if we have more than 1 window,
         // otherwise the accessory view doesn't matter.
         tabListenForFrame = window?.tabbedWindows?.count ?? 0 > 1
@@ -665,6 +670,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Call this last in case it uses any of the properties above.
         window.syncAppearance(surfaceConfig)
+        sidebar.syncColors(config: ghostty.config, backgroundColor: window.preferredBackgroundColor)
         terminalViewContainer?.ghosttyConfigDidChange(ghostty.config, preferredBackgroundColor: window.preferredBackgroundColor)
     }
 
@@ -925,7 +931,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // but we only need this for this style of undo so we don't want to add it to
         // UndoState.
         let keyWindowIndex: Int?
-        if let keyWindow = tabGroup.windows.first(where: { $0.isKeyWindow }),
+        // A background window has a selected tab even when none of its tabs is key.
+        if let keyWindow = tabGroup.windows.first(where: { $0.isKeyWindow }) ?? tabGroup.selectedWindow,
             let keyController = keyWindow.windowController as? TerminalController,
             let keyUndoState = keyController.undoState {
             keyWindowIndex = undoStates.firstIndex {
@@ -952,14 +959,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // then we can't restore tabs.
             guard let firstController = controllers.first else { return }
 
-            // Add all subsequent controllers as tabs to the first window
-            for controller in controllers.dropFirst() {
-                controller.showWindow(nil)
-                if let firstWindow = firstController.window,
-                   let newWindow = controller.window {
-                    firstWindow.addTabbedWindowSafely(newWindow, ordered: .above)
-                }
-            }
+            // The undo initializer has already shown each window and restored its frame.
+            Self.restoreTabOrder(controllers.compactMap(\.window))
 
             // Make the appropriate window key. If we had a key window, restore it.
             // Otherwise, make the last window key.
@@ -968,6 +969,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             } else {
                 controllers.last?.window?.makeKeyAndOrderFront(nil)
             }
+            controllers.forEach { $0.sidebar.refresh() }
 
             // Register redo action on the first controller
             undoManager.registerUndo(
@@ -976,6 +978,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             ) { target in
                 target.closeWindowImmediately()
             }
+        }
+    }
+
+    static func restoreTabOrder(_ windows: [NSWindow]) {
+        guard let first = windows.first else { return }
+        // AppKit inserts each tab immediately after the first. Add the tail
+        // in reverse so the final order matches the original tab group.
+        for window in windows.dropFirst().reversed() {
+            first.addTabbedWindowSafely(window, ordered: .above)
         }
     }
 
@@ -1027,10 +1038,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let tabIndex: Int?
         weak var tabGroup: NSWindowTabGroup?
         let tabColor: TerminalTabColor
+        let sidebarVisible: Bool
     }
 
     convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
         self.init(ghostty, withSurfaceTree: undoState.surfaceTree)
+
+        // A surviving group may have changed its sidebar since the tab closed.
+        let selected = undoState.tabGroup?.selectedWindow as? TerminalWindow
+        sidebar.setVisible(selected?.terminalController?.sidebar.isVisible ?? undoState.sidebarVisible)
 
         // Show the window and restore its frame
         showWindow(nil)
@@ -1053,6 +1069,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
                 // Make it the key window
                 window.makeKeyAndOrderFront(nil)
+                sidebar.refresh()
             }
 
             // Restore focus to the previously focused surface
@@ -1082,7 +1099,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             focusedSurface: focusedSurface?.id,
             tabIndex: window.tabGroup?.windows.firstIndex(of: window),
             tabGroup: window.tabGroup,
-            tabColor: (window as? TerminalWindow)?.tabColor ?? .none)
+            tabColor: (window as? TerminalWindow)?.tabColor ?? .none,
+            sidebarVisible: sidebar.isVisible)
     }
 
     // MARK: - NSWindowController
@@ -1112,15 +1130,23 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             focusedSurface = view
         }
 
-        // Initialize our content view to the SwiftUI root
+        if let terminalWindow = window as? TerminalWindow {
+            sidebar.attach(to: terminalWindow, config: config)
+        }
+
+        // Keep the split tree in a stable sibling when the sidebar is toggled.
         let container = TerminalViewContainer {
-            TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            HStack(spacing: 0) {
+                TerminalSidebarView(model: sidebar)
+                TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            }
         }
 
         // Set the initial content size on the container so that
         // intrinsicContentSize returns the correct value immediately,
         // without waiting for @FocusedValue to propagate through the
         // SwiftUI focus chain.
+        container.sidebar = sidebar
         container.initialContentSize = focusedSurface?.initialSize
 
         window.contentView = container
@@ -1293,6 +1319,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     func windowDidBecomeMain(_ notification: Notification) {
+        sidebar.refresh()
+
         // Whenever we get focused, use that as our last window position for
         // restart. This differs from Terminal.app but matches iTerm2 behavior
         // and I think its sensible.
@@ -1522,6 +1550,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         syncAppearance(focusedSurface.derivedConfig)
 
         // We also want to get notified of certain changes to update our appearance.
+        focusedSurface.$pwd
+            .map(TerminalSidebarTab.directoryName)
+            .removeDuplicates()
+            .sink { [weak self] in self?.sidebar.current.directory = $0 }
+            .store(in: &surfaceAppearanceCancellables)
         focusedSurface.$derivedConfig
             .dropFirst()
             .sink { [weak self, weak focusedSurface] _ in self?.syncAppearanceOnPropertyChange(focusedSurface) }
@@ -1748,6 +1781,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 extension TerminalController {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleTerminalSidebar):
+            item.title = sidebar.isVisible ? "Hide Sidebar" : "Show Sidebar"
+            return sidebar.isAvailable
+
         case #selector(closeTabsOnTheRight):
             guard let window, let tabGroup = window.tabGroup else { return false }
             guard let currentIndex = tabGroup.windows.firstIndex(of: window) else { return false }

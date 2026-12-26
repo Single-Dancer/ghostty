@@ -76,6 +76,9 @@ final class TerminalRestorableState: TerminalRestorable {
     var titleOverride: String? {
         internalState.titleOverride
     }
+    var sidebarVisible: Bool? {
+        internalState.sidebarVisible
+    }
 
     /// Internal State we use to perform unit tests
     ///
@@ -84,6 +87,7 @@ final class TerminalRestorableState: TerminalRestorable {
     /// we use an internal type to perform migration and tests
     private let internalState: InternalState<Ghostty.SurfaceView>
 
+    @MainActor
     init(from controller: TerminalController) {
         internalState = .init(from: controller)
     }
@@ -158,6 +162,9 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         let c = TerminalController.init(
             appDelegate.ghostty,
             withSurfaceTree: state.surfaceTree)
+        if let visible = state.sidebarVisible {
+            c.sidebar.setVisible(visible)
+        }
         guard let window = c.window else {
             completionHandler(nil, TerminalRestoreError.windowDidNotLoad)
             return

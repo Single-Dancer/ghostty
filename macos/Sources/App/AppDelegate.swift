@@ -327,6 +327,7 @@ class AppDelegate: NSObject,
         }
 
         // Setup our menu
+        TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
         setupMenuImages()
 
         // Setup signal handlers

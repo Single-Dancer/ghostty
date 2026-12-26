@@ -229,7 +229,8 @@ class TerminalWindow: NSWindow {
 
     @discardableResult
     func beginInlineTabTitleEdit(for targetWindow: NSWindow) -> Bool {
-        tabTitleEditor.beginEditing(for: targetWindow)
+        guard terminalController?.sidebar.isVisible != true else { return false }
+        return tabTitleEditor.beginEditing(for: targetWindow)
     }
 
     @objc private func renameTabFromContextMenu(_ sender: NSMenuItem) {
@@ -302,7 +303,16 @@ class TerminalWindow: NSWindow {
         return childViewController.identifier == Self.tabBarIdentifier
     }
 
+    func syncSidebarTabBar() {
+        guard let sidebar = terminalController?.sidebar, sidebar.isAvailable else { return }
+        for accessory in titlebarAccessoryViewControllers where isTabBar(accessory) {
+            accessory.isHidden = sidebar.isVisible
+        }
+    }
+
     private func tabBarDidAppear() {
+        syncSidebarTabBar()
+
         // Remove our reset zoom accessory. For some reason having a SwiftUI
         // titlebar accessory causes our content view scaling to be wrong.
         // Removing it fixes it, we just need to remember to add it again later.
@@ -393,6 +403,7 @@ class TerminalWindow: NSWindow {
             tab.attributedTitle = attributedTitle
             guard title != oldValue else { return }
 
+            terminalController?.sidebar.current.title = title
             syncWindowTitleAppearance()
         }
     }
