@@ -1,0 +1,183 @@
+import AppKit
+import GhosttyKit
+
+/// AppKit can report the previous split when the destination tab becomes key,
+/// before SwiftUI has attached and focused the requested split.
+@MainActor
+final class WorkspaceFocus {
+    enum Attempt { case waitingForView, finished }
+
+    private var pending: (target: UUID, task: Task<Void, Never>)?
+
+    var isSelecting: Bool { pending?.task.isCancelled == false }
+
+    func accepts(_ id: UUID, firstResponder: UUID? = nil) -> Bool {
+        if let firstResponder, firstResponder != id { return false }
+        return !isSelecting || pending?.target == id
+    }
+
+    @discardableResult
+    func select(_ id: UUID, activate: () -> Void, focus: @escaping () -> Attempt) -> Task<Void, Never> {
+        pending?.task.cancel()
+        let task = Task { [weak self] in
+            // Match Ghostty.moveFocus's bounded wait for attachment, but
+            // stop if another click supersedes this selection.
+            for delay in [0, 50, 100, 200, 400] {
+                do {
+                    try await Task.sleep(for: .milliseconds(delay))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                if focus() == .finished { break }
+            }
+            if !Task.isCancelled { self?.pending = nil }
+        }
+        pending = (id, task)
+        activate()
+        return task
+    }
+}
+
+struct WorkspaceLocation {
+    let tab: Int
+    let split: Int?
+
+    func detail(directory: String?, project: String?, title: String) -> String {
+        let position = "标签 \(tab)" + (split.map { " · 分屏 \($0)" } ?? "")
+        guard let directory, directory != title, directory != project else { return position }
+        return "\(directory) · \(position)"
+    }
+}
+
+/// A transient index into the visible tab group, never a second split tree.
+struct WorkspaceSection: Identifiable {
+    struct Entry: Identifiable {
+        let surface: Ghostty.SurfaceView
+        let location: WorkspaceLocation
+        var id: UUID { surface.id }
+    }
+
+    let project: WorkspaceProject?
+    let entries: [Entry]
+    var sessions: [Ghostty.SurfaceView] { entries.map(\.surface) }
+    var id: UUID? { project?.id }
+
+    @MainActor
+    var mostRecent: Ghostty.SurfaceView? {
+        sessions.max {
+            ($0.workspaceSession.lastFocused ?? .distantPast) < ($1.workspaceSession.lastFocused ?? .distantPast)
+        }
+    }
+}
+
+extension TerminalSidebarModel {
+    var focusedSession: Ghostty.SurfaceView? {
+        current.window?.terminalController?.focusedSurface
+    }
+
+    func workspaceSections(in catalog: WorkspaceCatalog) -> [WorkspaceSection] {
+        let projectIDs = Set(catalog.projects.map(\.id))
+        var entries: [WorkspaceSection.Entry] = []
+        for (tabIndex, tab) in tabs.enumerated() {
+            guard let tree = tab.window?.terminalController?.surfaceTree else { continue }
+            for (index, surface) in tree.enumerated() {
+                let location = WorkspaceLocation(tab: tabIndex + 1, split: tree.isSplit ? index + 1 : nil)
+                entries.append(.init(surface: surface, location: location))
+            }
+        }
+        // Unavailable catalog entries (including a removed project's undo
+        // history) must never leave a running terminal unreachable.
+        let groups = Dictionary(grouping: entries) { entry in
+            entry.surface.workspaceSession.projectID.flatMap { projectIDs.contains($0) ? $0 : nil }
+        }
+        func section(_ project: WorkspaceProject?) -> WorkspaceSection {
+            let sorted = (groups[project?.id] ?? []).sorted {
+                ($0.surface.workspaceSession.order ?? .max) < ($1.surface.workspaceSession.order ?? .max)
+            }
+            return WorkspaceSection(project: project, entries: sorted)
+        }
+        var result = catalog.projects.map { section($0) }
+        if groups[nil] != nil { result.append(section(nil)) }
+        return result
+    }
+
+    func workspaceTreeDidChange() {
+        guard mode == .workspace, isVisible, let window = current.window else { return }
+        let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
+        selected.terminalController?.sidebar.objectWillChange.send()
+    }
+
+    func recordWorkspaceFocus(_ surface: Ghostty.SurfaceView?) {
+        guard let surface, let window = current.window, let owner = window.terminalController,
+              window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
+        let responder = window.firstResponder as? Ghostty.SurfaceView
+        guard owner.workspaceFocus.accepts(surface.id, firstResponder: responder?.id) else { return }
+        if surface.workspaceSession.projectID != nil {
+            surface.workspaceSession.lastFocused = Date()
+        }
+        if mode == .workspace && isVisible { objectWillChange.send() }
+    }
+
+    func selectSession(_ surface: Ghostty.SurfaceView) {
+        guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
+              let window = owner.window, tabs.contains(where: { $0.window === window }) else { return }
+        owner.workspaceFocus.select(surface.id) {
+            window.makeKeyAndOrderFront(nil)
+            if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
+                owner.updateZoomForNavigation(to: surface)
+            }
+        } focus: { [weak owner, weak window, weak surface] in
+            // The chosen tab can already have a first responder before it
+            // becomes key. Don't re-activate it if the user switched away.
+            guard let owner, let window, let surface, window.windowController === owner,
+                  owner.surfaceTree.contains(surface),
+                  window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else {
+                return .finished
+            }
+            guard surface.window === window else { return .waitingForView }
+            if window.makeFirstResponder(surface), window.firstResponder === surface {
+                // Selecting the existing first responder won't fire onChange.
+                owner.sidebar.recordWorkspaceFocus(surface)
+            }
+            return .finished
+        }
+    }
+
+    func assign(_ surface: Ghostty.SurfaceView, to projectID: UUID?) {
+        guard surface.workspaceSession.projectID != projectID else { return }
+        surface.workspaceSession = WorkspaceSession(projectID: projectID)
+        if let projectID {
+            WorkspaceCatalog.shared.setCollapsed(false, for: projectID)
+            if focusedSession === surface { recordWorkspaceFocus(surface) }
+        }
+        objectWillChange.send()
+    }
+
+    func moveSession(_ surface: Ghostty.SurfaceView, in section: WorkspaceSection, by offset: Int) {
+        var sessions = section.sessions
+        guard let index = sessions.firstIndex(of: surface), sessions.indices.contains(index + offset) else { return }
+        // The user's workspace order must not rearrange native tabs or panes.
+        sessions.swapAt(index, index + offset)
+        for (order, session) in sessions.enumerated() {
+            session.workspaceSession.order = order
+        }
+        objectWillChange.send()
+    }
+
+    @discardableResult
+    func newSession(in project: WorkspaceProject) throws -> TerminalController? {
+        let directory = try WorkspaceCatalog.checkedDirectory(project.directory)
+        guard let window = current.window, let controller = window.terminalController else { return nil }
+        var config = Ghostty.SurfaceConfiguration()
+        config.context = GHOSTTY_SURFACE_CONTEXT_TAB
+        config.workingDirectory = directory.path
+        WorkspaceCatalog.shared.setCollapsed(false, for: project.id)
+        return TerminalController.newTab(
+            controller.ghostty,
+            from: window,
+            withBaseConfig: config,
+            projectID: project.id
+        )
+    }
+}

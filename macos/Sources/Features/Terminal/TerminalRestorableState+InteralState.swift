@@ -16,6 +16,7 @@ extension TerminalRestorableState {
         let tabColor: TerminalTabColor?
         let titleOverride: String?
         var sidebarVisible: Bool?
+        var sidebarMode: TerminalSidebarMode?
     }
 }
 
@@ -29,6 +30,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             tabColor: (controller.window as? TerminalWindow)?.tabColor,
             titleOverride: controller.titleOverride,
             sidebarVisible: controller.sidebar.isAvailable ? controller.sidebar.isVisible : nil,
+            sidebarMode: controller.sidebar.isAvailable ? controller.sidebar.mode : nil,
         )
     }
 }

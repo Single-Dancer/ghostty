@@ -6,7 +6,11 @@ struct TerminalSidebarView: View {
     var body: some View {
         if model.isVisible {
             VStack(spacing: 0) {
-                tabList
+                if model.mode == .workspace {
+                    TerminalWorkspaceView(model: model)
+                } else {
+                    tabList
+                }
                 if !model.tabs.isEmpty {
                     SidebarResourceBar()
                         .foregroundStyle(model.foreground.opacity(0.75))
@@ -15,8 +19,8 @@ struct TerminalSidebarView: View {
                         }
                 }
             }
-            .frame(width: TerminalSidebarModel.width)
-            .background(model.foreground.opacity(0.12))
+            .frame(width: model.contentWidth)
+            .background(model.foreground.opacity(model.mode == .light ? 0.12 : 0.065))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(TerminalSidebarModel.inset)
             .background(model.background)
@@ -50,6 +54,7 @@ struct TerminalSidebarView: View {
             .contextMenu {
                 Button("New Tab") { model.current.window?.terminalController?.newTab(nil) }
                 Divider()
+                Button("项目工作区") { model.current.window?.terminalController?.showProjectWorkspace(nil) }
                 Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
             }
         }

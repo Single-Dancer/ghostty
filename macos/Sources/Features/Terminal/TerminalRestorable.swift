@@ -79,6 +79,9 @@ final class TerminalRestorableState: TerminalRestorable {
     var sidebarVisible: Bool? {
         internalState.sidebarVisible
     }
+    var sidebarMode: TerminalSidebarMode? {
+        internalState.sidebarMode
+    }
 
     /// Internal State we use to perform unit tests
     ///
@@ -162,6 +165,9 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         let c = TerminalController.init(
             appDelegate.ghostty,
             withSurfaceTree: state.surfaceTree)
+        if let mode = state.sidebarMode {
+            c.sidebar.setMode(mode)
+        }
         if let visible = state.sidebarVisible {
             c.sidebar.setVisible(visible)
         }

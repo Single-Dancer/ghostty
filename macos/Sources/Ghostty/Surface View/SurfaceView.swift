@@ -140,7 +140,9 @@ extension Ghostty {
                 HighlightOverlay(highlighted: surfaceView.highlighted)
 
                 // If our surface is not healthy, then we render an error view over it.
-                if !surfaceView.healthy {
+                if let pending = surfaceView.pendingWorkspaceLaunch {
+                    WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
+                } else if !surfaceView.healthy {
                     Rectangle().fill(ghostty.config.backgroundColor)
                     SurfaceRendererUnhealthyView()
                 } else if surfaceView.error != nil {
@@ -573,6 +575,9 @@ extension Ghostty {
     /// The configuration for a surface. For any configuration not set, defaults will be chosen from
     /// libghostty, usually from the Ghostty configuration.
     struct SurfaceConfiguration {
+        /// Native-only metadata needed before libghostty starts the PTY.
+        var workspaceSession = WorkspaceSession()
+
         /// Explicit font size to use in points
         var fontSize: Float32?
 

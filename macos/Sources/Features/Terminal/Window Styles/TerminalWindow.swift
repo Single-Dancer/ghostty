@@ -245,11 +245,14 @@ class TerminalWindow: NSWindow {
 
     override func mergeAllWindows(_ sender: Any?) {
         super.mergeAllWindows(sender)
+        terminalController?.syncMergedSidebars()
 
-        // It takes an event loop cycle to merge all the windows so we set a
-        // short timer to relabel the tabs (issue #1902)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            self?.terminalController?.relabelTabs()
+        // AppKit can add more tabs on the next run loop (issue #1902). Re-read
+        // the current settings only if the receiver is still in that group.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak group = tabGroup] in
+            guard let self else { return }
+            if let group, tabGroup === group { terminalController?.syncMergedSidebars() }
+            terminalController?.relabelTabs()
         }
     }
 

@@ -45,6 +45,8 @@ class BaseTerminalController: NSWindowController,
         didSet { syncFocusToSurfaceTree() }
     }
 
+    let workspaceFocus = WorkspaceFocus()
+
     /// The tree of splits within this terminal window.
     @Published var surfaceTree: SplitTree<Ghostty.SurfaceView> = .init() {
         didSet {
@@ -289,7 +291,9 @@ class BaseTerminalController: NSWindowController,
 
         // Create a new surface view
         guard let ghostty_app = ghostty.app else { return nil }
-        let newView = Ghostty.SurfaceView(ghostty_app, baseConfig: config)
+        var splitConfig = config ?? Ghostty.SurfaceConfiguration()
+        splitConfig.workspaceSession.projectID = oldView.workspaceSession.projectID
+        let newView = Ghostty.SurfaceView(ghostty_app, baseConfig: splitConfig)
 
         // Do the split
         let newTree: SplitTree<Ghostty.SurfaceView>
@@ -714,20 +718,19 @@ class BaseTerminalController: NSWindowController,
             return
         }
 
-        if surfaceTree.zoomed != nil {
-            if derivedConfig.splitPreserveZoom.contains(.navigation) {
-                surfaceTree = SplitTree(
-                    root: surfaceTree.root,
-                    zoomed: surfaceTree.root?.node(view: nextSurface))
-            } else {
-                surfaceTree = SplitTree(root: surfaceTree.root, zoomed: nil)
-            }
-        }
+        updateZoomForNavigation(to: nextSurface)
 
         // Move focus to the next surface
         DispatchQueue.main.async {
             Ghostty.moveFocus(to: nextSurface, from: target)
         }
+    }
+
+    func updateZoomForNavigation(to nextSurface: Ghostty.SurfaceView) {
+        guard surfaceTree.isZoomed else { return }
+        let zoomed = derivedConfig.splitPreserveZoom.contains(.navigation)
+            ? surfaceTree.root?.node(view: nextSurface) : nil
+        surfaceTree = SplitTree(root: surfaceTree.root, zoomed: zoomed)
     }
 
     @objc private func ghosttyDidToggleSplitZoom(_ notification: Notification) {
@@ -1259,7 +1262,9 @@ class BaseTerminalController: NSWindowController,
         // If when we become key our first responder is the window itself, then we
         // want to move focus to our focused terminal surface. This works around
         // various weirdness with moving surfaces around.
-        if let window, window.firstResponder == window, let focusedSurface {
+        // An explicit workspace selection already has a target. Queuing a
+        // second move to the old split can undo it after the tab attaches.
+        if let window, window.firstResponder == window, let focusedSurface, !workspaceFocus.isSelecting {
             DispatchQueue.main.async {
                 Ghostty.moveFocus(to: focusedSurface)
             }
@@ -1282,7 +1287,7 @@ class BaseTerminalController: NSWindowController,
         syncSurfaceTreeOcclusionState()
     }
 
-    private func syncSurfaceTreeOcclusionState() {
+    func syncSurfaceTreeOcclusionState() {
         let visible = self.window?.occlusionState.contains(.visible) ?? false
         for view in surfaceTree {
             if let surface = view.surface, view.isWindowVisible != visible {
@@ -1308,6 +1313,10 @@ class BaseTerminalController: NSWindowController,
     // MARK: First Responder
 
     @IBAction func close(_ sender: Any) {
+        if let view = focusedSurface, view.pendingWorkspaceLaunch != nil {
+            closeSurface(view, withConfirmation: false)
+            return
+        }
         guard let surface = focusedSurface?.surface else { return }
         ghostty.requestClose(surface: surface)
     }

@@ -796,7 +796,8 @@ class AppDelegate: NSObject,
         let configAny = notification.userInfo?[Ghostty.Notification.NewSurfaceConfigKey]
         let config = configAny as? Ghostty.SurfaceConfiguration
 
-        _ = TerminalController.newTab(ghostty, from: window, withBaseConfig: config)
+        _ = TerminalController.newTab(
+            ghostty, from: window, withBaseConfig: config, projectID: surfaceView.workspaceSession.projectID)
     }
 
     private func setDockBadge() {

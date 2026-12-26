@@ -176,6 +176,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Whenever our surface tree changes in any way (new split, close split, etc.)
         // we want to invalidate our state.
         invalidateRestorableState()
+        sidebar.workspaceTreeDidChange()
 
         // Update our zoom state
         if let window = window as? TerminalWindow {
@@ -421,13 +422,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     static func newTab(
         _ ghostty: Ghostty.App,
         from parent: NSWindow? = nil,
-        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil
+        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil,
+        projectID: UUID? = nil
     ) -> TerminalController? {
+        var config = baseConfig ?? Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = projectID
+
         // Making sure that we're dealing with a TerminalController. If not,
         // then we just create a new window.
         guard let parent,
               let parentController = parent.windowController as? TerminalController else {
-            return newWindow(ghostty, withBaseConfig: baseConfig, withParent: parent)
+            return newWindow(ghostty, withBaseConfig: config, withParent: parent)
         }
 
         // If our parent is in non-native fullscreen, then new tabs do not work.
@@ -444,8 +449,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         // Create a new window and add it to the parent
-        let controller = TerminalController.init(ghostty, withBaseConfig: baseConfig)
+        let controller = TerminalController.init(ghostty, withBaseConfig: config)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
+        controller.sidebar.setMode(parentController.sidebar.mode)
         controller.sidebar.setVisible(parentController.sidebar.isVisible)
         guard let window = controller.window else { return controller }
 
@@ -546,7 +552,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                     _ = TerminalController.newTab(
                         ghostty,
                         from: parent,
-                        withBaseConfig: baseConfig)
+                        withBaseConfig: baseConfig,
+                        projectID: projectID)
                 }
             }
         }
@@ -1039,6 +1046,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         weak var tabGroup: NSWindowTabGroup?
         let tabColor: TerminalTabColor
         let sidebarVisible: Bool
+        let sidebarMode: TerminalSidebarMode
     }
 
     convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
@@ -1046,6 +1054,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // A surviving group may have changed its sidebar since the tab closed.
         let selected = undoState.tabGroup?.selectedWindow as? TerminalWindow
+        sidebar.setMode(selected?.terminalController?.sidebar.mode ?? undoState.sidebarMode)
         sidebar.setVisible(selected?.terminalController?.sidebar.isVisible ?? undoState.sidebarVisible)
 
         // Show the window and restore its frame
@@ -1100,7 +1109,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             tabIndex: window.tabGroup?.windows.firstIndex(of: window),
             tabGroup: window.tabGroup,
             tabColor: (window as? TerminalWindow)?.tabColor ?? .none,
-            sidebarVisible: sidebar.isVisible)
+            sidebarVisible: sidebar.isVisible,
+            sidebarMode: sidebar.mode)
     }
 
     // MARK: - NSWindowController
@@ -1292,6 +1302,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowDidBecomeKey(_ notification: Notification) {
         super.windowDidBecomeKey(notification)
+        sidebar.recordWorkspaceFocus(window?.firstResponder as? Ghostty.SurfaceView ?? focusedSurface)
         self.relabelTabs()
         self.fixTabBar()
     }
@@ -1540,6 +1551,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
         super.focusedSurfaceDidChange(to: to)
+        sidebar.recordWorkspaceFocus(to)
 
         // We always cancel our event listener
         surfaceAppearanceCancellables.removeAll()
@@ -1783,6 +1795,11 @@ extension TerminalController {
         switch item.action {
         case #selector(toggleTerminalSidebar):
             item.title = sidebar.isVisible ? "Hide Sidebar" : "Show Sidebar"
+            return sidebar.isAvailable
+
+        case #selector(showLightSidebar), #selector(showProjectWorkspace):
+            let mode: TerminalSidebarMode = item.action == #selector(showLightSidebar) ? .light : .workspace
+            item.state = sidebar.mode == mode ? .on : .off
             return sidebar.isAvailable
 
         case #selector(closeTabsOnTheRight):

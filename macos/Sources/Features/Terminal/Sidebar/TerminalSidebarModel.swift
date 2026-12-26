@@ -3,6 +3,11 @@ import Combine
 import GhosttyKit
 import SwiftUI
 
+enum TerminalSidebarMode: String, Codable {
+    case light
+    case workspace
+}
+
 /// A tab represents one native window, including all of its splits. Keep the
 /// reference weak so a sidebar in another window cannot keep a closed tab alive.
 @MainActor
@@ -40,6 +45,7 @@ final class TerminalSidebarModel: ObservableObject {
     let current = TerminalSidebarTab()
     @Published private(set) var tabs: [TerminalSidebarTab] = []
     @Published private(set) var isVisible = true
+    @Published private(set) var mode: TerminalSidebarMode = .light
     @Published private(set) var background = Color.clear
     @Published private(set) var foreground = Color.primary
     private(set) var isAvailable = false
@@ -47,8 +53,14 @@ final class TerminalSidebarModel: ObservableObject {
     private var windowsObservation: NSKeyValueObservation?
     private var selectionObservation: NSKeyValueObservation?
 
-    var layoutWidth: CGFloat {
-        isVisible ? Self.width + 2 * Self.inset : 0
+    var contentWidth: CGFloat { mode == .light ? Self.width : 224 }
+    var layoutWidth: CGFloat { isVisible ? contentWidth + 2 * Self.inset : 0 }
+
+    func setMode(_ mode: TerminalSidebarMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        current.window?.contentView?.invalidateIntrinsicContentSize()
+        current.window?.invalidateRestorableState()
     }
 
     func attach(to window: TerminalWindow, config: Ghostty.Config) {
@@ -126,14 +138,35 @@ extension TerminalController {
         )
         item.setImageIfDesired(systemSymbolName: "sidebar.left")
         menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        menu.insertItem(withTitle: "轻量侧栏", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
+        menu.insertItem(withTitle: "项目工作区", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
+        menu.insertItem(.separator(), at: 3)
     }
 
     @IBAction func toggleTerminalSidebar(_ sender: Any?) {
+        updateSidebars(visible: !sidebar.isVisible, mode: sidebar.mode)
+    }
+
+    @IBAction func showLightSidebar(_ sender: Any?) {
+        updateSidebars(visible: true, mode: .light)
+    }
+
+    @IBAction func showProjectWorkspace(_ sender: Any?) {
+        updateSidebars(visible: true, mode: .workspace)
+    }
+
+    /// The window receiving Merge All Windows owns the resulting sidebar,
+    /// even when AppKit has already selected one of the incoming tabs.
+    func syncMergedSidebars() {
+        updateSidebars(visible: sidebar.isVisible, mode: sidebar.mode)
+    }
+
+    private func updateSidebars(visible: Bool, mode: TerminalSidebarMode) {
         guard let window, sidebar.isAvailable else { return }
-        let visible = !sidebar.isVisible
         for tab in window.tabGroup?.windows ?? [window] {
-            (tab.windowController as? TerminalController)?.sidebar.setVisible(visible)
+            guard let model = (tab.windowController as? TerminalController)?.sidebar, model.isAvailable else { continue }
+            model.setMode(mode)
+            model.setVisible(visible)
         }
     }
 }

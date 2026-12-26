@@ -8,6 +8,19 @@ import GhosttyKit
 extension Ghostty {
     /// The NSView implementation for a terminal surface.
     class SurfaceView: OSSurfaceView, Codable, Identifiable {
+        var workspaceSession = WorkspaceSession() {
+            didSet {
+                guard workspaceSession != oldValue else { return }
+                // Zoom detaches the other splits. Invalidate their owner
+                // without forcing a new window's nib to load.
+                if let window {
+                    window.invalidateRestorableState()
+                } else if let owner = BaseTerminalController.controller(owning: self), owner.isWindowLoaded {
+                    owner.window?.invalidateRestorableState()
+                }
+            }
+        }
+
         // The current title of the surface as defined by the pty. This can be
         // changed with escape codes.
         @Published private(set) var title: String = "" {
@@ -180,6 +193,9 @@ extension Ghostty {
         /// state so we're mixing this with direct surface access.
         private(set) var surfaceModel: Ghostty.Surface?
 
+        /// A missing workspace directory must not prevent restoring sibling splits.
+        @Published private(set) var pendingWorkspaceLaunch: SurfaceConfiguration?
+
         /// Returns the underlying C value for the surface. See "note" on surfaceModel.
         override var surface: ghostty_surface_t? {
             surfaceModel?.unsafeCValue
@@ -231,6 +247,7 @@ extension Ghostty {
 
         init(_ app: ghostty_app_t, baseConfig: SurfaceConfiguration? = nil, uuid: UUID? = nil) {
             self.markedText = NSMutableAttributedString()
+            self.workspaceSession = baseConfig?.workspaceSession ?? WorkspaceSession()
 
             // Our initial config always is our application wide config.
             if let appDelegate = NSApplication.shared.delegate as? AppDelegate {
@@ -383,9 +400,22 @@ extension Ghostty {
                 ]
             ) { [weak self] event in self?.localEventHandler(event) }
 
-            // Setup our surface. This will also initialize all the terminal IO.
-            let surface_cfg = baseConfig ?? SurfaceConfiguration()
-            let surface = surface_cfg.withCValue(view: self) { surface_cfg_c in
+            var config = baseConfig ?? SurfaceConfiguration()
+            if workspaceSession.projectID != nil {
+                do {
+                    try config.prepareWorkspaceDirectory(in: .shared)
+                } catch {
+                    pendingWorkspaceLaunch = config
+                    pwd = config.workingDirectory
+                    return
+                }
+                pwd = config.workingDirectory
+            }
+            startSurface(app, config: config)
+        }
+
+        private func startSurface(_ app: ghostty_app_t, config: SurfaceConfiguration) {
+            let surface = config.withCValue(view: self) { surface_cfg_c in
                 ghostty_surface_new(app, &surface_cfg_c)
             }
             guard let surface = surface else {
@@ -399,6 +429,26 @@ extension Ghostty {
 
             // The UTTypes that can be dragged onto this view.
             registerForDraggedTypes(Array(Self.dropTypes))
+        }
+
+        func retryWorkspaceLaunch(in directory: URL? = nil) throws {
+            guard var config = pendingWorkspaceLaunch, surface == nil,
+                  let owner = BaseTerminalController.controller(owning: self),
+                  let app = owner.ghostty.app else { return }
+            if let directory { config.workingDirectory = directory.path }
+            try config.prepareWorkspaceDirectory(in: .shared)
+            pendingWorkspaceLaunch = nil
+            pwd = config.workingDirectory
+            startSurface(app, config: config)
+            guard let surface, let window else { return }
+
+            // The placeholder is already attached. Replay the initial view callbacks.
+            ghostty_surface_set_display_id(surface, window.screen?.displayID ?? 0)
+            viewDidChangeBackingProperties()
+            owner.syncSurfaceTreeOcclusionState()
+            window.makeFirstResponder(self)
+            owner.syncFocusToSurfaceTree()
+            window.invalidateRestorableState()
         }
 
         required init?(coder: NSCoder) {
@@ -1764,6 +1814,10 @@ extension Ghostty {
         }
 
         @IBAction func closeSurface(_ sender: Any?) {
+            if pendingWorkspaceLaunch != nil {
+                BaseTerminalController.controller(owning: self)?.closeSurface(self, withConfirmation: false)
+                return
+            }
             guard let surface = self.surface else { return }
             let action = "close_surface"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
@@ -1894,6 +1948,7 @@ extension Ghostty {
             case uuid
             case title
             case isUserSetTitle
+            case workspaceSession
         }
 
         required convenience init(from decoder: Decoder) throws {
@@ -1908,6 +1963,8 @@ extension Ghostty {
             let uuid = UUID(uuidString: try container.decode(String.self, forKey: .uuid))
             var config = Ghostty.SurfaceConfiguration()
             config.workingDirectory = try container.decode(String?.self, forKey: .pwd)
+            config.workspaceSession = try container.decodeIfPresent(WorkspaceSession.self, forKey: .workspaceSession)
+                ?? WorkspaceSession()
             let savedTitle = try container.decodeIfPresent(String.self, forKey: .title)
             let isUserSetTitle = try container.decodeIfPresent(Bool.self, forKey: .isUserSetTitle) ?? false
 
@@ -1929,6 +1986,9 @@ extension Ghostty {
             try container.encode(id.uuidString, forKey: .uuid)
             try container.encode(title, forKey: .title)
             try container.encode(titleFromTerminal != nil, forKey: .isUserSetTitle)
+            if workspaceSession != WorkspaceSession() {
+                try container.encode(workspaceSession, forKey: .workspaceSession)
+            }
         }
     }
 }
