@@ -5,6 +5,8 @@
 pub const Termio = @This();
 
 const std = @import("std");
+const is_macos = @import("builtin").os.tag == .macos;
+const LineKill = if (is_macos) @import("LineKill.zig") else struct {};
 const assert = @import("../quirks.zig").inlineAssert;
 const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
@@ -64,6 +66,7 @@ mailbox: termio.Mailbox,
 /// The stream parser. This parses the stream of escape codes and so on
 /// from the child process and calls callbacks in the stream handler.
 terminal_stream: StreamHandler.Stream,
+line_kill: LineKill = .{},
 
 /// Last time the cursor was reset. This is used to prevent message
 /// flooding with cursor resets.
@@ -459,6 +462,12 @@ pub inline fn queueWrite(
     data: []const u8,
     linefeed: bool,
 ) !void {
+    if (is_macos and data.len == 1 and data[0] == 0x15 and !td.backend.exec.exited) {
+        self.line_kill.requestIfCanonical(td.backend.exec.read_thread_fd, .now(global.io(), .awake)) catch |err| {
+            // A failed mode query must never drop a keystroke.
+            log.warn("error checking line kill echo: {}", .{err});
+        };
+    }
     try self.backend.queueWrite(self.alloc, td, data, linefeed);
 }
 
@@ -733,6 +742,8 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
         }, .{ .instant = {} });
     }
 
+    const line_kill = is_macos and self.line_kill.beginRead(now);
+
     // If we have an inspector, we enter SLOW MODE because we need to
     // process a byte at a time alternating between the inspector handler
     // and the termio handler. This is very slow compared to our optimizations
@@ -747,8 +758,14 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
                 log.err("error recording pty read in inspector err={}", .{err});
             };
 
-            self.terminal_stream.next(byte);
+            if (line_kill) {
+                self.line_kill.feed(&self.terminal_stream, buf[i .. i + 1]);
+            } else {
+                self.terminal_stream.next(byte);
+            }
         }
+    } else if (line_kill) {
+        self.line_kill.feed(&self.terminal_stream, buf);
     } else {
         self.terminal_stream.nextSlice(buf);
     }
