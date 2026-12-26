@@ -37,7 +37,7 @@ struct WorkspaceCheckoutIdentity: Codable, Equatable, Sendable {
         let metadata = directory.appendingPathComponent(".git")
         if Self.isDirectory(metadata) {
             gitDirectory = metadata
-        } else if let registration = Self.link(at: metadata, prefix: "gitdir: ") {
+        } else if let registration = Self.registeredDirectory(at: metadata) {
             gitDirectory = registration
         } else {
             throw WorkspaceGitError.invalidWorktree
@@ -74,17 +74,10 @@ struct WorkspaceCheckoutIdentity: Codable, Equatable, Sendable {
     // Git's effective root can change through core.worktree or core.bare
     // without changing any of the registration files or their identities.
     func verifyGit(at directory: URL) async throws {
-        let result = try await WorkspaceGit.read(
-            in: directory, "rev-parse", "--is-inside-work-tree", "--show-toplevel",
-            "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"
-        )
-        let fields = result.components(separatedBy: "\n")
-        guard fields.count == 4, fields.first == "true" else { throw WorkspaceGitError.invalidWorktree }
-        let expected = [directory, gitDirectory, commonDirectory]
-        for (path, location) in zip(fields.dropFirst(), expected) {
-            guard path.hasPrefix("/"), URL(fileURLWithPath: path).resolvingSymlinksInPath().path == location.path else {
-                throw WorkspaceGitError.invalidWorktree
-            }
+        let paths = try await WorkspaceGit.worktreePaths(in: directory)
+        guard paths.root.path == directory.path, paths.git.path == gitDirectory.path,
+              paths.common.path == commonDirectory.path else {
+            throw WorkspaceGitError.invalidWorktree
         }
     }
 
@@ -96,6 +89,12 @@ struct WorkspaceCheckoutIdentity: Codable, Equatable, Sendable {
         if text.last == "\n" || text.last == "\r\n" { text.removeLast() }
         guard !text.contains(where: \.isNewline) else { return nil }
         return text
+    }
+
+    /// The recorded directory can be missing during a move. It is not proof
+    /// of a valid checkout until the registration has been checked both ways.
+    static func registeredDirectory(at file: URL) -> URL? {
+        link(at: file, prefix: "gitdir: ")
     }
 
     private static func link(at file: URL, prefix: String = "") -> URL? {

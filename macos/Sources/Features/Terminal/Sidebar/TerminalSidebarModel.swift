@@ -14,7 +14,9 @@ enum TerminalSidebarMode: String, Codable {
 final class TerminalSidebarTab: ObservableObject, Identifiable {
     weak var window: TerminalWindow?
     @Published var title = ""
-    @Published var directory: String?
+    @Published var location: WorkspaceSessionLocation?
+
+    var directory: String? { Self.directoryName(location?.path) }
 
     nonisolated static func directoryName(_ path: String?) -> String? {
         guard let path, !path.isEmpty else { return nil }

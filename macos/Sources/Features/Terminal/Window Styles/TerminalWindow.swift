@@ -434,7 +434,9 @@ class TerminalWindow: NSWindow {
             .filter({ $0.superview?.className == "NSTitlebarView" })
     }
 
-    // Cancellables for the frame change of the text fields in the titlebar.
+    weak var workspaceContextView: NSView?
+
+    // Track frame changes of both the title and the workspace accessory.
     private var titlebarTextFieldFrameCancellables = Set<AnyCancellable>()
 
     // Return a styled representation of our title property.
@@ -482,6 +484,15 @@ class TerminalWindow: NSWindow {
 
         titlebarTextFieldFrameCancellables.removeAll()
 
+        // AppKit moves the container (not the hosting view) when the context
+        // or a neighboring accessory such as the zoom button changes size.
+        if let container = workspaceContextView?.superview {
+            container.postsFrameChangedNotifications = true
+            NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: container)
+                .sink { [weak self] _ in self?.syncWindowTitleAppearance() }
+                .store(in: &titlebarTextFieldFrameCancellables)
+        }
+
         // macOS 15 doesn't seem to need to adjust the frame.
         //
         // When using custom font, we always expand the frame to
@@ -489,7 +500,7 @@ class TerminalWindow: NSWindow {
         //
         // AppKit will relayout the frame when the font changes, that's
         // why we need this hack in the first place.
-        guard #available(macOS 26.0, *), titlebarFont != nil else {
+        guard needsCustomTitleSize || (workspaceContextView?.frame.width ?? 0) > 0 else {
             return
         }
 
@@ -517,15 +528,24 @@ class TerminalWindow: NSWindow {
         }
     }
 
+    private var needsCustomTitleSize: Bool {
+        if #available(macOS 26.0, *) { return titlebarFont != nil }
+        return false
+    }
+
     private func setWindowTitleFrameSize(_ textfield: NSTextField) {
         guard let superview = textfield.superview else { return }
 
-        // Button group size estimate: 92.
-        // Make the available space a little bit smaller.
-        let fittingSize = textfield.sizeThatFits(superview.bounds.insetBy(dx: 92/2 + 6, dy: 0).size)
-        // We make the frame a little bit higher so fixed-width fonts can
-        // align center vertically as well.
-        let properSize = CGSize(width: fittingSize.width, height: fittingSize.height * 1.1)
+        var properSize = textfield.frame.size
+        if needsCustomTitleSize {
+            // Leave room for the window controls and vertically center fixed-width fonts.
+            let fittingSize = textfield.sizeThatFits(superview.bounds.insetBy(dx: 92/2 + 6, dy: 0).size)
+            properSize = CGSize(width: fittingSize.width, height: fittingSize.height * 1.1)
+        }
+        if let context = workspaceContextView, context.window === superview.window, context.frame.width > 0 {
+            let edge = context.convert(context.bounds, to: superview).minX
+            properSize.width = min(properSize.width, max(0, edge - textfield.frame.minX - 10))
+        }
 
         guard textfield.frame.size != properSize else { return }
         textfield.frame.size = properSize

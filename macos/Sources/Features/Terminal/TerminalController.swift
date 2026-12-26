@@ -1149,6 +1149,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         if let terminalWindow = window as? TerminalWindow {
             sidebar.attach(to: terminalWindow, config: config)
+            if sidebar.isAvailable {
+                terminalWindow.installWorkspaceContext(sidebar)
+            }
         }
 
         // Keep the split tree in a stable sibling when the sidebar is toggled.
@@ -1577,14 +1580,22 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // When our focus changes, we update our window appearance based on the
         // currently focused surface.
-        guard let focusedSurface else { return }
+        guard let focusedSurface else {
+            sidebar.current.location = nil
+            return
+        }
         syncAppearance(focusedSurface.derivedConfig)
 
-        // We also want to get notified of certain changes to update our appearance.
+        // Bind both views to the same surface, including focus transfers during split moves.
         focusedSurface.$pwd
-            .map(TerminalSidebarTab.directoryName)
+            .combineLatest(focusedSurface.$pendingWorkspaceLaunch, focusedSurface.$error)
+            .map { [id = focusedSurface.id] path, pending, error -> WorkspaceSessionLocation? in
+                // A failed launch can still have a configured pwd even though it has no PTY.
+                guard error == nil else { return nil }
+                return WorkspaceSessionLocation(id: id, path: path, pending: pending != nil)
+            }
             .removeDuplicates()
-            .sink { [weak self] in self?.sidebar.current.directory = $0 }
+            .sink { [weak self] in self?.sidebar.current.location = $0 }
             .store(in: &surfaceAppearanceCancellables)
         focusedSurface.$derivedConfig
             .dropFirst()
