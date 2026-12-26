@@ -8,6 +8,7 @@ struct TerminalWorkspaceView: View {
         let sections = model.workspaceSections(in: catalog)
         let selection = model.focusedSession?.id
         VStack(spacing: 0) {
+            WorkspaceAgentShortcuts(model: model)
             HStack {
                 Text("项目")
                     .font(.system(size: 12, weight: .semibold))
@@ -80,7 +81,8 @@ struct TerminalWorkspaceView: View {
                 ForEach(section.entries) { entry in
                     WorkspaceSessionRow(
                         model: model, entry: entry, section: section,
-                        projects: catalog.projects, selected: entry.id == selection
+                        projects: catalog.projects, selected: entry.id == selection,
+                        status: entry.surface.workspaceAgent?.status
                     )
                 }
             }
@@ -117,17 +119,28 @@ struct TerminalWorkspaceView: View {
                 .contentShape(Rectangle())
             }
             .help(project.directory.path)
-            Button { model.openSession(in: project) } label: {
+            if project.conversations?.isEmpty == false {
+                Button { model.historyProject = project } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 13))
+                        .frame(width: 24, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .help("最近对话")
+                .accessibilityLabel("\(project.name) 最近对话")
+            }
+            Button { model.newSessionProject = project } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("在 \(project.name) 新建终端")
-            .help("新建终端")
+            .accessibilityLabel("在 \(project.name) 新建会话")
+            .help("新建 Codex、Claude Code 或 Shell 会话")
         }
         .contextMenu {
-            Button("新建终端") { model.openSession(in: project) }
+            Button("新建会话…") { model.newSessionProject = project }
+            Button("新建 Shell") { model.openSession(in: project) }
             Button("重命名项目…") { model.renameProject(project) }
             Button("重新定位…") { model.chooseDirectory(for: project) }
             Divider()

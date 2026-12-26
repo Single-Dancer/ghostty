@@ -55,4 +55,31 @@ struct WorkspaceDirectoryTests {
         try config.prepareWorkspaceDirectory(in: catalog)
         #expect(config.workingDirectory == nil)
     }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func pendingResumeBlocksNativeRedoWithoutKeepingTheSurfaceAlive() throws {
+        let app = try #require((NSApp?.delegate as? AppDelegate)?.ghostty.app)
+        let id = UUID()
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workspaceAgent = .codex
+        config.workspaceProjectDirectory = missing
+        config.workspaceResumeID = id
+        config.workingDirectory = missing.path
+        let item = WorkspaceConversation(tool: .codex, sessionID: id, name: nil, subdirectory: "", updated: Date())
+        try autoreleasepool {
+            let pending = Ghostty.SurfaceView(app, baseConfig: config)
+            #expect(pending.surface == nil)
+            #expect(item.liveSurface === pending)
+            #expect(item.action == .wait)
+            #expect(throws: WorkspaceLaunchError.conversationInUse) {
+                try config.prepareWorkspaceDirectory(in: .shared)
+            }
+            try WorkspaceConversationRegistry.shared.requireAvailable(.codex, sessionID: id, excluding: pending)
+            try WorkspaceConversationRegistry.shared.requireAvailable(.claude, sessionID: id)
+        }
+        #expect(item.liveSurface == nil)
+        #expect(item.action == .resume)
+    }
 }

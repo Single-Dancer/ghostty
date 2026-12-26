@@ -1,0 +1,166 @@
+import AppKit
+import Combine
+
+/// The helper runs before AppKit initialization. It cannot approve a request
+/// or write to the terminal, even when the observation channel is unavailable.
+enum WorkspaceAgentHook {
+    static let route = "GHOSTTY_WORKSPACE_EVENT_ID"
+
+    static func handle(_ arguments: [String]) -> Bool {
+        guard arguments.count > 1 else { return false }
+        let message: WorkspaceAgentChannel.Message
+        switch arguments[1] {
+        case "+workspace-exit" where arguments.count == 3:
+            guard let code = UInt8(arguments[2]) else { return true }
+            message = .exit(code)
+        case "+workspace-event" where arguments.count == 2:
+            guard ProcessInfo.processInfo.environment[route] != nil, let event = readEvent() else { return true }
+            message = .event(event)
+        default:
+            return false
+        }
+        guard let token = ProcessInfo.processInfo.environment[route].flatMap(UUID.init(uuidString:)) else {
+            return true
+        }
+        if !WorkspaceAgentChannel.deliver(message, to: token) {
+            Ghostty.logger.warning("Could not deliver a workspace agent event")
+        }
+        return true
+    }
+
+    private static func readEvent() -> WorkspaceAgentEvent? {
+        // Drain large tool results without retaining unbounded terminal data.
+        var payload = Data()
+        let limit = 1_048_576
+        let input = FileHandle.standardInput
+        do {
+            while let chunk = try input.read(upToCount: 16_384), !chunk.isEmpty {
+                if payload.count <= limit { payload.append(chunk) }
+            }
+        } catch {
+            Ghostty.logger.warning("Could not read a workspace agent event")
+            return nil
+        }
+        guard payload.count <= limit else {
+            Ghostty.logger.warning("Workspace agent event exceeded the input limit")
+            return nil
+        }
+        return WorkspaceAgentEvent.parse(payload)
+    }
+}
+
+/// Lives with the actual PTY, including while it is held by the undo stack.
+@MainActor
+final class WorkspaceAgentSession: ObservableObject {
+    let tool: WorkspaceAgent
+    let launchProjectID: UUID?
+    private let projectDirectory: URL?
+    private let directory: URL
+    private weak var surface: Ghostty.SurfaceView?
+    @Published private(set) var status = WorkspaceAgentStatus()
+    private(set) var sessionID: UUID?
+    private var channel: WorkspaceAgentChannel?
+    private var lastGroup: pid_t?
+    private var wrapperFailure: Bool?
+    private var hasTurn = false
+
+    init(_ tool: WorkspaceAgent, surface: Ghostty.SurfaceView, config: inout Ghostty.SurfaceConfiguration) throws {
+        self.tool = tool
+        self.surface = surface
+        sessionID = config.workspaceResumeID
+        launchProjectID = config.workspaceSession.projectID
+        projectDirectory = config.workspaceProjectDirectory
+        guard let path = config.workingDirectory, let physical = realpath(path, nil) else {
+            throw WorkspaceCatalog.DirectoryError.unavailable
+        }
+        defer { free(physical) }
+        let resolved = String(cString: physical)
+        directory = URL(fileURLWithPath: path)
+        guard directory.resolvingSymlinksInPath().path == path else {
+            throw WorkspaceCatalog.DirectoryError.unavailable
+        }
+        let listener = try WorkspaceAgentChannel { [weak self] message, groups in
+            self?.receive(message, groups: groups) ?? false
+        }
+        channel = listener
+        config.environmentVariables[WorkspaceAgentHook.route] = listener.token.uuidString
+        config.environmentVariables["GHOSTTY_WORKSPACE_DIRECTORY"] = resolved
+    }
+
+    private func receive(_ message: WorkspaceAgentChannel.Message, groups: Set<pid_t>) -> Bool {
+        guard let surface else { return false }
+        let foreground = surface.surfaceModel?.foregroundPID.flatMap { pid_t(exactly: $0) }
+        let finished = surface.processExited || status.phase.finished
+        guard let group = foreground ?? (finished ? lastGroup : nil), groups.contains(group) else { return false }
+        lastGroup = group
+
+        switch message {
+        case .exit(let code):
+            // An exit report is advisory until the underlying PTY actually exits.
+            wrapperFailure = code != 0
+            if finished { exit(failed: code != 0) }
+        case .event(let event):
+            guard accepts(event, finished: finished) else { return false }
+            if let id = event.sessionID { track(id, event: event) }
+            if !finished { update { $0.apply(event, focused: surface.workspaceReplyVisible) } }
+        }
+        return true
+    }
+
+    private func accepts(_ event: WorkspaceAgentEvent, finished: Bool) -> Bool {
+        if finished {
+            // Only persist a delayed final record from the known turn. An
+            // already terminated session must never be marked active again.
+            guard hasTurn, event.hasHistory, event.sessionID == sessionID,
+                  status.turnID == nil || event.turnID == status.turnID,
+                  [.stopped, .ended, .interrupted, .turnFailed].contains(event.kind) else { return false }
+        } else if event.kind == .started && event.source != .compact {
+            return true
+        }
+        if let id = event.sessionID, let sessionID, id != sessionID { return false }
+        return status.acceptsTurn(event)
+    }
+
+    private func track(_ id: UUID, event: WorkspaceAgentEvent) {
+        if id != sessionID {
+            sessionID = id
+            hasTurn = false
+            WorkspaceConversationRegistry.shared.changed()
+        }
+        if event.kind == .started && event.source != .compact { hasTurn = false }
+        // Stop may be redelivered after the transcript becomes available.
+        // Only the first Stop can establish a turn without a submission.
+        if event.kind == .submitted || (event.kind == .stopped && !status.receivedStop) { hasTurn = true }
+        guard hasTurn, event.hasHistory, let surface, let launchProjectID else { return }
+        guard WorkspaceConversationRegistry.shared.surface(for: tool, sessionID: id, excluding: surface) == nil else {
+            return
+        }
+        WorkspaceCatalog.shared.recordConversation(
+            id, tool: tool, title: surface.titleOverride, projectID: launchProjectID,
+            directory: directory, projectDirectory: projectDirectory
+        )
+        if event.kind != .submitted { hasTurn = false }
+    }
+
+    func markRead() {
+        guard status.unread else { return }
+        update { $0.markRead() }
+    }
+
+    func exit(failed: Bool) {
+        update { $0.exit(failed: wrapperFailure ?? failed, authoritative: wrapperFailure != nil) }
+    }
+
+    private func update(_ body: (inout WorkspaceAgentStatus) -> Void) {
+        var next = status
+        body(&next)
+        guard status != next else { return }
+        let changedLiveness = status.phase.finished != next.phase.finished
+        let changedBadge = status.phase != next.phase || status.unread != next.unread
+        status = next
+        if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
+        guard changedBadge, let surface,
+              let owner = TerminalController.controller(owning: surface) as? TerminalController else { return }
+        owner.sidebar.workspaceTreeDidChange()
+    }
+}

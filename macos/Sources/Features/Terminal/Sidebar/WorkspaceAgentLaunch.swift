@@ -1,0 +1,163 @@
+import AppKit
+import GhosttyKit
+
+enum WorkspaceLaunchError: LocalizedError {
+    case outsideProject, missingExecutable, invalidConfiguration
+    case directoryChanged, conversationInUse
+
+    var errorDescription: String? {
+        switch self {
+        case .outsideProject: return "请选择项目目录或它的子目录。"
+        case .missingExecutable: return "找不到当前应用的可执行文件，无法接入会话事件。"
+        case .invalidConfiguration: return "无法生成会话的事件配置。"
+        case .directoryChanged: return "目录已变更，请重新确认项目和会话目录。"
+        case .conversationInUse: return "该对话已在其他终端打开，请前往原会话，或等它退出后重试。"
+        }
+    }
+}
+
+extension WorkspaceProject {
+    @MainActor
+    func sessionDirectory(_ selection: URL?, in catalog: WorkspaceCatalog? = nil) throws -> URL {
+        if let catalog, catalog.projects.first(where: { $0.id == id })?.directory.path != directory.path {
+            throw WorkspaceLaunchError.directoryChanged
+        }
+        // The catalog stores a canonical path. A new link at that path must
+        // never silently redefine the project boundary or the saved child.
+        let root = try WorkspaceCatalog.checkedDirectory(directory)
+        guard directory.path == root.path else { throw WorkspaceLaunchError.directoryChanged }
+        let child = try selection.map(WorkspaceCatalog.checkedDirectory) ?? root
+        guard child.pathComponents.starts(with: root.pathComponents) else {
+            throw WorkspaceLaunchError.outsideProject
+        }
+        if let selection, selection.path != child.path { throw WorkspaceLaunchError.directoryChanged }
+        guard FileManager.default.isReadableFile(atPath: child.path) else {
+            throw WorkspaceCatalog.DirectoryError.unavailable
+        }
+        return child
+    }
+}
+
+enum WorkspaceAgent: String, CaseIterable, Codable {
+    case codex = "Codex"
+    case claude = "Claude Code"
+
+    private var events: [String] {
+        let common = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse",
+                      "Stop", "Interrupt", "SessionEnd"]
+        switch self {
+        case .codex: return common + ["PreToolUse", "PreModelRequest"]
+        case .claude:
+            return common + [
+                "PostToolUseFailure", "PostToolBatch", "PermissionDenied",
+                "Elicitation", "ElicitationResult", "Notification", "StopFailure",
+            ]
+        }
+    }
+
+    private static func quote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    func command(executable: String, resumeID: UUID? = nil) throws -> String {
+        let observer = "\(Self.quote(executable)) +workspace-event"
+        var arguments: [String]
+        switch self {
+        case .codex:
+            // Session flags let Codex review the exact same command on each
+            // launch. Keep the per-surface routing ID out of the hook definition.
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .withoutEscapingSlashes
+            guard let command = String(data: try encoder.encode(observer), encoding: .utf8) else {
+                throw WorkspaceLaunchError.invalidConfiguration
+            }
+            let group = #"[{hooks=[{type="command",command=\#(command),timeout=3}]}]"#
+            let hooks = events.map { "\($0)=\(group)" }.joined(separator: ",")
+            arguments = ["codex", "--no-daemon", "-c", "hooks={\(hooks)}"]
+        case .claude:
+            let handler: [String: Any] = ["type": "command", "command": observer, "timeout": 3]
+            let hooks = Dictionary(uniqueKeysWithValues: events.map { ($0, [["hooks": [handler]]]) })
+            let json = try JSONSerialization.data(withJSONObject: ["hooks": hooks], options: [.sortedKeys])
+            guard let settings = String(data: json, encoding: .utf8) else {
+                throw WorkspaceLaunchError.invalidConfiguration
+            }
+            arguments = ["claude", "--settings", settings]
+        }
+        if let resumeID {
+            // A saved tui.resume_cwd preference can otherwise redirect a
+            // relocated conversation back into the old checkout.
+            if self == .codex { arguments += ["--cd", "."] }
+            arguments += [self == .codex ? "resume" : "--resume", resumeID.uuidString.lowercased()]
+        }
+
+        // A GUI launch often lacks the shell's pnpm/nvm PATH. Load it in the
+        // new PTY and re-check cwd after the user's startup files have run.
+        // macOS login(1) loses the child's exit code. Report it before the
+        // wrapper exits, including failures to resolve the directory or CLI.
+        let script = #"""
+        function ghostty_start_workspace_agent() {
+          builtin cd -P -- "$GHOSTTY_WORKSPACE_DIRECTORY" || return 1
+          if [[ "$PWD" != "$GHOSTTY_WORKSPACE_DIRECTORY" ]]; then
+            print -u2 -- "项目目录已改变，请重新定位。"
+            return 1
+          fi
+          unset GHOSTTY_WORKSPACE_DIRECTORY
+          if ! whence -p -- "$1" >/dev/null; then
+            print -u2 -- "找不到 $1，请检查终端中的 PATH 和工具安装位置。"
+            return 127
+          fi
+          command "$@"
+        }
+        result=0
+        ghostty_start_workspace_agent "$@" || result=$?
+        \#(Self.quote(executable)) +workspace-exit "$result" </dev/null
+        exit "$result"
+        """#
+        let values = [script, "ghostty"] + arguments
+        // On macOS libghostty already prefixes shell commands with "exec -l".
+        return "/bin/zsh -ilc " + values.map(Self.quote).joined(separator: " ")
+    }
+}
+
+extension TerminalSidebarModel {
+    @discardableResult
+    func newSession(
+        in project: WorkspaceProject,
+        agent: WorkspaceAgent? = nil,
+        name: String = "",
+        directory selection: URL? = nil,
+        splitRight: Bool = false,
+        resumeID: UUID? = nil
+    ) throws -> TerminalController? {
+        let directory = try project.sessionDirectory(selection, in: .shared)
+        guard let window = current.window, let controller = window.terminalController else { return nil }
+        var config = Ghostty.SurfaceConfiguration()
+        config.context = splitRight ? GHOSTTY_SURFACE_CONTEXT_SPLIT : GHOSTTY_SURFACE_CONTEXT_TAB
+        config.workingDirectory = directory.path
+        if let agent {
+            if let resumeID {
+                try WorkspaceConversationRegistry.shared.requireAvailable(agent, sessionID: resumeID)
+            }
+            guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
+            config.command = try agent.command(executable: executable, resumeID: resumeID)
+            config.workspaceAgent = agent
+            config.workspaceProjectDirectory = project.directory
+            config.workspaceResumeID = resumeID
+        }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        config.workspaceTitle = title.isEmpty ? nil : title
+        WorkspaceCatalog.shared.setCollapsed(false, for: project.id)
+        if splitRight {
+            config.workspaceSession.projectID = project.id
+            guard let focus = focusedSession,
+                  controller.newSplit(at: focus, direction: .right, baseConfig: config) != nil else { return nil }
+            return controller
+        }
+        return TerminalController.newTab(
+            controller.ghostty,
+            from: window,
+            withBaseConfig: config,
+            projectID: project.id
+        )
+    }
+}

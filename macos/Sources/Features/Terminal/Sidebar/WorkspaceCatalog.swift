@@ -6,6 +6,7 @@ struct WorkspaceProject: Identifiable, Codable, Equatable {
     var directory: URL
     var name: String
     var isCollapsed = false
+    var conversations: [WorkspaceConversation]?
 }
 
 /// Stored with the native surface, so moving a split or undoing a close keeps
@@ -116,5 +117,37 @@ final class WorkspaceCatalog: ObservableObject {
 
     func remove(_ id: UUID) {
         projects.removeAll { $0.id == id }
+    }
+
+    func recordConversation(
+        _ id: UUID, tool: WorkspaceAgent, title: String?, projectID: UUID, directory: URL,
+        projectDirectory: URL? = nil
+    ) {
+        guard storageError == nil, let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
+        let root = (projectDirectory ?? projects[index].directory).pathComponents
+        guard directory.pathComponents.starts(with: root) else { return }
+        let record = WorkspaceConversation(
+            tool: tool, sessionID: id, name: title,
+            subdirectory: directory.pathComponents.dropFirst(root.count).joined(separator: "/"),
+            updated: Date()
+        )
+        // Older entries might have been written under a reassigned sidebar
+        // group. Repair only this conversation, in the same preferences write.
+        var updated = projects
+        for position in updated.indices {
+            updated[position].conversations?.removeAll { $0.tool == tool && $0.sessionID == id }
+        }
+        var recent = updated[index].conversations ?? []
+        recent.insert(record, at: 0)
+        // Bound the preferences index only. CLI-owned history stays on disk.
+        updated[index].conversations = Array(recent.prefix(50))
+        projects = updated
+    }
+
+    func renameConversation(_ id: UUID, tool: WorkspaceAgent, projectID: UUID, to name: String?) {
+        guard storageError == nil, let index = projects.firstIndex(where: { $0.id == projectID }),
+              let position = projects[index].conversations?.firstIndex(where: { $0.tool == tool && $0.sessionID == id }),
+              projects[index].conversations?[position].name != name else { return }
+        projects[index].conversations?[position].name = name
     }
 }

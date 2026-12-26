@@ -577,6 +577,10 @@ extension Ghostty {
     struct SurfaceConfiguration {
         /// Native-only metadata needed before libghostty starts the PTY.
         var workspaceSession = WorkspaceSession()
+        var workspaceAgent: WorkspaceAgent?
+        var workspaceProjectDirectory: URL?
+        var workspaceResumeID: UUID?
+        var workspaceTitle: String?
 
         /// Explicit font size to use in points
         var fontSize: Float32?
@@ -655,7 +659,10 @@ extension Ghostty {
                 return try command.withCString { cCommand in
                     config.command = cCommand
 
-                    return try initialInput.withCString { cInput in
+                    // nil inherits the user's global startup input. An agent
+                    // must never receive that text, even when resuming.
+                    let startupInput = workspaceAgent == nil ? initialInput : ""
+                    return try startupInput.withCString { cInput in
                         config.initial_input = cInput
 
                         // Convert dictionary to arrays for easier processing

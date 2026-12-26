@@ -6,6 +6,7 @@ struct WorkspaceSessionRow: View {
     let section: WorkspaceSection
     let projects: [WorkspaceProject]
     let selected: Bool
+    let status: WorkspaceAgentStatus?
     @State private var hovered = false
     @State private var title = ""
     @State private var directory: String?
@@ -15,19 +16,23 @@ struct WorkspaceSessionRow: View {
     var body: some View {
         Button { model.selectSession(surface) } label: {
             HStack(spacing: 9) {
-                Image(systemName: "terminal")
+                Image(systemName: surface.workspaceAgent == nil ? "terminal" : "sparkle")
                     .font(.system(size: 13))
                     .foregroundStyle(model.foreground.opacity(selected ? 1 : 0.7))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title.isEmpty ? "终端" : title)
                         .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    Text(verbatim: entry.location.detail(directory: directory, project: section.project?.name, title: title))
+                    Text(verbatim: detail)
                         .font(.system(size: 11))
                         .foregroundStyle(model.foreground.opacity(0.65))
                         .truncationMode(.head)
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)
+                if let status {
+                    Spacer(minLength: 0)
+                    WorkspaceAgentBadge(status: status)
+                }
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 41, alignment: .leading)
@@ -41,7 +46,7 @@ struct WorkspaceSessionRow: View {
         .padding(.leading, 13)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(surface.pwd ?? title)
+        .help([surface.pwd, status?.phase.rawValue].compactMap { $0 }.joined(separator: "\n"))
         // Avoid invalidating the sidebar for unrelated surface changes such as mouse movement.
         .onReceive(surface.$title) { title = $0 }
         .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
@@ -72,5 +77,12 @@ struct WorkspaceSessionRow: View {
                 surface.closeSurface(nil)
             }
         }
+    }
+
+    private var detail: String {
+        if let agent = surface.workspaceAgent, let status {
+            return "\(agent.tool.rawValue) · \(status.phase.rawValue)"
+        }
+        return entry.location.detail(directory: directory, project: section.project?.name, title: title)
     }
 }

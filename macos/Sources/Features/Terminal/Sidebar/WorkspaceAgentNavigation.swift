@@ -1,0 +1,190 @@
+import SwiftUI
+
+extension TerminalSidebarTab {
+    var agents: [Ghostty.SurfaceView] {
+        guard let tree = window?.terminalController?.surfaceTree else { return [] }
+        return tree.filter { surface in
+            guard let session = surface.workspaceAgent else { return false }
+            return !session.status.phase.finished
+        }
+    }
+}
+
+extension TerminalSidebarModel {
+    var returnTarget: Ghostty.SurfaceView? {
+        guard let previousSession, previousSession !== focusedSession,
+              let owner = TerminalController.controller(owning: previousSession),
+              tabs.contains(where: { $0.window === owner.window }) else { return nil }
+        return previousSession
+    }
+
+    func visitAgent(_ surface: Ghostty.SurfaceView) {
+        guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
+              tabs.contains(where: { $0.window === owner.window }) else { return }
+        if mode == .workspace, let projectID = surface.workspaceSession.projectID {
+            WorkspaceCatalog.shared.setCollapsed(false, for: projectID)
+        }
+        if let current = focusedSession, current !== surface {
+            owner.sidebar.previousSession = current
+            owner.sidebar.objectWillChange.send()
+        }
+        selectSession(surface)
+    }
+
+    func returnToSession(_ surface: Ghostty.SurfaceView) {
+        previousSession = nil
+        objectWillChange.send()
+        selectSession(surface)
+    }
+}
+
+struct WorkspaceAgentShortcuts: View {
+    @ObservedObject var model: TerminalSidebarModel
+
+    var body: some View {
+        let agents = model.tabs.flatMap(\.agents)
+        let pending = agents.filter { $0.workspaceAgent?.status.phase.needsResponse == true }
+        if !agents.isEmpty {
+            VStack(spacing: 2) {
+                WorkspaceAgentLink(model: model, sessions: agents, all: true)
+                if !pending.isEmpty {
+                    WorkspaceAgentLink(model: model, sessions: pending)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 8)
+            Divider().padding(.horizontal, 10)
+        }
+    }
+}
+
+struct WorkspaceAgentLink: View {
+    let model: TerminalSidebarModel
+    let sessions: [Ghostty.SurfaceView]
+    var all = false
+    var compact = false
+    @State private var showList = false
+
+    var body: some View {
+        Button {
+            if all {
+                model.showsAgentOverview = true
+            } else if sessions.count == 1, let only = sessions.first {
+                model.visitAgent(only)
+            } else {
+                showList = true
+            }
+        } label: {
+            if compact {
+                Image(systemName: "questionmark.circle.fill")
+                    .foregroundStyle(.orange)
+                    .frame(width: 24, height: 28)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 9) {
+                    Image(systemName: all ? "square.grid.2x2" : "bell")
+                        .foregroundStyle(all ? model.foreground : Color.orange)
+                        .frame(width: 16)
+                    Text(all ? "全部 Agent" : "待处理")
+                    Spacer()
+                    Text("\(sessions.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .frame(minWidth: 18, minHeight: 18)
+                        .foregroundStyle(all ? model.foreground : Color.orange)
+                        .background((all ? model.foreground : Color.orange).opacity(0.12), in: Capsule())
+                }
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 8)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel(all ? "全部 Agent，\(sessions.count) 个" : "待处理，\(sessions.count) 个")
+        .help(all ? "此窗口中的 Agent 会话" : "定位到需要你处理的分屏")
+        .popover(isPresented: $showList, arrowEdge: .trailing) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(sessions) { surface in
+                        Button {
+                            showList = false
+                            model.visitAgent(surface)
+                        } label: {
+                            if let agent = surface.workspaceAgent {
+                                WorkspaceAgentListRow(surface: surface, agent: agent)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+            }
+            .frame(width: 268, height: min(CGFloat(sessions.count) * 50 + 12, 362))
+        }
+    }
+}
+
+private struct WorkspaceAgentListRow: View {
+    @ObservedObject var surface: Ghostty.SurfaceView
+    @ObservedObject var agent: WorkspaceAgentSession
+    @State private var hovered = false
+
+    var body: some View {
+        let project = WorkspaceCatalog.shared.projects.first { $0.id == surface.workspaceSession.projectID }
+        HStack {
+            WorkspaceAgentBadge(status: agent.status)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: surface.title.isEmpty ? agent.tool.rawValue : surface.title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(verbatim: "\(project?.name ?? "未分组") · \(agent.tool.rawValue) · \(agent.status.phase.rawValue)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .background(Color.primary.opacity(hovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+}
+
+struct WorkspaceAgentBadge: View {
+    let status: WorkspaceAgentStatus
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if status.unread {
+                Circle().fill(Color.blue).frame(width: 6, height: 6).accessibilityLabel("新回复")
+            }
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var icon: String {
+        switch status.phase {
+        case .approval, .reply: return "questionmark.circle.fill"
+        case .running: return "circle.dotted"
+        case .idle: return "circle"
+        case .failed, .turnFailed: return "exclamationmark.triangle.fill"
+        case .exited: return "stop.circle"
+        case .unknown: return "minus"
+        }
+    }
+
+    private var color: Color {
+        switch status.phase {
+        case .approval, .reply: return .orange
+        case .running: return .green
+        case .failed, .turnFailed: return .red
+        default: return .secondary
+        }
+    }
+}

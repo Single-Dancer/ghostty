@@ -576,6 +576,9 @@ pub const Surface = struct {
         // Apply any environment variables that were requested.
         if (opts.env_var_count > 0) {
             const alloc = config.arenaAlloc();
+            // newConfig shares its collections with the application. Keep
+            // per-surface entries and their lifetimes local to this copy.
+            config.env = try config.env.clone(alloc);
             for (opts.env_vars.?[0..opts.env_var_count]) |env_var| {
                 const key = std.mem.sliceTo(env_var.key, 0);
                 const value = std.mem.sliceTo(env_var.value, 0);
@@ -588,7 +591,11 @@ pub const Surface = struct {
         }
 
         // If we have an initial input then we set it.
-        if (opts.initial_input) |c_input| {
+        if (opts.initial_input) |c_input| initial: {
+            // An explicit empty input disables the application's startup
+            // input. Never reuse the shallow copy's shared list storage.
+            config.input = .{};
+            if (c_input[0] == 0) break :initial;
             const alloc = config.arenaAlloc();
 
             // We need to escape the string because the "raw" field
@@ -600,7 +607,6 @@ pub const Surface = struct {
                 &buf.writer,
             );
 
-            config.input.list.clearRetainingCapacity();
             try config.input.list.append(
                 alloc,
                 .{ .raw = try buf.toOwnedSliceSentinel(0) },

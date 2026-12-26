@@ -80,8 +80,8 @@ class SurfaceScrollView: NSView {
             forName: .ghosttyDidUpdateScrollbar,
             object: surfaceView,
             queue: .main
-        ) { [weak self] notification in
-            self?.handleScrollbarUpdate(notification)
+        ) { [weak self] _ in
+            self?.handleScrollbarUpdate()
         })
 
         // Listen for live scroll events
@@ -296,12 +296,9 @@ class SurfaceScrollView: NSView {
     /// - `total`: Total rows in scrollback + active area
     /// - `offset`: First visible row (0 = top of history)
     /// - `len`: Number of visible rows (viewport height)
-    private func handleScrollbarUpdate(_ notification: Notification) {
-        guard let scrollbar = notification.userInfo?[SwiftUI.Notification.Name.ScrollbarKey] as? Ghostty.Action.Scrollbar else {
-            return
-        }
-        surfaceView.scrollbar = scrollbar
+    private func handleScrollbarUpdate() {
         synchronizeScrollView()
+        surfaceView.markWorkspaceReplyReadIfVisible()
     }
 
     /// Handles a change in the frame of NSScrollPocket styling overlays

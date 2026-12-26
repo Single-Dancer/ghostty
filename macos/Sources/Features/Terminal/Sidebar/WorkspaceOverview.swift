@@ -1,0 +1,309 @@
+import SwiftUI
+
+/// A sheet leaves the parent visible around its edges. Cover that viewport
+/// as well, so hiding output never exposes the original terminal behind it.
+struct WorkspaceOverviewBackdrop: ViewModifier {
+    @ObservedObject var model: TerminalSidebarModel
+    @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
+    @State private var coveredTabs: [TerminalSidebarTab] = []
+
+    private var tabsToCover: [TerminalSidebarTab] {
+        guard model.showsAgentOverview && hidden else { return [] }
+        return model.tabs.isEmpty ? [model.current] : model.tabs
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHidden(model.showsAgentOverview)
+            .overlay {
+                if model.showsAgentOverview {
+                    model.background.background(Color.black)
+                        .padding(.leading, hidden ? 0 : model.layoutWidth)
+                        .ignoresSafeArea()
+                }
+            }
+            .onAppear { updateTitles(tabsToCover) }
+            .onChange(of: tabsToCover.map(\.id)) { _ in updateTitles(tabsToCover) }
+            .onDisappear { updateTitles([]) }
+    }
+
+    // AppKit exposes the native tab group's titles through accessibility,
+    // even if the sidebar hides the tab bar and masks the selected window.
+    private func updateTitles(_ tabs: [TerminalSidebarTab]) {
+        let ids = Set(tabs.map(\.id))
+        for tab in coveredTabs where !ids.contains(tab.id) {
+            tab.window?.terminalController?.hidesOverviewTitle = false
+        }
+        for tab in tabs {
+            tab.window?.terminalController?.hidesOverviewTitle = true
+        }
+        coveredTabs = tabs
+    }
+}
+
+enum WorkspaceOverview {
+    static let hideOutputKey = "WorkspaceOverviewHideOutput"
+
+    @MainActor
+    static func containsEvent(from window: NSWindow?) -> Bool {
+        (window?.sheetParent?.windowController as? TerminalController)?.sidebar.showsAgentOverview == true
+    }
+
+    /// A press and release can straddle the sheet. Match them per surface
+    /// so Kitty clients neither get stuck keys nor receive sheet-only input.
+    struct Modifiers {
+        private var presses: [UInt16: UInt32] = [:]
+
+        mutating func forwardedFlags(
+            _ flags: UInt32, code: UInt16, modifier: UInt32, pressed: Bool, inOverview: Bool
+        ) -> UInt32? {
+            if pressed {
+                presses[code] = inOverview ? 0 : modifier
+                if inOverview { return nil }
+            } else {
+                let original = presses.removeValue(forKey: code)
+                guard original != 0, original != nil || !inOverview else { return nil }
+            }
+            // Releasing a terminal key inside the sheet must not disclose
+            // other modifiers pressed only in the search field.
+            guard inOverview || presses.values.contains(0) else { return flags }
+            return flags & presses.values.reduce(0, |)
+        }
+    }
+
+    struct Layout {
+        private let defaultGrid: Bool
+
+        init(sessionCount: Int) {
+            defaultGrid = sessionCount <= 4
+        }
+
+        func usesGrid(preference: String, width: CGFloat) -> Bool {
+            width >= 720 && (preference.isEmpty ? defaultGrid : preference == "grid")
+        }
+    }
+
+    static func title(hidden: Bool, manual: String?, tool: WorkspaceAgent, number: Int, terminal: () -> String) -> String {
+        if let manual, !manual.isEmpty { return manual }
+        if hidden { return "\(tool.rawValue) \(number)" }
+        let title = terminal()
+        return title.isEmpty ? tool.rawValue : title
+    }
+
+    /// Numbers belong to the sheet, so filtering for a hidden session keeps
+    /// pointing to the same terminal after earlier sessions have exited.
+    final class Numbers {
+        private var assigned = [UUID: Int]()
+
+        func number(for id: UUID) -> Int {
+            if let number = assigned[id] { return number }
+            let number = assigned.count + 1
+            assigned[id] = number
+            return number
+        }
+    }
+
+    struct Session: Identifiable {
+        let surface: Ghostty.SurfaceView
+        let number: Int
+        var id: UUID { surface.id }
+
+        @MainActor
+        func title(hidden: Bool, liveTitle: String? = nil) -> String {
+            guard let agent = surface.workspaceAgent else { return "Agent \(number)" }
+            return WorkspaceOverview.title(
+                hidden: hidden, manual: surface.titleOverride, tool: agent.tool, number: number
+            ) { liveTitle ?? surface.title }
+        }
+    }
+
+    enum Filter: String, CaseIterable {
+        case all = "全部状态", pending = "待处理", unread = "新回复"
+        case running = "运行中", idle = "空闲", failed = "本轮失败", unknown = "状态未知"
+
+        func matches(_ status: WorkspaceAgentStatus) -> Bool {
+            switch self {
+            case .all: return true
+            case .pending: return status.phase.needsResponse
+            case .unread: return status.unread
+            case .running: return status.phase == .running
+            case .idle: return status.phase == .idle
+            case .failed: return status.phase == .turnFailed
+            case .unknown: return status.phase == .unknown
+            }
+        }
+    }
+
+    static func page<Element>(_ index: Int, of items: [Element]) -> [Element] {
+        let offset = min(max(0, index), max(0, items.count - 1) / 4) * 4
+        return Array(items.dropFirst(offset).prefix(4))
+    }
+
+    static func preview(hidden: Bool, read: () -> String) -> String {
+        guard !hidden else { return "" }
+        let viewport = read().trimmingCharacters(in: .newlines)
+        return viewport.suffix(2_048).split(separator: "\n", omittingEmptySubsequences: false)
+            .suffix(8).joined(separator: "\n")
+    }
+}
+
+/// A sheet keeps terminal views attached at their original size and gives
+/// keyboard focus to the overview rather than to a background PTY.
+struct WorkspaceOverviewView: View {
+    @ObservedObject var model: TerminalSidebarModel
+    @ObservedObject private var catalog = WorkspaceCatalog.shared
+    @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
+    @AppStorage("WorkspaceOverviewLayout") private var layout = ""
+    @State private var initialLayout: WorkspaceOverview.Layout
+    @State private var numbers = WorkspaceOverview.Numbers()
+    @State private var page = 0
+    @State private var search = ""
+    @State private var projectID: UUID?
+    @State private var filter = WorkspaceOverview.Filter.all
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: TerminalSidebarModel) {
+        self.model = model
+        // SwiftUI may rebuild the sheet as agents exit. Keep its original
+        // default so a live count change doesn't destroy the focused list.
+        _initialLayout = State(initialValue: .init(sessionCount: model.tabs.flatMap(\.agents).count))
+    }
+
+    private var size: CGSize {
+        let frame = model.current.window?.contentView?.bounds.size ?? CGSize(width: 900, height: 600)
+        return CGSize(width: max(360, min(900, frame.width - 36)), height: max(310, min(540, frame.height - 72)))
+    }
+
+    private var sessions: [WorkspaceOverview.Session] {
+        model.tabs.flatMap(\.agents).map { .init(surface: $0, number: numbers.number(for: $0.id)) }
+    }
+
+    private var grid: Bool {
+        initialLayout.usesGrid(preference: layout, width: size.width)
+    }
+
+    var body: some View {
+        let agents = sessions
+        let filtered = agents.filter(matches)
+        VStack(spacing: 0) {
+            header(count: agents.count)
+            Divider()
+            filters(agents)
+            Divider()
+            if filtered.isEmpty {
+                Text(agents.isEmpty ? "当前窗口没有运行中的 Agent" : "没有匹配的会话")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if grid {
+                tiles(filtered)
+            } else {
+                WorkspaceOverviewList(sessions: filtered, hidden: hidden, open: open)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(model.background)
+        .foregroundStyle(model.foreground)
+        .environment(\.colorScheme, NSColor(model.background).isLightColor ? .light : .dark)
+        .onChange(of: search) { _ in page = 0 }
+        .onChange(of: projectID) { _ in page = 0 }
+        .onChange(of: filter) { _ in page = 0 }
+        .onChange(of: filtered.count) { page = min(page, max(0, $0 - 1) / 4) }
+    }
+
+    private func header(count: Int) -> some View {
+        HStack(spacing: 10) {
+            Text("全部 Agent").font(.headline)
+            Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+            Spacer()
+            if size.width >= 720 {
+                Picker("显示方式", selection: Binding(
+                    get: { grid ? "grid" : "list" },
+                    set: { layout = $0 }
+                )) {
+                    Label("网格", systemImage: "square.grid.2x2").tag("grid")
+                    Label("列表", systemImage: "list.bullet").tag("list")
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 150)
+                Spacer()
+            }
+            Button { hidden.toggle() } label: {
+                Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 28, height: 26)
+            }
+            .help(hidden ? "显示终端输出" : "隐藏终端输出")
+            .accessibilityLabel(hidden ? "显示终端输出" : "隐藏终端输出")
+            Button("返回") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 16).frame(height: 50)
+    }
+
+    private func filters(_ agents: [WorkspaceOverview.Session]) -> some View {
+        HStack(spacing: 10) {
+            Picker("项目", selection: $projectID) {
+                Text("全部项目").tag(nil as UUID?)
+                ForEach(catalog.projects.filter { project in
+                    agents.contains { $0.surface.workspaceSession.projectID == project.id } || project.id == projectID
+                }) { project in
+                    Text(verbatim: project.name).tag(Optional(project.id))
+                }
+            }
+            .frame(maxWidth: 146)
+            Picker("状态", selection: $filter) {
+                ForEach(WorkspaceOverview.Filter.allCases, id: \.self) {
+                    Text(verbatim: $0.rawValue).tag($0)
+                }
+            }
+            .frame(maxWidth: 110)
+            Spacer(minLength: 0)
+            TextField("搜索会话", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .frame(minWidth: 96, maxWidth: 200)
+        }
+        .labelsHidden().padding(.horizontal, 14).frame(height: 44)
+    }
+
+    private func matches(_ session: WorkspaceOverview.Session) -> Bool {
+        guard let agent = session.surface.workspaceAgent,
+              projectID == nil || projectID == session.surface.workspaceSession.projectID,
+              search.isEmpty || session.title(hidden: hidden).localizedCaseInsensitiveContains(search) ||
+                agent.tool.rawValue.localizedCaseInsensitiveContains(search) else { return false }
+        return filter.matches(agent.status)
+    }
+
+    private func tiles(_ agents: [WorkspaceOverview.Session]) -> some View {
+        let items = WorkspaceOverview.page(page, of: agents)
+        return VStack(spacing: 1) {
+            ForEach(0..<(items.count > 2 ? 2 : 1), id: \.self) { row in
+                HStack(spacing: 1) {
+                    ForEach(items.dropFirst(row * 2).prefix(2)) { session in
+                        Button { open(session.surface) } label: {
+                            if let agent = session.surface.workspaceAgent {
+                                WorkspaceOverviewTile(session: session, agent: agent, hidden: hidden)
+                                    .background(model.background)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                    }
+                    if items.count == 3 && row == 1 {
+                        model.background.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            if agents.count > 4 {
+                HStack {
+                    Button("上一页") { page -= 1 }.disabled(page == 0)
+                    Text("\(page + 1) / \((agents.count + 3) / 4)").monospacedDigit()
+                    Button("下一页") { page += 1 }.disabled((page + 1) * 4 >= agents.count)
+                }
+                .frame(maxWidth: .infinity, minHeight: 42).background(model.background)
+            }
+        }
+        .background(model.foreground.opacity(0.16))
+    }
+
+    private func open(_ surface: Ghostty.SurfaceView) {
+        model.overviewTarget = surface
+        dismiss()
+    }
+}

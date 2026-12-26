@@ -1,5 +1,24 @@
 import AppKit
-import GhosttyKit
+
+extension Ghostty.SurfaceView {
+    /// A focused terminal may still be showing history. Wait for the renderer
+    /// to confirm the last row is on screen before acknowledging a reply.
+    var workspaceReplyVisible: Bool {
+        guard let window, window.isKeyWindow, window.firstResponder === self,
+              window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
+              let scrollbar, scrollbar.len > 0, scrollbar.offset <= scrollbar.total else { return false }
+        if let owner = window.windowController as? TerminalController {
+            guard !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
+                  owner.workspaceFocus.accepts(id) else { return false }
+        }
+        return scrollbar.total - scrollbar.offset == scrollbar.len
+    }
+
+    func markWorkspaceReplyReadIfVisible() {
+        guard let workspaceAgent, workspaceAgent.status.unread, workspaceReplyVisible else { return }
+        workspaceAgent.markRead()
+    }
+}
 
 /// AppKit can report the previous split when the destination tab becomes key,
 /// before SwiftUI has attached and focused the requested split.
@@ -103,7 +122,7 @@ extension TerminalSidebarModel {
     }
 
     func workspaceTreeDidChange() {
-        guard mode == .workspace, isVisible, let window = current.window else { return }
+        guard isVisible, let window = current.window else { return }
         let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
         selected.terminalController?.sidebar.objectWillChange.send()
     }
@@ -113,15 +132,20 @@ extension TerminalSidebarModel {
               window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
         let responder = window.firstResponder as? Ghostty.SurfaceView
         guard owner.workspaceFocus.accepts(surface.id, firstResponder: responder?.id) else { return }
+        surface.markWorkspaceReplyReadIfVisible()
         if surface.workspaceSession.projectID != nil {
             surface.workspaceSession.lastFocused = Date()
         }
-        if mode == .workspace && isVisible { objectWillChange.send() }
+        if isVisible && (mode == .workspace || previousSession != nil) {
+            if previousSession === surface { previousSession = nil }
+            objectWillChange.send()
+        }
     }
 
     func selectSession(_ surface: Ghostty.SurfaceView) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
-              let window = owner.window, tabs.contains(where: { $0.window === window }) else { return }
+              let window = owner.window,
+              current.window === window || tabs.contains(where: { $0.window === window }) else { return }
         owner.workspaceFocus.select(surface.id) {
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
@@ -163,21 +187,5 @@ extension TerminalSidebarModel {
             session.workspaceSession.order = order
         }
         objectWillChange.send()
-    }
-
-    @discardableResult
-    func newSession(in project: WorkspaceProject) throws -> TerminalController? {
-        let directory = try WorkspaceCatalog.checkedDirectory(project.directory)
-        guard let window = current.window, let controller = window.terminalController else { return nil }
-        var config = Ghostty.SurfaceConfiguration()
-        config.context = GHOSTTY_SURFACE_CONTEXT_TAB
-        config.workingDirectory = directory.path
-        WorkspaceCatalog.shared.setCollapsed(false, for: project.id)
-        return TerminalController.newTab(
-            controller.ghostty,
-            from: window,
-            withBaseConfig: config,
-            projectID: project.id
-        )
     }
 }

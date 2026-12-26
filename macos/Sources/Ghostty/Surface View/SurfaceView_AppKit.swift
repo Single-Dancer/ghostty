@@ -195,6 +195,8 @@ extension Ghostty {
 
         /// A missing workspace directory must not prevent restoring sibling splits.
         @Published private(set) var pendingWorkspaceLaunch: SurfaceConfiguration?
+        private(set) var workspaceAgent: WorkspaceAgentSession?
+        private var overviewModifiers = WorkspaceOverview.Modifiers()
 
         /// Returns the underlying C value for the surface. See "note" on surfaceModel.
         override var surface: ghostty_surface_t? {
@@ -401,11 +403,15 @@ extension Ghostty {
             ) { [weak self] event in self?.localEventHandler(event) }
 
             var config = baseConfig ?? SurfaceConfiguration()
-            if workspaceSession.projectID != nil {
+            if let title = config.workspaceTitle { titleOverride = title }
+            if workspaceSession.projectID != nil || config.workspaceAgent != nil {
                 do {
                     try config.prepareWorkspaceDirectory(in: .shared)
                 } catch {
                     pendingWorkspaceLaunch = config
+                    if config.workspaceResumeID != nil, error as? WorkspaceLaunchError != .conversationInUse {
+                        WorkspaceConversationRegistry.shared.register(self)
+                    }
                     pwd = config.workingDirectory
                     return
                 }
@@ -415,10 +421,23 @@ extension Ghostty {
         }
 
         private func startSurface(_ app: ghostty_app_t, config: SurfaceConfiguration) {
+            var config = config
+            if let agent = config.workspaceAgent {
+                do {
+                    workspaceAgent = try WorkspaceAgentSession(agent, surface: self, config: &config)
+                } catch {
+                    Ghostty.logger.error("Could not set up workspace session: \(error.localizedDescription, privacy: .private)")
+                    self.error = Ghostty.Error.apiFailed
+                    WorkspaceConversationRegistry.shared.changed()
+                    return
+                }
+                WorkspaceConversationRegistry.shared.register(self)
+            }
             let surface = config.withCValue(view: self) { surface_cfg_c in
                 ghostty_surface_new(app, &surface_cfg_c)
             }
             guard let surface = surface else {
+                workspaceAgent?.exit(failed: true)
                 self.error = Ghostty.Error.apiFailed
                 return
             }
@@ -435,8 +454,7 @@ extension Ghostty {
             guard var config = pendingWorkspaceLaunch, surface == nil,
                   let owner = BaseTerminalController.controller(owning: self),
                   let app = owner.ghostty.app else { return }
-            if let directory { config.workingDirectory = directory.path }
-            try config.prepareWorkspaceDirectory(in: .shared)
+            try config.prepareWorkspaceDirectory(in: .shared, excluding: self, selection: directory)
             pendingWorkspaceLaunch = nil
             pwd = config.workingDirectory
             startSurface(app, config: config)
@@ -456,6 +474,11 @@ extension Ghostty {
         }
 
         deinit {
+            if workspaceAgent != nil || pendingWorkspaceLaunch?.workspaceResumeID != nil {
+                // Undo expiry can be the only signal that a detached PTY was released.
+                DispatchQueue.main.async { WorkspaceConversationRegistry.shared.changed() }
+            }
+
             // Resolve clipboard callback state while surfaceModel is still
             // alive. The request's weak SurfaceView reference is already nil
             // during deinit, so didSet passes this instance explicitly.
@@ -671,6 +694,14 @@ extension Ghostty {
             }
 
             set {
+                defer {
+                    if let agent = workspaceAgent, let id = agent.sessionID, let projectID = agent.launchProjectID,
+                       WorkspaceConversationRegistry.shared.surface(for: agent.tool, sessionID: id, excluding: self) == nil {
+                        WorkspaceCatalog.shared.renameConversation(
+                            id, tool: agent.tool, projectID: projectID, to: self.titleOverride
+                        )
+                    }
+                }
                 if let newValue, !newValue.isEmpty {
                     // Set the title and prevent it from being changed automatically
                     if titleFromTerminal == nil {
@@ -783,7 +814,7 @@ extension Ghostty {
 
             // Command keyUp events are never sent to the normal responder chain
             // so we send them here.
-            guard focused else { return event }
+            guard focused, !WorkspaceOverview.containsEvent(from: event.window ?? NSApp.keyWindow) else { return event }
             self.keyUp(with: event)
             return nil
         }
@@ -1538,7 +1569,15 @@ extension Ghostty {
                 }
             }
 
-            _ = keyAction(action, event: event)
+            guard let surface, let forwarded = overviewModifiers.forwardedFlags(
+                mods.rawValue, code: event.keyCode, modifier: mod,
+                pressed: action == GHOSTTY_ACTION_PRESS,
+                inOverview: WorkspaceOverview.containsEvent(from: event.window ?? NSApp.keyWindow)
+            ) else { return }
+            var key = event.ghosttyKeyEvent(action)
+            key.mods = ghostty_input_mods_e(forwarded)
+            key.consumed_mods = ghostty_input_mods_e(key.consumed_mods.rawValue & forwarded)
+            _ = ghostty_surface_key(surface, key)
         }
 
         private func keyAction(

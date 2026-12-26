@@ -1872,6 +1872,11 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
+                // An undoable pane can still exit while detached from its window.
+                if let agent = surfaceView.workspaceAgent {
+                    let failed = v.exit_code != 0
+                    DispatchQueue.main.async { agent.exit(failed: failed) }
+                }
                 // We handle this when the window is visible and timetime_ms is greater than 0,
                 // which will rule out exit codes on launch
                 guard surfaceView.window != nil, v.timetime_ms > 0 else { return false }
@@ -2284,6 +2289,8 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
 
                 let scrollbar = Ghostty.Action.Scrollbar(c: v)
+                // The scroll view can be unmounted while another split is zoomed.
+                surfaceView.scrollbar = scrollbar
                 NotificationCenter.default.post(
                     name: .ghosttyDidUpdateScrollbar,
                     object: surfaceView,

@@ -111,6 +111,11 @@ class BaseTerminalController: NSWindowController,
     /// The last computed title from the focused surface (without the override).
     private var lastComputedTitle: String = "👻"
 
+    /// Keep tracking the live title while the overview masks the native window.
+    var hidesOverviewTitle = false {
+        didSet { applyTitleToWindow() }
+    }
+
     /// The time that undo/redo operations that contain running ptys are valid for.
     var undoExpiration: Duration {
         ghostty.config.undoTimeout
@@ -292,7 +297,9 @@ class BaseTerminalController: NSWindowController,
         // Create a new surface view
         guard let ghostty_app = ghostty.app else { return nil }
         var splitConfig = config ?? Ghostty.SurfaceConfiguration()
-        splitConfig.workspaceSession.projectID = oldView.workspaceSession.projectID
+        if splitConfig.workspaceSession.projectID == nil {
+            splitConfig.workspaceSession.projectID = oldView.workspaceSession.projectID
+        }
         let newView = Ghostty.SurfaceView(ghostty_app, baseConfig: splitConfig)
 
         // Do the split
@@ -918,6 +925,11 @@ class BaseTerminalController: NSWindowController,
 
     private func applyTitleToWindow() {
         guard let window else { return }
+
+        if hidesOverviewTitle {
+            window.title = "全部 Agent"
+            return
+        }
 
         if let titleOverride {
             window.title = computeTitle(

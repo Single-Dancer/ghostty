@@ -4,7 +4,31 @@ extension Ghostty.SurfaceConfiguration {
     /// libghostty can silently inherit another working directory when opening
     /// the requested one fails. Never replace an explicit saved path with the root.
     @MainActor
-    mutating func prepareWorkspaceDirectory(in catalog: WorkspaceCatalog) throws {
+    mutating func prepareWorkspaceDirectory(
+        in catalog: WorkspaceCatalog, excluding owner: Ghostty.SurfaceView? = nil, selection: URL? = nil
+    ) throws {
+        if let selection {
+            guard selection.isFileURL else { throw WorkspaceCatalog.DirectoryError.unavailable }
+            workingDirectory = selection.path
+        }
+        if let workspaceAgent {
+            // Native redo and recovery bypass the sidebar's launch checks.
+            if let workspaceResumeID {
+                try WorkspaceConversationRegistry.shared.requireAvailable(
+                    workspaceAgent, sessionID: workspaceResumeID, excluding: owner
+                )
+            }
+            guard let project = catalog.projects.first(where: { $0.id == workspaceSession.projectID }),
+                  selection != nil || project.directory.path == workspaceProjectDirectory?.path else {
+                throw WorkspaceLaunchError.directoryChanged
+            }
+            guard let path = workingDirectory, path.hasPrefix("/"), !path.contains("\0") else {
+                throw WorkspaceCatalog.DirectoryError.unavailable
+            }
+            workingDirectory = try project.sessionDirectory(URL(fileURLWithPath: path)).path
+            workspaceProjectDirectory = project.directory
+            return
+        }
         guard let id = workspaceSession.projectID else { return }
         if workingDirectory == nil {
             workingDirectory = catalog.projects.first { $0.id == id }?.directory.path
@@ -23,16 +47,24 @@ extension Ghostty.SurfaceConfiguration {
 struct WorkspaceDirectoryRecoveryView: View {
     let surface: Ghostty.SurfaceView
     let path: String?
+    @ObservedObject private var registry = WorkspaceConversationRegistry.shared
     @State private var failure: String?
     @EnvironmentObject private var ghostty: Ghostty.App
 
+    private var conversationInUse: Bool {
+        guard let config = surface.pendingWorkspaceLaunch, let agent = config.workspaceAgent,
+              let id = config.workspaceResumeID else { return false }
+        return registry.surface(for: agent, sessionID: id, excluding: surface) != nil
+    }
+
     var body: some View {
         let background = ghostty.config.backgroundColor
+        let inUse = conversationInUse
         VStack(spacing: 12) {
-            Image(systemName: "folder.badge.questionmark")
+            Image(systemName: inUse ? "bubble.left" : "folder.badge.questionmark")
                 .font(.system(size: 30))
                 .foregroundStyle(.secondary)
-            Text("工作目录不可用，终端尚未启动").font(.headline)
+            Text(inUse ? "请前往原会话，或等它退出后重试" : "工作目录不可用，终端尚未启动").font(.headline)
             if let path {
                 Text(verbatim: path)
                     .font(.system(.callout, design: .monospaced))
@@ -46,6 +78,7 @@ struct WorkspaceDirectoryRecoveryView: View {
                 Button("重新定位…", action: chooseDirectory)
                 Button("重试") { retry() }.buttonStyle(.borderedProminent)
             }
+            .disabled(inUse)
             if let failure { Text(verbatim: failure).font(.callout) }
         }
         .multilineTextAlignment(.center)

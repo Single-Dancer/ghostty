@@ -6,6 +6,18 @@ struct TerminalSidebarView: View {
     var body: some View {
         if model.isVisible {
             VStack(spacing: 0) {
+                if let previous = model.returnTarget {
+                    Button { model.returnToSession(previous) } label: {
+                        Label("返回上一会话", systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .help(previous.title)
+                }
                 if model.mode == .workspace {
                     TerminalWorkspaceView(model: model)
                 } else {
@@ -25,7 +37,26 @@ struct TerminalSidebarView: View {
             .padding(TerminalSidebarModel.inset)
             .background(model.background)
             .foregroundStyle(model.foreground)
+            .sheet(item: $model.newSessionProject) { project in
+                WorkspaceNewSessionView(model: model, project: project)
+            }
+            .sheet(item: $model.historyProject) { project in
+                WorkspaceConversationView(model: model, initialProject: project)
+            }
+            .sheet(isPresented: $model.showsAgentOverview, onDismiss: restoreOverviewFocus) {
+                WorkspaceOverviewView(model: model)
+            }
         }
+    }
+
+    private func restoreOverviewFocus() {
+        guard let target = model.overviewTarget else {
+            // The parent can become key before the sheet finishes dismissing.
+            (model.current.window?.firstResponder as? Ghostty.SurfaceView)?.markWorkspaceReplyReadIfVisible()
+            return
+        }
+        model.overviewTarget = nil
+        model.visitAgent(target)
     }
 
     private var tabList: some View {
@@ -37,6 +68,8 @@ struct TerminalSidebarView: View {
                     ForEach(model.tabs) { tab in
                         SidebarTabRow(
                             tab: tab,
+                            model: model,
+                            pending: tab.agents.filter { $0.workspaceAgent?.status.phase.needsResponse == true },
                             selected: tab === model.current,
                             foreground: model.foreground
                         )
@@ -63,6 +96,8 @@ struct TerminalSidebarView: View {
 
 private struct SidebarTabRow: View {
     @ObservedObject var tab: TerminalSidebarTab
+    let model: TerminalSidebarModel
+    let pending: [Ghostty.SurfaceView]
     let selected: Bool
     let foreground: Color
     @State private var hovered = false
@@ -89,7 +124,8 @@ private struct SidebarTabRow: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 13)
+            .padding(.leading, 13)
+            .padding(.trailing, pending.isEmpty ? 13 : 30)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
             .background(
@@ -102,6 +138,12 @@ private struct SidebarTabRow: View {
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(title)
+        .overlay(alignment: .trailing) {
+            if !pending.isEmpty {
+                WorkspaceAgentLink(model: model, sessions: pending, compact: true)
+                    .padding(.trailing, 4)
+            }
+        }
         .contextMenu {
             Button("Change Tab Title…", action: tab.rename)
             Divider()

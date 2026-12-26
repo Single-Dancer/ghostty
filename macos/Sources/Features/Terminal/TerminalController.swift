@@ -178,6 +178,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         invalidateRestorableState()
         sidebar.workspaceTreeDidChange()
 
+        // A detached Agent or pending resume can still be retained by undo.
+        if trackedSurfaces(from) != trackedSurfaces(to) {
+            WorkspaceConversationRegistry.shared.changed()
+        }
+
         // Update our zoom state
         if let window = window as? TerminalWindow {
             window.surfaceIsZoomed = to.isZoomed
@@ -1049,6 +1054,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let sidebarMode: TerminalSidebarMode
     }
 
+    private func trackedSurfaces(_ tree: SplitTree<Ghostty.SurfaceView>) -> Set<ObjectIdentifier> {
+        Set(tree.compactMap { surface in
+            guard surface.workspaceAgent != nil || surface.pendingWorkspaceLaunch?.workspaceResumeID != nil else {
+                return nil
+            }
+            return ObjectIdentifier(surface)
+        })
+    }
+
     convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
         self.init(ghostty, withSurfaceTree: undoState.surfaceTree)
 
@@ -1059,6 +1073,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Show the window and restore its frame
         showWindow(nil)
+        if !trackedSurfaces(surfaceTree).isEmpty { WorkspaceConversationRegistry.shared.changed() }
         if let window {
             window.setFrame(undoState.frame, display: true)
             if let terminalWindow = window as? TerminalWindow {
@@ -1150,6 +1165,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 TerminalSidebarView(model: sidebar)
                 TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
             }
+            .modifier(WorkspaceOverviewBackdrop(model: sidebar))
         }
 
         // Set the initial content size on the container so that
@@ -1267,6 +1283,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowWillClose(_ notification: Notification) {
         super.windowWillClose(notification)
+        if !trackedSurfaces(surfaceTree).isEmpty {
+            // A whole window closes without replacing its surface tree.
+            DispatchQueue.main.async { WorkspaceConversationRegistry.shared.changed() }
+        }
         cancelPendingInitialPresentation()
         self.relabelTabs()
 
