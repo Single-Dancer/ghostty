@@ -141,7 +141,7 @@ extension Ghostty {
 
                 // If our surface is not healthy, then we render an error view over it.
                 if surfaceView.isCheckingWorkspace {
-                    ProgressView("正在核对工作树…")
+                    ProgressView("Verifying worktree…")
                 } else if let pending = surfaceView.pendingWorkspaceLaunch {
                     WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
                 } else if !surfaceView.healthy {
@@ -176,6 +176,7 @@ extension Ghostty {
     }
 
     struct SurfaceRendererUnhealthyView: View {
+        @ObservedObject private var language = InterfaceLanguageStore.shared
         var body: some View {
             HStack {
                 Image("AppIconImage")
@@ -185,10 +186,10 @@ extension Ghostty {
 
                 VStack(alignment: .leading) {
                     Text("Oh, no. 😭").font(.title)
-                    Text("""
+                    Text(localized("""
                         The renderer has failed. This is usually due to exhausting
                         available GPU memory. Please free up available resources.
-                        """.replacingOccurrences(of: "\n", with: " ")
+                        """).replacingOccurrences(of: "\n", with: " ")
                     )
                     .frame(maxWidth: 350)
                 }
@@ -198,6 +199,7 @@ extension Ghostty {
     }
 
     struct SurfaceErrorView: View {
+        @ObservedObject private var language = InterfaceLanguageStore.shared
         var body: some View {
             HStack {
                 Image("AppIconImage")
@@ -207,10 +209,10 @@ extension Ghostty {
 
                 VStack(alignment: .leading) {
                     Text("Oh, no. 😭").font(.title)
-                    Text("""
+                    Text(localized("""
                         The terminal failed to initialize. Please check the logs for
                         more information. This is usually a bug.
-                        """.replacingOccurrences(of: "\n", with: " ")
+                        """).replacingOccurrences(of: "\n", with: " ")
                     )
                     .frame(maxWidth: 350)
                 }
@@ -856,6 +858,7 @@ extension Ghostty {
                 .padding()
                 .frame(maxWidth: 400)
                 .fixedSize(horizontal: false, vertical: true)
+                .interfaceLanguage()
             }
             .onTapGesture {
                 isShowingPopover.toggle()
@@ -1021,6 +1024,7 @@ extension Ghostty {
                     .backport.pointerStyle(.link)
                     .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
                         ReadonlyPopoverView(onDisable: onDisable, isPresented: $showingPopover)
+                            .interfaceLanguage()
                     }
                 }
                 .padding(8)

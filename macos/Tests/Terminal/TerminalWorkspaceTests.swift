@@ -130,10 +130,10 @@ struct TerminalWorkspaceTests {
         let left = WorkspaceLocation(tab: 1, split: 1)
         let right = WorkspaceLocation(tab: 1, split: 2)
         let another = WorkspaceLocation(tab: 2, split: nil)
-        #expect(left.detail(directory: "demo", project: "demo", title: "搜索") == "标签 1 · 分屏 1")
-        #expect(right.detail(directory: "demo", project: "demo", title: "搜索") == "标签 1 · 分屏 2")
-        #expect(another.detail(directory: "demo", project: nil, title: "demo") == "标签 2")
-        #expect(another.detail(directory: "site", project: "demo", title: "搜索") == "site · 标签 2")
+        #expect(left.detail(directory: "demo", project: "demo", title: "搜索") == localized("Tab \(1) · Split \(1)"))
+        #expect(right.detail(directory: "demo", project: "demo", title: "搜索") == localized("Tab \(1) · Split \(2)"))
+        #expect(another.detail(directory: "demo", project: nil, title: "demo") == localized("Tab \(2)"))
+        #expect(another.detail(directory: "site", project: "demo", title: "搜索") == "site · " + localized("Tab \(2)"))
     }
 
     @Test func glassShellLabelsOnlyShowPositionsForDuplicatesWithinAProject() {
@@ -153,9 +153,9 @@ struct TerminalWorkspaceTests {
         WorkspaceShellLabelCounts.reduce(value: &counts) { [shell: 1] }
         let repeated = WorkspaceShellLabelCounts.duplicates(in: counts)
         #expect(repeated == [shell])
-        #expect(shell.detail(at: first, project: "demo", duplicates: repeated) == "标签 1")
-        #expect(shell.detail(at: second, project: "demo", duplicates: repeated) == "标签 4")
-        #expect(shell.detail(at: second, project: "app", duplicates: repeated) == "demo · 标签 4")
+        #expect(shell.detail(at: first, project: "demo", duplicates: repeated) == localized("Tab \(1)"))
+        #expect(shell.detail(at: second, project: "demo", duplicates: repeated) == localized("Tab \(4)"))
+        #expect(shell.detail(at: second, project: "app", duplicates: repeated) == "demo · " + localized("Tab \(4)"))
         #expect(other.detail(at: second, project: "demo", duplicates: repeated) == "demo")
     }
 

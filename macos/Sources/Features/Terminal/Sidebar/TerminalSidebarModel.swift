@@ -12,7 +12,7 @@ enum TerminalTabPosition: String {
     case left
     case top
 
-    var title: String { self == .left ? "左侧" : "顶部" }
+    var title: String { self == .left ? localized("left") : localized("top") }
 }
 
 /// A tab represents one native window, including all of its splits. Keep the
@@ -269,9 +269,10 @@ extension TerminalController {
         )
         item.setImageIfDesired(systemSymbolName: "sidebar.left")
         menu.insertItem(item, at: 0)
-        menu.insertItem(withTitle: "轻量模式", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
-        menu.insertItem(withTitle: "项目工作区", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
-        let switcher = menu.insertItem(withTitle: "快速切换会话…", action: #selector(showSessionSwitcher(_:)), keyEquivalent: "", at: 3)
+        menu.insertItem(withTitle: "Compact Mode", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
+        menu.insertItem(withTitle: "Project Workspace", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
+        let switcher = menu.insertItem(withTitle: "Quick Switch Session…", action: #selector(showSessionSwitcher(_:)), keyEquivalent: "", at: 3)
+        menu.items.prefix(4).forEach(InterfaceLanguageMenu.shared.register)
         menu.insertItem(.separator(), at: 4)
         return switcher
     }

@@ -101,6 +101,7 @@ class BaseTerminalController: NSWindowController,
 
     /// Cancellable for clipboard confirmation requests from surfaces in this controller.
     private var clipboardConfirmationCancellable: AnyCancellable?
+    private var languageObservation: AnyCancellable?
 
     /// An override title for the tab/window set by the user via prompt_tab_title.
     /// When set, this takes precedence over the computed title from the terminal.
@@ -393,9 +394,9 @@ class BaseTerminalController: NSWindowController,
     }
 
     func confirmCloseAsync(
-        messageText: String,
-        informativeText: String,
-        confirmButtonTitle: String = "Close",
+        messageText: String.LocalizationValue,
+        informativeText: String.LocalizationValue,
+        confirmButtonTitle: String.LocalizationValue = "Close",
     ) async -> NSApplication.ModalResponse? {
         // If we already have an alert, we need to wait for that one.
         guard alert == nil else { return nil }
@@ -408,27 +409,26 @@ class BaseTerminalController: NSWindowController,
 
         // If we need confirmation by any, show one confirmation for all windows
         // in the tab group.
-        let alert = NSAlert()
-        alert.messageText = messageText
-        alert.informativeText = informativeText
-        alert.addButton(withTitle: confirmButtonTitle)
-        alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
+        let sheet = LocalizedAlert(
+            message: localized(messageText),
+            detail: localized(informativeText),
+            buttons: [confirmButtonTitle, "Cancel"]
+        )
         // Store our alert so we only ever show one.
-        self.alert = alert
+        self.alert = sheet.alert
         defer {
             // This is important so that we avoid losing focus when Stage
             // Manager is used (#8336)
-            alert.window.orderOut(nil)
+            sheet.alert.window.orderOut(nil)
             self.alert = nil
         }
-        return await alert.beginSheetModal(for: window)
+        return await sheet.beginSheetModal(for: window)
     }
 
     func confirmClose(
-        messageText: String,
-        informativeText: String,
-        confirmButtonTitle: String = "Close",
+        messageText: String.LocalizationValue,
+        informativeText: String.LocalizationValue,
+        confirmButtonTitle: String.LocalizationValue = "Close",
         completion: @escaping () -> Void
     ) {
         Task {
@@ -446,21 +446,20 @@ class BaseTerminalController: NSWindowController,
     func promptTabTitle() {
         guard let window else { return }
 
-        let alert = NSAlert()
-        alert.messageText = "Change Tab Title"
-        alert.informativeText = "Leave blank to restore the default."
-        alert.alertStyle = .informational
+        let sheet = LocalizedAlert(
+            message: localized("Change Tab Title"),
+            detail: localized("Leave blank to restore the default."),
+            buttons: ["OK", "Cancel"],
+            style: .informational
+        )
 
         let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
         textField.stringValue = titleOverride ?? window.title
-        alert.accessoryView = textField
+        sheet.alert.accessoryView = textField
 
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
+        sheet.alert.window.initialFirstResponder = textField
 
-        alert.window.initialFirstResponder = textField
-
-        alert.beginSheetModal(for: window) { [weak self] response in
+        sheet.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             guard response == .alertFirstButtonReturn else { return }
 
@@ -574,7 +573,7 @@ class BaseTerminalController: NSWindowController,
         // Setup our undo
         guard let undoManager else { return }
         if let undoAction {
-            undoManager.setActionName(undoAction)
+            undoManager.setActionName(key: undoAction)
         }
 
         undoManager.registerUndo(
@@ -842,7 +841,7 @@ class BaseTerminalController: NSWindowController,
 
         // Treat our undo below as a full group.
         undoManager?.beginUndoGrouping()
-        undoManager?.setActionName("Move Split")
+        undoManager?.setActionName(key: "Move Split")
         defer {
             undoManager?.endUndoGrouping()
         }
@@ -934,7 +933,7 @@ class BaseTerminalController: NSWindowController,
         guard let window else { return }
 
         if hidesOverviewTitle {
-            window.title = "全部 Agent"
+            window.title = localized("All Agents")
             return
         }
 
@@ -1165,6 +1164,10 @@ class BaseTerminalController: NSWindowController,
 
         // Everything beyond here is setting up the window
         guard let window else { return }
+
+        languageObservation = InterfaceLanguageStore.shared.didChange.sink { [weak self] in
+            if let self, self.hidesOverviewTitle { self.applyTitleToWindow() }
+        }
 
         // We always initialize our fullscreen style to native if we can because
         // initialization sets up some state (i.e. observers). If its set already

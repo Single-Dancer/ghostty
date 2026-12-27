@@ -12,9 +12,35 @@
 /// }
 /// ```
 class ExpiringUndoManager: UndoManager {
+    private let language: InterfaceLanguageStore
+
     /// The set of expiring targets so we can properly clean them up when removeAllActions
     /// is called with the real target.
     private lazy var expiringTargets: Set<ExpiringTarget> = []
+
+    init(language: InterfaceLanguageStore = .shared) {
+        self.language = language
+        super.init()
+    }
+
+    // NSWindow validates undo and redo directly, bypassing AppDelegate. Resolve
+    // both the command and its stored action key in the current language.
+    override var undoMenuItemTitle: String { menuTitle(for: undoActionName, undo: true) }
+    override var redoMenuItemTitle: String { menuTitle(for: redoActionName, undo: false) }
+
+    private func menuTitle(for key: String, undo: Bool) -> String {
+        let bundle = language.resources
+        guard !key.isEmpty else { return String(localized: undo ? "Undo" : "Redo", bundle: bundle) }
+        let name = bundle.localizedString(forKey: key, value: nil, table: nil)
+        return String(localized: undo ? "Undo \(name)" : "Redo \(name)", bundle: bundle)
+    }
+
+    /// Keep the key until menu validation. Passing a literal directly to
+    /// setActionName(_:) selects the LocalizedStringResource overload, which
+    /// resolves the name using the app's launch language.
+    func setActionName(key: String) {
+        setActionName(key)
+    }
 
     /// Registers an undo operation that automatically expires after the specified duration.
     ///

@@ -17,6 +17,7 @@ func sortedTerminalPaletteOptions(_ options: [CommandOption]) -> [CommandOption]
 }
 
 struct TerminalCommandPaletteView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     /// The surface that this command palette represents.
     let surfaceView: Ghostty.SurfaceView
 
@@ -96,12 +97,13 @@ struct TerminalCommandPaletteView: View {
             // convey it'll go all the way through.
             let title: String
             if case .updateAvailable = updateViewModel.state {
-                title = "Update Ghostty and Restart"
+                title = localized("Update Ghostty and Restart")
             } else {
                 title = updateViewModel.text
             }
 
             options.append(CommandOption(
+                id: .installUpdate,
                 title: title,
                 description: updateViewModel.description,
                 leadingIcon: updateViewModel.iconName ?? "shippingbox.fill",
@@ -114,8 +116,9 @@ struct TerminalCommandPaletteView: View {
 
         if updateViewModel.state.isCancellable {
             options.append(CommandOption(
-                title: "Cancel or Skip Update",
-                description: "Dismiss the current update process"
+                id: .cancelUpdate,
+                title: localized("Cancel or Skip Update"),
+                description: localized("Dismiss the current update process")
             ) {
                 updateViewModel.state.cancel()
             })
@@ -129,14 +132,18 @@ struct TerminalCommandPaletteView: View {
         guard let appDelegate = NSApp.delegate as? AppDelegate else { return [] }
         return appDelegate.ghostty.config.commandPaletteEntries
             .filter(\.isSupported)
-            .map { c in
-                let symbols = appDelegate.ghostty.config.keyboardShortcut(for: c.action)?.keyList
+            .enumerated()
+            .map { index, command in
+                let symbols = appDelegate.ghostty.config.keyboardShortcut(for: command.action)?.keyList
+                let text = command.paletteText(in: language.resources)
                 return CommandOption(
-                    title: c.title,
-                    description: c.description,
+                    id: .command(action: command.action, index: index),
+                    title: text.title,
+                    originalTitle: text.title == command.title ? nil : command.title,
+                    description: text.description,
                     symbols: symbols
                 ) {
-                    onAction(c.action)
+                    onAction(command.action)
                 }
             }
     }
@@ -157,7 +164,7 @@ struct TerminalCommandPaletteView: View {
                 } else if !terminalTitle.isEmpty {
                     displayTitle = terminalTitle
                 } else {
-                    displayTitle = "Untitled"
+                    displayTitle = localized("Untitled")
                 }
                 let pwd = surface.pwd?.abbreviatedPath
                 let subtitle: String? = if let pwd, !displayTitle.contains(pwd) {
@@ -167,7 +174,8 @@ struct TerminalCommandPaletteView: View {
                 }
 
                 return CommandOption(
-                    title: "Focus: \(displayTitle)",
+                    id: .surface(surface.id),
+                    title: localized("Focus: \(displayTitle)"),
                     subtitle: subtitle,
                     leadingIcon: "rectangle.on.rectangle",
                     leadingColor: displayColor?.displayColor.map { Color($0) },

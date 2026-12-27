@@ -32,7 +32,10 @@ struct CommandEntity: AppEntity {
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(
+        guard command.isBuiltin else {
+            return DisplayRepresentation(title: "\(command.title)", subtitle: "\(command.description)")
+        }
+        return DisplayRepresentation(
             title: LocalizedStringResource(stringLiteral: command.title),
             subtitle: LocalizedStringResource(stringLiteral: command.description),
         )

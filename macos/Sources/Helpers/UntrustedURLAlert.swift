@@ -7,20 +7,15 @@ enum UntrustedURLAlert {
             let workspace = NSWorkspace.shared
             let handler = workspace.urlForApplication(toOpen: url)
                 .map { "\u{201c}\($0.deletingPathExtension().lastPathComponent)\u{201d}" }
-                ?? "the default application"
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.icon = NSImage(named: NSImage.cautionName)
-            alert.messageText = "Open Link from Terminal Output?"
-            alert.informativeText = """
-            This link will open in \(handler). Only continue if you recognize \
-            and trust the destination.
-            """
-            alert.accessoryView = targetView(displayString)
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Open Link")
-
-            present(alert) { response in
+            let sheet = LocalizedAlert(
+                message: localized("Open Link from Terminal Output?"),
+                detail: localized("""
+                This link will open in \(handler ?? localized("the default application")). Only continue if you recognize \
+                and trust the destination.
+                """),
+                buttons: ["Cancel", "Open Link"]
+            )
+            present(sheet, target: displayString) { response in
                 // Cancel is deliberately the default action.
                 guard response == .alertSecondButtonReturn else { return }
                 _ = workspace.open(url)
@@ -33,16 +28,12 @@ enum UntrustedURLAlert {
         displayString: String
     ) {
         deferPresentation {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.icon = NSImage(named: NSImage.cautionName)
-            alert.messageText = "Ghostty Blocked This Link"
-            alert.informativeText = reason.message
-            alert.accessoryView = targetView(displayString)
-            alert.addButton(withTitle: "OK")
-            alert.addButton(withTitle: "Copy Link")
-
-            present(alert) { response in
+            let sheet = LocalizedAlert(
+                message: localized("Ghostty Blocked This Link"),
+                detail: reason.message,
+                buttons: ["OK", "Copy Link"]
+            )
+            present(sheet, target: displayString) { response in
                 // Keep blocked targets out of Launch Services. Copying the
                 // displayed, sanitized value gives the user an explicit path
                 // forward without adding a one-click policy bypass.
@@ -57,18 +48,22 @@ enum UntrustedURLAlert {
     /// The core action callback runs with the renderer mutex held. Queue modal
     /// presentation for the next main-loop turn so AppKit cannot reenter a
     /// render callback before that mutex is released.
-    private static func deferPresentation(_ action: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: action)
+    private static func deferPresentation(_ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { action() }
     }
 
+    @MainActor
     private static func present(
-        _ alert: NSAlert,
+        _ sheet: LocalizedAlert,
+        target: String,
         completion: @escaping (NSApplication.ModalResponse) -> Void
     ) {
+        sheet.alert.icon = NSImage(named: NSImage.cautionName)
+        sheet.alert.accessoryView = targetView(target)
         if let window = NSApp.keyWindow {
-            alert.beginSheetModal(for: window, completionHandler: completion)
+            sheet.beginSheetModal(for: window, completionHandler: completion)
         } else {
-            completion(alert.runModal())
+            completion(sheet.runModal())
         }
     }
 

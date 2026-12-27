@@ -48,11 +48,23 @@ struct WorkspaceGitProcessTests {
         do {
             _ = try await runner.read(slow)
             Issue.record("Read should have timed out")
-        } catch WorkspaceGitError.git(let message) {
-            #expect(message.contains("超时"))
+        } catch WorkspaceGitError.gitMessage(let message) {
+            #expect(String(localized: message, bundle: InterfaceLanguage.english.bundle) == "Timed out reading Git information.")
+            #expect(String(localized: message, bundle: InterfaceLanguage.simplifiedChinese.bundle) == "读取 Git 信息超时。")
         }
         #expect(clock.now - start < .seconds(5))
         #expect(!slow.isRunning)
+    }
+
+    @Test func rawGitDiagnosticsRemainVerbatimEvenWhenTheyMatchTranslationKeys() async throws {
+        let runner = WorkspaceGitRunner(limit: 1, timeout: .seconds(5))
+        let diagnostic = "Timed out reading Git information."
+        do {
+            _ = try await runner.read(command("/bin/sh", "-c", "echo '\(diagnostic)' >&2; exit 1"))
+            Issue.record("Expected Git to fail")
+        } catch WorkspaceGitError.git(let message) {
+            #expect(message == diagnostic)
+        }
     }
 
     @Test func launchFailureReleasesSlotAndBothPipesDrainConcurrently() async throws {

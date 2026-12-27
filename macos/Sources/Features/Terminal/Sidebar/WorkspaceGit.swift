@@ -24,7 +24,7 @@ enum WorkspaceGit {
     static func read(in directory: URL, _ arguments: String...) async throws -> String {
         let data = try await runner.read(command(in: directory, arguments))
         guard var text = String(data: data, encoding: .utf8) else {
-            throw WorkspaceGitError.git("无法读取 Git 的输出。")
+            throw WorkspaceGitError.gitMessage("Cannot read Git output.")
         }
         if text.last == "\n" { text.removeLast() }
         return text
@@ -65,7 +65,7 @@ enum WorkspaceGit {
             process.environment?["GIT_CONFIG_GLOBAL"] = environment["GIT_CONFIG_GLOBAL"]
             let data = try await runner.read(process, maxBytes: 8192)
             guard data.last == 0, let value = String(data: data.dropLast(), encoding: .utf8) else {
-                throw WorkspaceGitError.git("无法解析 Git 配置。")
+                throw WorkspaceGitError.gitMessage("Cannot parse Git configuration.")
             }
             return (key, value)
         }
@@ -177,17 +177,17 @@ actor WorkspaceGitRunner {
         let (data, diagnostics) = await (response, messages)
         if let timer {
             try Task.checkCancellation()
-            if await timer.value { throw WorkspaceGitError.git("读取 Git 信息超时。") }
+            if await timer.value { throw WorkspaceGitError.gitMessage("Timed out reading Git information.") }
         }
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             let message = String(data: diagnostics, encoding: .utf8) ?? String(data: diagnostics, encoding: .isoLatin1)
             guard let text = message?.trimmingCharacters(in: .newlines), !text.isEmpty else {
-                throw WorkspaceGitError.git("退出码 \(process.terminationStatus)。")
+                throw WorkspaceGitError.gitMessage("Exit code \(process.terminationStatus).")
             }
             throw WorkspaceGitError.git(String(text.suffix(320)))
         }
         if let maxBytes, data.count > maxBytes {
-            throw WorkspaceGitError.git("输出过大，无法完整预览。")
+            throw WorkspaceGitError.gitMessage("Output is too large for a full preview.")
         }
         return data
     }

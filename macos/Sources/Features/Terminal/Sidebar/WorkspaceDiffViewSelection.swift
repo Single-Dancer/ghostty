@@ -131,9 +131,9 @@ extension WorkspaceDiffDocument {
         window?.makeFirstResponder(self)
         let menu = NSMenu()
         if let selection, selection.anchor != selection.cursor {
-            menu.addItem(withTitle: "复制", action: #selector(copy(_:)), keyEquivalent: "c")
+            menu.addItem(withTitle: localized("Copy"), action: #selector(copy(_:)), keyEquivalent: "c")
         }
-        menu.addItem(withTitle: "全选", action: #selector(selectAll(_:)), keyEquivalent: "a")
+        menu.addItem(withTitle: localized("Select All"), action: #selector(selectAll(_:)), keyEquivalent: "a")
         return menu
     }
 
@@ -151,10 +151,12 @@ extension WorkspaceDiffDocument {
         visibleRows.map { index in
             switch plan.rows[index].content {
             case .header(let title): return title
-            case .fold(let range, let expanded): return "\(expanded ? "已展开" : "已折叠") \(range.count) 行未更改"
+            case .fold(let range, let expanded):
+                let state = expanded ? localized("Expanded") : localized("Collapsed")
+                return localized("\(state) \(range.count) unchanged lines")
             case .code(let row):
-                let old = row.old.map { "删除第 \($0.number) 行，\($0.text)" }
-                let new = row.new.map { "新增第 \($0.number) 行，\($0.text)" }
+                let old = row.old.map { localized("Deleted line \($0.number), \($0.text)") }
+                let new = row.new.map { localized("Added line \($0.number), \($0.text)") }
                 if row.kind == .context { return row.line(in: activeColumn)?.text ?? "" }
                 return [old, new].compactMap { $0 }.joined(separator: "\n")
             }

@@ -6,7 +6,7 @@ extension TerminalWindow {
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
         let title = WorkspaceContextTitle(model: model, tab: model.current)
-        accessory.view = NSHostingView(rootView: title)
+        accessory.view = NSHostingView(rootView: title.interfaceLanguage())
         addTitlebarAccessoryViewController(accessory)
         accessory.view.translatesAutoresizingMaskIntoConstraints = false
         workspaceContextView = accessory.view
@@ -56,6 +56,7 @@ private struct WorkspaceContextTitle: View {
 }
 
 struct WorkspaceContextFields: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let location: WorkspaceSessionLocation
     let tab: TerminalSidebarTab
     let width: CGFloat
@@ -81,10 +82,10 @@ struct WorkspaceContextFields: View {
                 } else {
                     field("folder", text: compactPath ? pathLabel(directory) : WorkspaceSessionLocation.shortPath(directory))
                         .truncationMode(.head)
-                    if git == .unavailable { Text("Git 信息不可用") }
+                    if git == .unavailable { Text("Git information unavailable") }
                 }
             } else {
-                Text(location.pending ? "等待启动" : "未上报目录")
+                Text(location.pending ? localized("Waiting to start") : localized("No directory reported"))
             }
         }
         .font(.system(size: compactPath ? 13 : 12))
@@ -117,9 +118,9 @@ struct WorkspaceContextFields: View {
     }
 
     private func treeLabel(_ context: WorkspaceGitContext) -> String {
-        guard context.linked else { return "主工作树" }
+        guard context.linked else { return localized("Main Worktree") }
         let name = context.root.lastPathComponent
-        return width < 320 ? name : "工作树 · \(name)"
+        return width < 320 ? name : localized("Worktree · \(name)")
     }
 
     private func field(_ symbol: String, text: String) -> some View {
@@ -131,14 +132,14 @@ struct WorkspaceContextFields: View {
 
     private var details: String {
         guard let directory = location.directory else {
-            return location.pending ? "会话等待启动" : "当前终端未上报工作目录"
+            return location.pending ? localized("Waiting for session to start") : localized("The terminal has not reported a working directory")
         }
-        var lines = ["当前目录  \(directory)"]
+        var lines = [localized("Current directory  \(directory)")]
         if case .repository(let context) = git {
-            let label = context.linked ? "独立工作树" : "主工作树"
-            lines += ["本机 Git  \(context.head.label)", "\(label)  \(context.root.path)"]
+            let label = context.linked ? localized("Linked Worktree") : localized("Main Worktree")
+            lines += [localized("Local Git  \(context.head.label)"), "\(label)  \(context.root.path)"]
         } else if git == .unavailable {
-            lines.append("无法读取当前目录的 Git 信息")
+            lines.append(localized("Cannot read Git information for the current directory"))
         }
         return lines.joined(separator: "\n")
     }
@@ -147,6 +148,7 @@ struct WorkspaceContextFields: View {
 /// Give only the branch a non-draggable titlebar hit area. The folder, worktree
 /// and spaces between them remain available for dragging the window.
 private struct WorkspaceBranchButton: NSViewRepresentable {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let name: String
     let compact: Bool
     let open: () -> Void
@@ -169,7 +171,7 @@ private struct WorkspaceBranchButton: NSViewRepresentable {
         button.open = open
         button.title = name
         button.font = .systemFont(ofSize: compact ? 13 : 12)
-        button.toolTip = "查看 Git 变更（\(name)）"
+        button.toolTip = localized("View Git Changes (\(name))")
         button.setAccessibilityLabel(button.toolTip)
     }
 

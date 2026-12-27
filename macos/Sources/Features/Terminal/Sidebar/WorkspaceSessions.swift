@@ -64,7 +64,11 @@ struct WorkspaceLocation {
     let split: Int?
 
     func detail(directory: String?, project: String?, title: String) -> String {
-        let position = "标签 \(tab)" + (split.map { " · 分屏 \($0)" } ?? "")
+        let position = if let split {
+            localized("Tab \(tab) · Split \(split)")
+        } else {
+            localized("Tab \(tab)")
+        }
         guard let directory, directory != title, directory != project else { return position }
         return "\(directory) · \(position)"
     }

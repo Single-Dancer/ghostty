@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceGitDetailToolbar: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
     let file: GitChangeFile
     let layout: WorkspaceGitPreviewLayout
@@ -12,7 +13,7 @@ struct WorkspaceGitDetailToolbar: View {
             HStack(spacing: 10) {
                 if layout.filesWidth > 0 {
                     Button { review.hideFiles = true } label: { Image(systemName: "sidebar.left") }
-                        .accessibilityLabel("收起文件列表").help("收起文件列表")
+                        .accessibilityLabel("Hide File List").help("Hide File List")
                 }
                 Text(verbatim: layout.compact ? (file.path as NSString).lastPathComponent : file.path)
                     .lineLimit(1).truncationMode(.head).help(file.path)
@@ -22,7 +23,7 @@ struct WorkspaceGitDetailToolbar: View {
             .padding(.horizontal, 12).frame(height: 39)
             if layout.contentWidth < 530 {
                 HStack(spacing: 10) {
-                    Text(file.group.rawValue).foregroundStyle(.secondary)
+                    Text(file.group.title).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     controls
                 }
@@ -35,9 +36,9 @@ struct WorkspaceGitDetailToolbar: View {
     @ViewBuilder private var controls: some View {
         if case .diff(let diff) = review.detail, diff.hunkCount > 0 || file.modeChange == nil {
             if canSplit {
-                Picker("对比方式", selection: $preferSplit) {
-                    Text("单栏").tag(false)
-                    Text("双栏").tag(true)
+                Picker("Comparison", selection: $preferSplit) {
+                    Text("Unified").tag(false)
+                    Text("Split").tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented).frame(width: 118)
             }
@@ -47,24 +48,24 @@ struct WorkspaceGitDetailToolbar: View {
             }
             .monospacedDigit().fontWeight(.medium)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("新增 \(diff.additions) 行，删除 \(diff.deletions) 行")
+            .accessibilityLabel(localized("\(diff.additions) lines added, \(diff.deletions) lines deleted"))
             HStack(spacing: 2) {
-                jump("chevron.up", label: "上一处差异", offset: -1)
-                jump("chevron.down", label: "下一处差异", offset: 1)
+                jump("chevron.up", label: localized("Previous Change"), offset: -1)
+                jump("chevron.down", label: localized("Next Change"), offset: 1)
             }
             .disabled(diff.hunkCount == 0)
         }
         if review.canCompare {
             Menu {
-                Button("查找…") {
+                Button("Find…") {
                     review.search = review.search ?? ""
                     review.focus = .search
                 }
                 .disabled(!review.canFind)
                 Divider()
-                Toggle("忽略空白字符", isOn: $review.ignoringWhitespace)
-                Picker("高亮粒度", selection: $review.granularity) {
-                    ForEach(WorkspaceDiffGranularity.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Toggle("Ignore Whitespace", isOn: $review.ignoringWhitespace)
+                Picker("Highlight Changes By", selection: $review.granularity) {
+                    ForEach(WorkspaceDiffGranularity.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -72,7 +73,7 @@ struct WorkspaceGitDetailToolbar: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("对比选项").help("对比选项")
+            .accessibilityLabel("Comparison Options").help("Comparison Options")
         }
     }
 
@@ -86,6 +87,7 @@ struct WorkspaceGitDetailToolbar: View {
 }
 
 struct WorkspaceGitFindBar: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
     @ObservedObject var navigation: WorkspaceDiffNavigation
     let focused: FocusState<WorkspaceGitPreview.Focus?>.Binding
@@ -93,19 +95,19 @@ struct WorkspaceGitFindBar: View {
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass")
-            TextField("查找代码", text: $review.searchText)
+            TextField("Find in Code", text: $review.searchText)
                 .textFieldStyle(.plain)
                 .focused(focused, equals: .search)
                 .onSubmit { find(1) }
             if review.search?.isEmpty == false {
-                Text("\(navigation.matchCount) 处").foregroundStyle(.secondary)
+                Text(localized("Matches: \(navigation.matchCount)")).foregroundStyle(.secondary)
             }
-            Button { find(-1) } label: { Image(systemName: "chevron.up") }.accessibilityLabel("上一个匹配")
-            Button { find(1) } label: { Image(systemName: "chevron.down") }.accessibilityLabel("下一个匹配")
+            Button { find(-1) } label: { Image(systemName: "chevron.up") }.accessibilityLabel("Previous Match")
+            Button { find(1) } label: { Image(systemName: "chevron.down") }.accessibilityLabel("Next Match")
             Button {
                 review.search = nil
                 review.focus = .code
-            } label: { Image(systemName: "xmark") }.accessibilityLabel("关闭查找")
+            } label: { Image(systemName: "xmark") }.accessibilityLabel("Close Find")
         }
         .padding(.horizontal, 12).frame(height: 32)
         Divider()

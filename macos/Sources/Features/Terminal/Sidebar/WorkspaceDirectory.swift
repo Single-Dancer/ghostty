@@ -112,10 +112,11 @@ extension Ghostty.SurfaceConfiguration {
 }
 
 struct WorkspaceDirectoryRecoveryView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let surface: Ghostty.SurfaceView
     let path: String?
     @ObservedObject private var registry = WorkspaceConversationRegistry.shared
-    @State private var failure: String?
+    @State private var failure: Error?
     @EnvironmentObject private var ghostty: Ghostty.App
 
     private var conversationInUse: Bool {
@@ -131,7 +132,7 @@ struct WorkspaceDirectoryRecoveryView: View {
             Image(systemName: inUse ? "bubble.left" : "folder.badge.questionmark")
                 .font(.system(size: 30))
                 .foregroundStyle(.secondary)
-            Text(inUse ? "请前往原会话，或等它退出后重试" : "工作目录不可用，终端尚未启动").font(.headline)
+            Text(inUse ? localized("Go to the original session or try again after it exits") : localized("Working directory unavailable. The terminal has not started.")).font(.headline)
             if let path {
                 Text(verbatim: path)
                     .font(.system(.callout, design: .monospaced))
@@ -142,11 +143,11 @@ struct WorkspaceDirectoryRecoveryView: View {
                     .help(path)
             }
             HStack {
-                Button("重新定位…", action: chooseDirectory)
-                Button("重试") { retry() }.buttonStyle(.borderedProminent)
+                Button("Locate…", action: chooseDirectory)
+                Button("Retry") { retry() }.buttonStyle(.borderedProminent)
             }
             .disabled(inUse)
-            if let failure = failure ?? surface.workspaceCheckFailure {
+            if let failure = failure?.localizedDescription ?? surface.workspaceCheckFailure {
                 Text(verbatim: failure).font(.callout)
             }
         }
@@ -162,7 +163,7 @@ struct WorkspaceDirectoryRecoveryView: View {
         do {
             try surface.retryWorkspaceLaunch(in: directory)
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 
@@ -171,8 +172,11 @@ struct WorkspaceDirectoryRecoveryView: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.prompt = "用于此会话"
+        let languageObservation = InterfaceLanguageStore.shared.observe { [weak panel] in
+            panel?.prompt = localized("Use for Session")
+        }
         panel.beginSheetModal(for: window) { response in
+            languageObservation.cancel()
             guard response == .OK, let url = panel.url else { return }
             retry(in: url)
         }

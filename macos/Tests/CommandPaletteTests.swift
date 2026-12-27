@@ -18,12 +18,47 @@ struct CommandPaletteFilterTests {
         sortKey: ObjectIdentifier? = nil
     ) -> CommandOption {
         CommandOption(
+            id: .surface(UUID()),
             title: title,
             subtitle: subtitle,
             description: description,
             leadingColor: leadingColor,
             sortKey: sortKey
         ) {}
+    }
+
+    @Test func switchingLanguageKeepsTheOriginalAction() {
+        let tab = CommandOption.ID.command(action: "close_tab:this", index: 0)
+        let all = CommandOption.ID.command(action: "close_all_windows", index: 1)
+        let chinese = [
+            CommandOption(id: tab, title: "关闭标签页", originalTitle: "Close Tab") {},
+            CommandOption(id: all, title: "关闭所有窗口", originalTitle: "Close All Windows") {},
+        ]
+        let english = [
+            CommandOption(id: all, title: "Close All Windows") {},
+            CommandOption(id: tab, title: "Close Tab") {},
+        ]
+        var selection = CommandPaletteSelection()
+        selection.queryChanged("close", matches: chinese)
+        #expect(selection.option(in: english)?.title == "Close Tab")
+        selection.move(.down, in: english)
+        #expect(selection.option(in: chinese)?.title == "关闭所有窗口")
+    }
+
+    @Test func disappearingCommandNeverFallsBackToAnotherAction() {
+        let undo = option(title: "Undo")
+        let redo = option(title: "Redo", description: "Restore an undone change")
+        var selection = CommandPaletteSelection()
+        selection.queryChanged("undo", matches: [undo, redo])
+        selection.move(.down, in: [undo, redo])
+        #expect(selection.option(in: [undo, redo]) == redo)
+        #expect(selection.option(in: [undo]) == nil)
+        selection.reconcile(with: [undo])
+        #expect(selection.option(in: [undo, redo]) == nil)
+        selection.move(.up, in: [undo])
+        #expect(selection.option(in: [undo]) == undo)
+        selection.queryChanged("", matches: [undo])
+        #expect(selection.id == nil)
     }
 
     /// Title matches outrank subtitle matches, which outrank description

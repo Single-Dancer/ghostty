@@ -7,6 +7,7 @@ import SwiftUI
 /// - Animated rotating icon for checking/installing
 /// - Static icon for other states
 struct UpdateBadge: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     /// The update view model that provides the current state and progress
     @ObservedObject var model: UpdateViewModel
 

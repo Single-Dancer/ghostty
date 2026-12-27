@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceGroupHeader: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     let group: WorkspaceTaskGroup
@@ -24,7 +25,7 @@ struct WorkspaceGroupHeader: View {
                     if group.isCollapsed && pending > 0 {
                         Label("\(pending)", systemImage: "bell.fill")
                             .font(.caption).foregroundStyle(.orange)
-                            .accessibilityLabel("\(pending) 个待处理会话")
+                            .accessibilityLabel(localized("Pending sessions: \(pending)"))
                     } else {
                         Text("\(section.entries.count)").font(.caption).foregroundStyle(.secondary)
                     }
@@ -33,24 +34,24 @@ struct WorkspaceGroupHeader: View {
                 .frame(minHeight: 26)
                 .contentShape(Rectangle())
             }
-            .accessibilityHint(group.isCollapsed ? "展开任务组" : "折叠任务组")
+            .accessibilityHint(group.isCollapsed ? localized("Expand Task Group") : localized("Collapse Task Group"))
             Button(action: newSession) {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
                     .frame(width: 24, height: 26).contentShape(Rectangle())
             }
-            .accessibilityLabel("在 \(group.name) 新建会话")
-            .help("在任务组中新建会话")
+            .accessibilityLabel(localized("New session in \(group.name)"))
+            .help("New Session in Task Group")
         }
         .padding(.leading, 22)
         .contextMenu {
-            Button("新建会话…", action: newSession)
-            Button("新建 Shell") { model.openSession(in: project, groupID: group.id) }
-            Button("编辑任务组…") {
+            Button("New Session…", action: newSession)
+            Button("New Shell") { model.openSession(in: project, groupID: group.id) }
+            Button("Edit Task Group…") {
                 model.groupRequest = .init(project: project, group: group, selected: Set(section.entries.map(\.id)))
             }
             Divider()
-            Button("解散任务组") { model.dissolveGroup(group, in: project) }
+            Button("Dissolve Task Group") { model.dissolveGroup(group, in: project) }
         }
     }
 
@@ -60,13 +61,14 @@ struct WorkspaceGroupHeader: View {
 }
 
 struct WorkspaceGroupEditor: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     let request: WorkspaceGroupRequest
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var selected: Set<UUID>
-    @State private var failure: String?
+    @State private var failure: Error?
 
     init(model: TerminalSidebarModel, request: WorkspaceGroupRequest) {
         self.model = model
@@ -79,12 +81,12 @@ struct WorkspaceGroupEditor: View {
         let section = model.workspaceSections(in: catalog).first { $0.id == request.project.id }
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Text(request.group == nil ? "新建任务组" : "编辑任务组").font(.title2.weight(.semibold))
+                Text(request.group == nil ? localized("New Task Group") : localized("Edit Task Group")).font(.title2.weight(.semibold))
                 Label(request.project.name, systemImage: "folder").lineLimit(1).foregroundStyle(.secondary)
             }
-            TextField("任务组名称", text: $name)
+            TextField("Task Group Name", text: $name)
             if let section, !section.entries.isEmpty {
-                Text("当前窗口的会话").font(.callout).foregroundStyle(.secondary)
+                Text("Sessions in This Window").font(.callout).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Self.rows(in: section, editing: request.group?.id)) { row in
@@ -94,11 +96,11 @@ struct WorkspaceGroupEditor: View {
                 }
                 .frame(height: min(CGFloat(section.entries.count) * 34, 238))
             }
-            if let failure { Text(verbatim: failure).foregroundStyle(.red) }
+            if let failure { Text(verbatim: failure.localizedDescription).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(request.group == nil ? "创建任务组" : "保存", action: save)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(request.group == nil ? localized("Create Task Group") : localized("Save"), action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || section == nil)
             }
@@ -116,12 +118,12 @@ struct WorkspaceGroupEditor: View {
         let tool: String
 
         var accessibilityLabel: String {
-            [title, position, otherGroup, tool].compactMap { $0 }.joined(separator: "，")
+            [title, position, otherGroup, tool].compactMap { $0 }.joined(separator: localized(", "))
         }
     }
 
     static func rows(in section: WorkspaceSection, editing groupID: UUID?) -> [Row] {
-        let titles = section.entries.map { $0.surface.title.isEmpty ? "终端" : $0.surface.title }
+        let titles = section.entries.map { $0.surface.title.isEmpty ? localized("Terminal") : $0.surface.title }
         let counts = Dictionary(titles.map { ($0, 1) }, uniquingKeysWith: +)
         return zip(section.entries, titles).map { entry, title in
             let group = section.project?.group(entry.surface.workspaceSession.groupID)
@@ -161,7 +163,7 @@ struct WorkspaceGroupEditor: View {
             try model.saveGroup(request, name: name, selected: selected)
             dismiss()
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 }

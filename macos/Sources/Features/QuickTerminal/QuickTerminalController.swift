@@ -635,8 +635,11 @@ class QuickTerminalController: BaseTerminalController {
         terminalViewContainer?.ghosttyConfigDidChange(ghostty.config, preferredBackgroundColor: nil)
     }
 
-    override func confirmCloseAsync(messageText: String, informativeText: String, confirmButtonTitle: String = "Close") async -> NSApplication.ModalResponse? {
-
+    override func confirmCloseAsync(
+        messageText: String.LocalizationValue,
+        informativeText: String.LocalizationValue,
+        confirmButtonTitle: String.LocalizationValue = "Close"
+    ) async -> NSApplication.ModalResponse? {
         let waitTime = visible ? 0 : 0.25
         animateIn()
 
@@ -647,12 +650,10 @@ class QuickTerminalController: BaseTerminalController {
 
     private func showNoNewTabAlert() {
         guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Cannot Create New Tab"
-        alert.informativeText = "Tabs aren't supported in the Quick Terminal."
-        alert.addButton(withTitle: "OK")
-        alert.alertStyle = .warning
-        alert.beginSheetModal(for: window)
+        LocalizedAlert(
+            message: localized("Cannot Create New Tab"),
+            detail: localized("Tabs aren't supported in the Quick Terminal.")
+        ).beginSheetModal(for: window)
     }
     // MARK: First Responder
 

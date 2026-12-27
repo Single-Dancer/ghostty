@@ -17,51 +17,51 @@ struct UpdateViewModelTests {
         let viewModel = UpdateViewModel()
         let request = SPUUpdatePermissionRequest(systemProfile: [])
         viewModel.state = .permissionRequest(.init(request: request, reply: { _ in }))
-        #expect(viewModel.text == "Enable Automatic Updates?")
+        #expect(viewModel.text == localized("Enable Automatic Updates?"))
     }
 
     @Test func testCheckingText() {
         let viewModel = UpdateViewModel()
         viewModel.state = .checking(.init(cancel: {}))
-        #expect(viewModel.text == "Checking for Updates…")
+        #expect(viewModel.text == localized("Checking for Updates…"))
     }
 
     @Test func testDownloadingTextWithKnownLength() {
         let viewModel = UpdateViewModel()
         viewModel.state = .downloading(.init(cancel: {}, expectedLength: 1000, progress: 500))
-        #expect(viewModel.text == "Downloading: 50%")
+        #expect(viewModel.text == String(format: localized("Downloading: %.0f%%"), 50.0))
     }
 
     @Test func testDownloadingTextWithUnknownLength() {
         let viewModel = UpdateViewModel()
         viewModel.state = .downloading(.init(cancel: {}, expectedLength: nil, progress: 500))
-        #expect(viewModel.text == "Downloading…")
+        #expect(viewModel.text == localized("Downloading…"))
     }
 
     @Test func testDownloadingTextWithZeroExpectedLength() {
         let viewModel = UpdateViewModel()
         viewModel.state = .downloading(.init(cancel: {}, expectedLength: 0, progress: 500))
-        #expect(viewModel.text == "Downloading…")
+        #expect(viewModel.text == localized("Downloading…"))
     }
 
     @Test func testExtractingText() {
         let viewModel = UpdateViewModel()
         viewModel.state = .extracting(.init(progress: 0.75))
-        #expect(viewModel.text == "Preparing: 75%")
+        #expect(viewModel.text == String(format: localized("Preparing: %.0f%%"), 75.0))
     }
 
     @Test func testInstallingText() {
         let viewModel = UpdateViewModel()
         viewModel.state = .installing(.init(retryTerminatingApplication: {}))
-        #expect(viewModel.text == "Installing…")
+        #expect(viewModel.text == localized("Installing…"))
         viewModel.state = .installing(.init(appcastItem: .empty(), retryTerminatingApplication: {}))
-        #expect(viewModel.text == "Restart to Complete Update")
+        #expect(viewModel.text == localized("Restart to Complete Update"))
     }
 
     @Test func testNotFoundText() {
         let viewModel = UpdateViewModel()
         viewModel.state = .notFound(.init(acknowledgement: {}))
-        #expect(viewModel.text == "No Updates Available")
+        #expect(viewModel.text == localized("No Updates Available"))
     }
 
     @Test func testErrorText() {
@@ -76,13 +76,13 @@ struct UpdateViewModelTests {
     @Test func testMaxWidthTextForDownloading() {
         let viewModel = UpdateViewModel()
         viewModel.state = .downloading(.init(cancel: {}, expectedLength: 1000, progress: 50))
-        #expect(viewModel.maxWidthText == "Downloading: 100%")
+        #expect(viewModel.maxWidthText == localized("Downloading: 100%"))
     }
 
     @Test func testMaxWidthTextForExtracting() {
         let viewModel = UpdateViewModel()
         viewModel.state = .extracting(.init(progress: 0.5))
-        #expect(viewModel.maxWidthText == "Preparing: 100%")
+        #expect(viewModel.maxWidthText == localized("Preparing: 100%"))
     }
 
     @Test func testMaxWidthTextForNonProgressState() {

@@ -8,6 +8,7 @@ class ConfigurationErrorsController: NSWindowController, NSWindowDelegate, Confi
     static let sharedInstance = ConfigurationErrorsController()
 
     override var windowNibName: NSNib.Name? { "ConfigurationErrors" }
+    private var languageObservation: AnyCancellable?
 
     /// The data model for this view. Update this directly and the associated view will be updated, too.
     @Published var errors: [String] = [] {
@@ -34,9 +35,12 @@ class ConfigurationErrorsController: NSWindowController, NSWindowDelegate, Confi
 
     override func windowDidLoad() {
         guard let window = window else { return }
+        languageObservation = InterfaceLanguageStore.shared.observe { [weak window] in
+            window?.title = localized("Configuration Errors")
+        }
         window.center()
         window.level = .popUpMenu
-        window.contentView = NSHostingView(rootView: ConfigurationErrorsView(model: self))
+        window.contentView = NSHostingView(rootView: ConfigurationErrorsView(model: self).interfaceLanguage())
         window.titlebarAppearsTransparent = true
     }
 }

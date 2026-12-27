@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TerminalWorkspaceView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -12,7 +13,7 @@ struct TerminalWorkspaceView: View {
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
             HStack {
-                Text("项目")
+                Text("Projects")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.foreground.opacity(0.7))
                 Spacer()
@@ -20,16 +21,16 @@ struct TerminalWorkspaceView: View {
                     Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
                         Image(systemName: "magnifyingglass").frame(width: 24, height: 24)
                     }
-                    .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
-                    .accessibilityLabel("快速切换会话")
+                    .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
+                    .accessibilityLabel("Quick Switch Session")
                     WorkspaceLayoutButton(model: model)
                 }
                 if model.usesGlass {
                     Button { model.chooseDirectory() } label: {
                         Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle())
                     }
-                    .help("添加项目")
-                    .accessibilityLabel("添加项目")
+                    .help("Add Project")
+                    .accessibilityLabel("Add Project")
                     .disabled(catalog.storageError != nil)
                 }
             }
@@ -62,17 +63,17 @@ struct TerminalWorkspaceView: View {
                 }
                 .contentShape(Rectangle())
                 .contextMenu {
-                    Button("添加项目…") { model.chooseDirectory() }
+                    Button("Add Project…") { model.chooseDirectory() }
                     if let focused = model.focusedSession, focused.pwd?.hasPrefix("/") == true {
-                        Button("将当前目录添加为项目") { model.addDirectory(of: focused) }
+                        Button("Add Current Directory as Project") { model.addDirectory(of: focused) }
                     }
                     Divider()
-                    Button("轻量模式") { model.current.window?.terminalController?.showLightSidebar(nil) }
+                    Button("Compact Mode") { model.current.window?.terminalController?.showLightSidebar(nil) }
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
             }
             Button { model.chooseDirectory() } label: {
-                Label("添加项目", systemImage: "folder.badge.plus")
+                Label("Add Project", systemImage: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 48 : 36, alignment: .leading)
                     .padding(.horizontal, model.usesGlass ? 20 : 14)
@@ -89,7 +90,7 @@ struct TerminalWorkspaceView: View {
             if let project = section.project {
                 projectHeader(project, section: section)
             } else {
-                Text("未分组")
+                Text("Ungrouped")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(model.foreground.opacity(0.65))
                     .padding(.horizontal, model.usesGlass ? 0 : 7)
@@ -137,7 +138,7 @@ struct TerminalWorkspaceView: View {
                     .frame(width: 20, height: 28)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(project.isCollapsed ? "展开项目" : "折叠项目")
+            .accessibilityLabel(project.isCollapsed ? localized("Expand Project") : localized("Collapse Project"))
             Button {
                 catalog.setCollapsed(false, for: project.id)
                 if let session = section.mostRecent {
@@ -168,8 +169,8 @@ struct TerminalWorkspaceView: View {
                         .frame(width: 24, height: 28)
                         .contentShape(Rectangle())
                 }
-                .help("最近对话")
-                .accessibilityLabel("\(project.name) 最近对话")
+                .help("Recent Conversations")
+                .accessibilityLabel(localized("Recent conversations in \(project.name)"))
             }
             Button { model.newSessionRequest = .init(project: project) } label: {
                 Image(systemName: "plus")
@@ -177,8 +178,8 @@ struct TerminalWorkspaceView: View {
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("在 \(project.name) 新建会话")
-            .help("新建 Codex、Claude Code 或 Shell 会话")
+            .accessibilityLabel(localized("New session in \(project.name)"))
+            .help("Start a Codex, Claude Code, or shell session")
         }
         .padding(.trailing, model.usesGlass ? 2 : 0)
         .background {
@@ -187,18 +188,18 @@ struct TerminalWorkspaceView: View {
             }
         }
         .contextMenu {
-            Button("新建会话…") { model.newSessionRequest = .init(project: project) }
-            Button("新建 Shell") { model.openSession(in: project) }
-            Button("新建任务组…") { model.groupRequest = .init(project: project) }
-            Button("重命名项目…") { model.renameProject(project) }
-            Button("重新定位…") { model.chooseDirectory(for: project) }
+            Button("New Session…") { model.newSessionRequest = .init(project: project) }
+            Button("New Shell") { model.openSession(in: project) }
+            Button("New Task Group…") { model.groupRequest = .init(project: project) }
+            Button("Rename Project…") { model.renameProject(project) }
+            Button("Locate…") { model.chooseDirectory(for: project) }
             Divider()
-            Button("上移项目") { catalog.move(project.id, by: -1) }
+            Button("Move Project Up") { catalog.move(project.id, by: -1) }
                 .disabled(project.id == catalog.projects.first?.id)
-            Button("下移项目") { catalog.move(project.id, by: 1) }
+            Button("Move Project Down") { catalog.move(project.id, by: 1) }
                 .disabled(project.id == catalog.projects.last?.id)
             Divider()
-            Button("移除项目…") { model.removeProject(project) }
+            Button("Remove Project…") { model.removeProject(project) }
         }
     }
 }

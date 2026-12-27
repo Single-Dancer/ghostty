@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceGitFileList: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
 
     var body: some View {
@@ -18,7 +19,7 @@ struct WorkspaceGitFileList: View {
                         }
                     }
                     if review.groups.isEmpty && !review.filter.isEmpty {
-                        Text("没有匹配的文件").foregroundStyle(.secondary).padding()
+                        Text("No matching files").foregroundStyle(.secondary).padding()
                     }
                 }
                 .padding(.horizontal, 9).padding(.bottom, 10)
@@ -35,7 +36,7 @@ struct WorkspaceGitFileList: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10)).frame(width: 12)
-                Text(group.rawValue)
+                Text(group.title)
                 Spacer()
                 Text("\(count)").monospacedDigit()
             }
@@ -43,7 +44,7 @@ struct WorkspaceGitFileList: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 7).frame(height: 30).contentShape(Rectangle())
         }
-        .accessibilityHint(collapsed ? "展开" : "折叠")
+        .accessibilityHint(collapsed ? localized("Expand") : localized("Collapse"))
     }
 
     private func row(_ file: GitChangeFile) -> some View {

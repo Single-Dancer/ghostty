@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -138,6 +139,7 @@ final class WorkspaceDiffDocument: NSView {
     private(set) var plan: WorkspaceDiffLayout
     private(set) var style: WorkspaceDiffStyle
     private let filename: String
+    private var languageObservation: AnyCancellable?
     private let textWidth: CGFloat
     private var expanded = Set<Int>()
     private var query = ""
@@ -171,8 +173,11 @@ final class WorkspaceDiffDocument: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
-        setAccessibilityLabel("文件差异，\(filename)")
-        setAccessibilityHelp("使用方向键或翻页键滚动，选择文字后按 Command C 复制。")
+        languageObservation = InterfaceLanguageStore.shared.observe { [weak self] in
+            self?.setAccessibilityLabel(localized("File differences, \(filename)"))
+            self?.setAccessibilityHelp(localized("Scroll with the arrow keys or Page Up and Page Down. Select text and press Command-C to copy."))
+            self?.needsDisplay = true
+        }
     }
 
     required init?(coder: NSCoder) { nil }

@@ -14,13 +14,13 @@ extension WorkspaceGitChanges {
         )
         let fields = data.split(separator: 0, omittingEmptySubsequences: false)
         guard fields.count == names.count * 3 + 1 else {
-            throw WorkspaceGitError.git("无法解析 Git 文件属性。")
+            throw WorkspaceGitError.gitMessage("Cannot parse Git file attributes.")
         }
         var attributes: [String: String] = [:]
         for (index, name) in names.enumerated() {
             guard fields[index * 3 + 1].elementsEqual(name.utf8),
                   let value = String(data: fields[index * 3 + 2], encoding: .utf8) else {
-                throw WorkspaceGitError.git("无法解析 Git 文件属性。")
+                throw WorkspaceGitError.gitMessage("Cannot parse Git file attributes.")
             }
             if value != "unspecified" { attributes[name] = value }
         }
@@ -85,7 +85,7 @@ extension WorkspaceGitChanges {
         }
         let charset = CFStringConvertIANACharSetNameToEncoding(name as CFString)
         guard charset != kCFStringEncodingInvalidId else {
-            throw WorkspaceGitError.git("无法识别工作树编码 \(encoding)。")
+            throw WorkspaceGitError.gitMessage("Unknown worktree encoding \(encoding).")
         }
         let source = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(charset))
         // Foundation silently drops partial code units at the end of a buffer.
@@ -97,10 +97,10 @@ extension WorkspaceGitChanges {
         default: width = 1
         }
         guard data.count.isMultiple(of: width), let value = String(data: data, encoding: source) else {
-            throw WorkspaceGitError.git("无法按工作树编码 \(encoding) 读取文件。")
+            throw WorkspaceGitError.gitMessage("Cannot read the file using worktree encoding \(encoding).")
         }
         guard value.utf8.count <= 8 * 1_024 * 1_024 else {
-            throw WorkspaceGitError.git("文件转换后超过 8 MiB，无法预览。")
+            throw WorkspaceGitError.gitMessage("The converted file exceeds the 8 MiB preview limit.")
         }
         return Data(value.utf8)
     }

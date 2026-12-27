@@ -313,7 +313,7 @@ enum KeyEventMods: String, AppEnum, CaseIterable {
         .shift: "Shift",
         .control: "Control",
         .option: "Option",
-        .command: "Command"
+        .command: .init(title: .init("Command Key", defaultValue: "Command"))
     ]
 
     var ghosttyMod: Ghostty.Input.Mods {

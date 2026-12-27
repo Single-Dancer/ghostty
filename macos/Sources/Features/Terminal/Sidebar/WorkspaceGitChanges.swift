@@ -1,10 +1,16 @@
 import Foundation
 
 enum GitChangeGroup: String, CaseIterable, Sendable {
-    case unstaged = "未暂存"
-    case staged = "已暂存"
-    case untracked = "未跟踪"
-    case conflict = "冲突"
+    case unstaged, staged, untracked, conflict
+
+    var title: String {
+        switch self {
+        case .unstaged: return localized("Unstaged")
+        case .staged: return localized("Staged")
+        case .untracked: return localized("Untracked")
+        case .conflict: return localized("Conflicts")
+        }
+    }
 }
 
 struct GitChangeFile: Identifiable, Hashable, Sendable {
@@ -32,7 +38,7 @@ struct GitChangeSnapshot: Sendable {
 enum GitChangeReadError: LocalizedError {
     case indexChanged
 
-    var errorDescription: String? { "暂存区或工作树已变更，请刷新后重试。" }
+    var errorDescription: String? { localized("The index or worktree changed. Refresh and try again.") }
 }
 
 enum GitChangeContent: Sendable {
@@ -50,7 +56,7 @@ enum WorkspaceGitChanges {
     ) async throws -> GitChangeSnapshot {
         guard directory.isFileURL,
               try directory.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == true else {
-            throw WorkspaceGitError.git("仅可预览本地工作树。")
+            throw WorkspaceGitError.gitMessage("Only local worktrees can be previewed.")
         }
         // Read this field alone so even a newline inside the root is unambiguous.
         let path = try await WorkspaceGit.preview(in: directory, ["rev-parse", "--show-toplevel"], maxBytes: 8192)
@@ -110,12 +116,12 @@ enum WorkspaceGitChanges {
         }
     }
 
-    private static let invalidOutput = WorkspaceGitError.git("无法解析 Git 状态或文件名。")
+    private static var invalidOutput: WorkspaceGitError { .gitMessage("Cannot parse Git status or filenames.") }
 
     private static func parse(_ data: Data, in root: URL) throws -> GitChangeSnapshot {
         guard let text = String(data: data, encoding: .utf8) else { throw invalidOutput }
         let records = text.split(separator: "\0", maxSplits: 20_000)
-        guard records.count <= 20_000 else { throw WorkspaceGitError.git("文件过多，无法完整预览。") }
+        guard records.count <= 20_000 else { throw WorkspaceGitError.gitMessage("Too many files for a full preview.") }
         var entries = records.makeIterator()
         var files: [GitChangeFile] = []
         var head = ""

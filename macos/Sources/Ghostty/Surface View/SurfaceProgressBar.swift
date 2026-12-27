@@ -4,6 +4,7 @@ import SwiftUI
 /// standard ProgressView is broken on macOS 26 and this is simple anyways and gives us a ton of
 /// control.
 struct SurfaceProgressBar: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let report: Ghostty.Action.ProgressReport
 
     private var color: Color {
@@ -26,22 +27,22 @@ struct SurfaceProgressBar: View {
 
     private var accessibilityLabel: String {
         switch report.state {
-        case .error: return "Terminal progress - Error"
-        case .pause: return "Terminal progress - Paused"
-        case .indeterminate: return "Terminal progress - In progress"
-        default: return "Terminal progress"
+        case .error: return localized("Terminal progress - Error")
+        case .pause: return localized("Terminal progress - Paused")
+        case .indeterminate: return localized("Terminal progress - In progress")
+        default: return localized("Terminal progress")
         }
     }
 
     private var accessibilityValue: String {
         if let progress {
-            return "\(progress) percent complete"
+            return localized("\(Int(progress)) percent complete")
         } else {
             switch report.state {
-            case .error: return "Operation failed"
-            case .pause: return "Operation paused at completion"
-            case .indeterminate: return "Operation in progress"
-            default: return "Indeterminate progress"
+            case .error: return localized("Operation failed")
+            case .pause: return localized("Operation paused at completion")
+            case .indeterminate: return localized("Operation in progress")
+            default: return localized("Indeterminate progress")
             }
         }
     }

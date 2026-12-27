@@ -3,6 +3,7 @@ import SwiftUI
 extension SplitView {
     /// The split divider that is rendered and can be used to resize a split view.
     struct Divider: View {
+        @ObservedObject private var language = InterfaceLanguageStore.shared
         let direction: SplitViewDirection
         let visibleSize: CGFloat
         let invisibleSize: CGFloat
@@ -101,18 +102,18 @@ extension SplitView {
         private var axLabel: String {
             switch direction {
             case .horizontal:
-                return "Horizontal split divider"
+                return localized("Horizontal split divider")
             case .vertical:
-                return "Vertical split divider"
+                return localized("Vertical split divider")
             }
         }
 
         private var axHint: String {
             switch direction {
             case .horizontal:
-                return "Drag to resize the left and right panes"
+                return localized("Drag to resize the left and right panes")
             case .vertical:
-                return "Drag to resize the top and bottom panes"
+                return localized("Drag to resize the top and bottom panes")
             }
         }
     }

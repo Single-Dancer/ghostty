@@ -27,6 +27,7 @@ struct WorkspaceShellLabelCounts: PreferenceKey {
 }
 
 struct WorkspaceSessionRow: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let entry: WorkspaceSection.Entry
     let section: WorkspaceSection
@@ -39,7 +40,7 @@ struct WorkspaceSessionRow: View {
     @State private var directory: String?
 
     private var surface: Ghostty.SurfaceView { entry.surface }
-    private var displayTitle: String { title.isEmpty ? "终端" : title }
+    private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
 
     var body: some View {
         Button { model.selectSession(surface) } label: {
@@ -92,52 +93,52 @@ struct WorkspaceSessionRow: View {
         .onReceive(surface.$title) { title = $0 }
         .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
         .contextMenu {
-            Button("重命名会话…") {
+            Button("Rename Session…") {
                 model.selectSession(surface)
                 surface.promptTitle()
             }
             if let focused = model.focusedSession {
                 let layout = WorkspaceLayout(id: focused.id)
                 if focused !== surface {
-                    Button("移到当前会话右侧") { layout.apply(.move(entry.id, .right), in: model) }
-                    Button("移到当前会话下方") { layout.apply(.move(entry.id, .below), in: model) }
+                    Button("Move Right of Current Session") { layout.apply(.move(entry.id, .right), in: model) }
+                    Button("Move Below Current Session") { layout.apply(.move(entry.id, .below), in: model) }
                 }
                 if entry.location.split != nil {
-                    Button("移到独立标签页") { layout.apply(.detach(entry.id), in: model) }
+                    Button("Move to Separate Tab") { layout.apply(.detach(entry.id), in: model) }
                 }
             }
             if let project = section.project {
-                Button("新建任务组…") { model.groupRequest = .init(project: project, selected: [entry.id]) }
+                Button("New Task Group…") { model.groupRequest = .init(project: project, selected: [entry.id]) }
                 if let groups = project.groups, !groups.isEmpty {
-                    Menu("移至任务组") {
+                    Menu("Move to Task Group") {
                         ForEach(groups) { group in
                             Button(group.name) { model.assignGroup(surface, to: group.id) }
                                 .disabled(surface.workspaceSession.groupID == group.id)
                         }
                     }
                     if project.group(surface.workspaceSession.groupID) != nil {
-                        Button("移出任务组") { model.assignGroup(surface, to: nil) }
+                        Button("Remove from Task Group") { model.assignGroup(surface, to: nil) }
                     }
                 }
             }
-            Menu("移至项目") {
+            Menu("Move to Project") {
                 ForEach(projects) { project in
                     Button(project.name) { model.assign(surface, to: project.id) }
                         .disabled(project.id == section.id)
                 }
-                Button("未分组") { model.assign(surface, to: nil) }
+                Button("Ungrouped") { model.assign(surface, to: nil) }
                     .disabled(section.project == nil)
             }
             if surface.pwd?.hasPrefix("/") == true {
-                Button("将所在目录添加为项目") { model.addDirectory(of: surface) }
+                Button("Add Enclosing Directory as Project") { model.addDirectory(of: surface) }
             }
             Divider()
-            Button("上移会话") { model.moveSession(surface, in: section, by: -1) }
+            Button("Move Session Up") { model.moveSession(surface, in: section, by: -1) }
                 .disabled(entry.id == section.entries.first?.id)
-            Button("下移会话") { model.moveSession(surface, in: section, by: 1) }
+            Button("Move Session Down") { model.moveSession(surface, in: section, by: 1) }
                 .disabled(entry.id == section.entries.last?.id)
             Divider()
-            Button("关闭会话") {
+            Button("Close Session") {
                 model.selectSession(surface)
                 surface.closeSurface(nil)
             }
@@ -146,7 +147,7 @@ struct WorkspaceSessionRow: View {
 
     private var helpText: String {
         let position = model.usesGlass ? entry.location.detail(directory: nil, project: nil, title: title) : nil
-        return [surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.rawValue, position]
+        return [surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.title, position]
             .compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -180,19 +181,19 @@ struct WorkspaceSessionRow: View {
     @ViewBuilder
     private var detail: some View {
         if let agent = surface.workspaceAgent, let status {
-            let label = "\(agent.tool.rawValue) · \(status.phase.rawValue)"
+            let label = "\(agent.tool.rawValue) · \(status.phase.title)"
             if model.usesGlass {
                 ViewThatFits(in: .horizontal) {
                     Text(verbatim: label).fixedSize()
                     if agent.tool == .claude {
-                        Text(verbatim: "Claude · \(status.phase.rawValue)").fixedSize().accessibilityLabel(label)
+                        Text(verbatim: "Claude · \(status.phase.title)").fixedSize().accessibilityLabel(label)
                     }
-                    Text(verbatim: status.phase.rawValue).accessibilityLabel(label)
+                    Text(verbatim: status.phase.title).accessibilityLabel(label)
                 }
             } else if agent.tool == .claude {
                 ViewThatFits(in: .horizontal) {
                     Text(verbatim: label).fixedSize()
-                    Text(verbatim: "Claude · \(status.phase.rawValue)").accessibilityLabel(label)
+                    Text(verbatim: "Claude · \(status.phase.title)").accessibilityLabel(label)
                 }
             } else {
                 Text(verbatim: label)

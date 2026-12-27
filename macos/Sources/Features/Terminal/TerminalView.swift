@@ -163,6 +163,7 @@ struct DebugBuildWarningView: View {
                     development.
                     """)
                     .padding(.all)
+                    .interfaceLanguage()
                 }
 
             Spacer()

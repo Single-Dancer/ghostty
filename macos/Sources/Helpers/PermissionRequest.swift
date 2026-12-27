@@ -29,7 +29,7 @@ class PermissionRequest {
         _ key: String,
         message: String,
         informative: String = "",
-        allowText: String = "Allow",
+        allowText: String = localized("Allow"),
         allowDuration: AllowDuration = .once,
         rememberDuration: Duration? = .seconds(86400),
         window: NSWindow? = nil,
@@ -48,7 +48,7 @@ class PermissionRequest {
 
         // Add buttons (they appear in reverse order)
         alert.addButton(withTitle: allowText)
-        alert.addButton(withTitle: "Don't Allow")
+        alert.addButton(withTitle: localized("Don't Allow"))
 
         // Create checkbox for remembering if duration is provided
         var checkbox: NSButton?
@@ -162,22 +162,20 @@ class PermissionRequest {
     private static func formatRememberText(for duration: Duration) -> String {
         let seconds = duration.timeInterval
 
-        // Warning: this probably isn't localization friendly at all so we're
-        // going to have to redo this for that.
         switch seconds {
         case 0..<60:
-            return "Remember my decision for \(Int(seconds)) seconds"
+            return localized("Remember my decision for \(Int(seconds)) seconds")
         case 60..<3600:
             let minutes = Int(seconds / 60)
-            return "Remember my decision for \(minutes) minute\(minutes == 1 ? "" : "s")"
+            return minutes == 1 ? localized("Remember my decision for one minute") : localized("Remember my decision for \(minutes) minutes")
         case 3600..<86400:
             let hours = Int(seconds / 3600)
-            return "Remember my decision for \(hours) hour\(hours == 1 ? "" : "s")"
+            return hours == 1 ? localized("Remember my decision for one hour") : localized("Remember my decision for \(hours) hours")
         case 86400:
-            return "Remember my decision for one day"
+            return localized("Remember my decision for one day")
         default:
             let days = Int(seconds / 86400)
-            return "Remember my decision for \(days) day\(days == 1 ? "" : "s")"
+            return days == 1 ? localized("Remember my decision for one day") : localized("Remember my decision for \(days) days")
         }
     }
 

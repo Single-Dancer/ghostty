@@ -7,35 +7,31 @@ extension Ghostty {
         enum Level {
             case success, error
         }
-        let text: String
+        private let abnormalRuntime: Double?
         let level: Level
 
         init(_ message: ghostty_surface_message_childexited_s, threshold abnormalCommandExitRuntime: Duration) {
-            var level: Level
-            switch Int(message.exit_code) {
-            case Int(EXIT_SUCCESS):
-                level = .success
-            default:
-                level = .error
-            }
             // See: Surface.zig/childExited
             // If our runtime was below some threshold then we assume that this
             // was an abnormal exit and we show an error message.
             if abnormalCommandExitRuntime >= .milliseconds(message.timetime_ms) {
                 level = .error
-                let measure = Measurement.init(value: Double(message.timetime_ms), unit: UnitDuration.milliseconds)
-                let formatter = MeasurementFormatter()
-                if message.timetime_ms > 1000 {
-                    formatter.unitOptions = .naturalScale
-                } else {
-                    formatter.unitOptions = .providedUnit
-                }
-                formatter.locale = .init(identifier: "en_US")
-                text = "Process exited after **`\(formatter.string(from: measure))`**. Press any key to close the terminal."
+                abnormalRuntime = Double(message.timetime_ms)
             } else {
-                text = "Process exited. Press any key to close the terminal."
+                level = Int(message.exit_code) == Int(EXIT_SUCCESS) ? .success : .error
+                abnormalRuntime = nil
             }
-            self.level = level
+        }
+
+        var text: String {
+            guard let abnormalRuntime else {
+                return localized("Process exited. Press any key to close the terminal.")
+            }
+            let measure = Measurement(value: abnormalRuntime, unit: UnitDuration.milliseconds)
+            let formatter = MeasurementFormatter()
+            formatter.unitOptions = abnormalRuntime > 1000 ? .naturalScale : .providedUnit
+            formatter.locale = InterfaceLanguage.current.locale
+            return localized("Process exited after **`\(formatter.string(from: measure))`**. Press any key to close the terminal.")
         }
     }
 }

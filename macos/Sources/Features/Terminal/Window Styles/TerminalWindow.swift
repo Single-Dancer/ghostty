@@ -143,7 +143,7 @@ class TerminalWindow: NSWindow {
                 action: { [weak self] in
                     guard let self else { return }
                     self.terminalController?.splitZoom(self)
-                }))
+                }).interfaceLanguage())
             addTitlebarAccessoryViewController(resetZoomAccessory)
             resetZoomAccessory.view.translatesAutoresizingMaskIntoConstraints = false
 
@@ -153,7 +153,7 @@ class TerminalWindow: NSWindow {
                 updateAccessory.view = NonDraggableHostingView(rootView: UpdateAccessoryView(
                     viewModel: viewModel,
                     model: appDelegate.updateViewModel
-                ))
+                ).interfaceLanguage())
                 addTitlebarAccessoryViewController(updateAccessory)
                 updateAccessory.view.translatesAutoresizingMaskIntoConstraints = false
             }
@@ -182,6 +182,14 @@ class TerminalWindow: NSWindow {
     // still become key/main and receive events.
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return true }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // AppKit stops updating tab commands once their titles differ from
+        // the launch language. Keep its validation, then use this window's state.
+        let enabled = super.validateMenuItem(menuItem)
+        InterfaceLanguageMenu.shared.updateTabToggle(menuItem, for: self)
+        return enabled
+    }
 
     // A pending tab or split focus restoration must not route keystrokes into
     // the covered terminal while the user is reviewing a file.
@@ -448,6 +456,7 @@ class TerminalWindow: NSWindow {
     }
 
     private lazy var resetZoomTabButton: NSButton = generateResetZoomButton()
+    private var languageObservation: AnyCancellable?
 
     private func generateResetZoomButton() -> NSButton {
         let button = NSButton()
@@ -456,7 +465,9 @@ class TerminalWindow: NSWindow {
         button.action = #selector(TerminalController.splitZoom(_:))
         button.isBordered = false
         button.allowsExpansionToolTips = true
-        button.toolTip = "Reset Zoom"
+        languageObservation = InterfaceLanguageStore.shared.observe { [weak button] in
+            button?.toolTip = localized("Reset Zoom")
+        }
         button.contentTintColor = isMainWindow ? .controlAccentColor : .secondaryLabelColor
         button.state = .on
         button.image = NSImage(named: "ResetZoom")
@@ -874,6 +885,7 @@ extension TerminalWindow {
 
     func configureTabContextMenuIfNeeded(_ menu: NSMenu) {
         guard isTabContextMenu(menu) else { return }
+        InterfaceLanguageMenu.shared.localizeTabContextMenu(menu, for: self)
 
         // Get the target from an existing menu item. The native tab context menu items
         // target the specific window/controller that was right-clicked, not the focused one.
@@ -884,7 +896,7 @@ extension TerminalWindow {
             .flatMap { $0.windowController as? TerminalController }
 
         // Close tabs to the right
-        let item = NSMenuItem(title: "Close Tabs to the Right", action: #selector(TerminalController.closeTabsOnTheRight(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: localized("Close Tabs to the Right"), action: #selector(TerminalController.closeTabsOnTheRight(_:)), keyEquivalent: "")
         item.identifier = Self.closeTabsOnRightMenuItemIdentifier
         item.target = targetController
         item.setImageIfDesired(systemSymbolName: "xmark")
@@ -931,7 +943,7 @@ extension TerminalWindow {
         menu.addItem(separator)
 
         // Rename Tab...
-        let changeTitleItem = NSMenuItem(title: "Rename Tab...", action: #selector(TerminalWindow.renameTabFromContextMenu(_:)), keyEquivalent: "")
+        let changeTitleItem = NSMenuItem(title: localized("Rename Tab..."), action: #selector(TerminalWindow.renameTabFromContextMenu(_:)), keyEquivalent: "")
         changeTitleItem.identifier = Self.changeTitleMenuItemIdentifier
         changeTitleItem.target = self
         changeTitleItem.representedObject = target?.window
@@ -956,7 +968,7 @@ private func makeTabColorPaletteView(
     let hostingView = NSHostingView(rootView: TabColorMenuView(
         selectedColor: selectedColor,
         onSelect: selectionHandler
-    ))
+    ).interfaceLanguage())
     hostingView.frame.size = hostingView.intrinsicContentSize
     return hostingView
 }

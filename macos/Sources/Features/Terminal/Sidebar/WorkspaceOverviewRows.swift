@@ -16,7 +16,7 @@ struct WorkspaceOverviewTile: View {
             }
             Spacer(minLength: 0)
             if pending {
-                Label("前往处理", systemImage: "arrow.up.right")
+                Label("Review", systemImage: "arrow.up.right")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.orange)
             }
@@ -30,6 +30,7 @@ struct WorkspaceOverviewTile: View {
 }
 
 struct WorkspaceOverviewList: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let sessions: [WorkspaceOverview.Session]
     let hidden: Bool
     let open: (Ghostty.SurfaceView) -> Void
@@ -49,7 +50,7 @@ struct WorkspaceOverviewList: View {
                             Image(systemName: "arrow.up.right").frame(width: 22, height: 26)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("打开 \(session.title(hidden: hidden))")
+                        .accessibilityLabel(localized("Open \(session.title(hidden: hidden))"))
                     }
                     if !hidden, preview == session.id {
                         WorkspaceTerminalPreview(surface: session.surface).frame(maxHeight: 142)
@@ -69,13 +70,13 @@ struct WorkspaceOverviewList: View {
             Divider()
             HStack {
                 if !hidden {
-                    Button(preview == selection ? "收起预览" : "预览") {
+                    Button(preview == selection ? localized("Hide Preview") : localized("Preview")) {
                         preview = preview == selection ? nil : selection
                     }
                     .keyboardShortcut(focused ? KeyboardShortcut(.space, modifiers: []) : nil)
                 }
                 Spacer()
-                Button("打开会话") { open(selected.surface) }
+                Button("Open Session") { open(selected.surface) }
                     .keyboardShortcut(focused ? .defaultAction : nil)
             }
             .padding(.horizontal, 14).frame(height: 44)
@@ -84,6 +85,7 @@ struct WorkspaceOverviewList: View {
 }
 
 private struct WorkspaceOverviewHeading: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let session: WorkspaceOverview.Session
     @ObservedObject var agent: WorkspaceAgentSession
     let hidden: Bool
@@ -94,13 +96,13 @@ private struct WorkspaceOverviewHeading: View {
         HStack(spacing: 8) {
             Text(verbatim: agent.tool.rawValue)
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            Text(verbatim: project?.name ?? "未分组").foregroundStyle(.secondary)
+            Text(verbatim: project?.name ?? localized("Ungrouped")).foregroundStyle(.secondary)
             Text("/").foregroundStyle(.tertiary)
             Text(verbatim: session.title(hidden: hidden, liveTitle: title)).fontWeight(.semibold)
             Spacer(minLength: 2)
             let unread = agent.status.unread && agent.status.phase == .idle
             WorkspaceAgentBadge(status: agent.status).accessibilityHidden(unread)
-            Text(verbatim: unread ? "新回复" : agent.status.phase.rawValue)
+            Text(verbatim: unread ? localized("New Reply") : agent.status.phase.title)
                 .foregroundStyle(unread ? Color.blue : agent.status.phase.needsResponse ? .orange : .secondary)
                 .font(.callout)
         }

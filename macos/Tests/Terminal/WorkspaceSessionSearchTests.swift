@@ -55,6 +55,61 @@ struct WorkspaceSessionSearchTests {
         #expect(picker.scrollTarget == initial)
     }
 
+    @Test func changingLanguageRefiltersUntitledSessionsWithoutLosingTheSelection() {
+        let untitled = WorkspaceSessionSearch.Entry(id: UUID(), title: "", location: .init(tab: 1, split: nil))
+        let named = WorkspaceSessionSearch.Entry(id: UUID(), title: "终端日志", location: .init(tab: 2, split: nil))
+        var picker = WorkspaceSessionSearch(entries: [untitled, named], current: untitled.id)
+        picker.refreshLanguage(terminalTitle: "终端")
+        picker.filter("终端")
+        #expect(picker.matches.map(\.id) == [untitled.id, named.id])
+        picker.move(.down)
+        picker.refreshLanguage(terminalTitle: "Terminal")
+        #expect(picker.matches.map(\.id) == [named.id])
+        #expect(picker.selectedID == named.id)
+        picker.refreshLanguage(terminalTitle: "终端")
+        #expect(picker.matches.map(\.id) == [untitled.id, named.id])
+        #expect(picker.selectedID == named.id)
+
+        picker.filter("Terminal")
+        #expect(picker.matches.isEmpty)
+        picker.refreshLanguage(terminalTitle: "Terminal")
+        #expect(picker.matches.map(\.id) == [untitled.id])
+        #expect(picker.selectedID == nil)
+        picker.move(.down)
+        #expect(picker.selectedID == untitled.id)
+        picker.refreshLanguage(terminalTitle: "終端機")
+        #expect(picker.matches.isEmpty)
+        #expect(picker.selectedID == nil)
+    }
+
+    @Test func changingLanguagePreservesAnUnfilteredManualSelection() {
+        var picker = WorkspaceSessionSearch(entries: [shell, search, review], current: search.id)
+        picker.move(.down)
+        picker.refreshLanguage(terminalTitle: "終端機")
+        #expect(picker.selectedID == review.id)
+    }
+
+    @Test func losingTheSelectedSessionToTranslationRequiresAnExplicitChoice() {
+        let untitled = WorkspaceSessionSearch.Entry(id: UUID(), title: "", location: .init(tab: 1, split: nil))
+        let first = WorkspaceSessionSearch.Entry(id: UUID(), title: "终端日志", location: .init(tab: 2, split: nil))
+        let last = WorkspaceSessionSearch.Entry(id: UUID(), title: "终端设置", location: .init(tab: 3, split: nil))
+        var picker = WorkspaceSessionSearch(entries: [untitled, first, last], current: untitled.id)
+        picker.refreshLanguage(terminalTitle: "终端")
+        picker.filter("终端")
+        #expect(picker.selectedID == untitled.id)
+        picker.refreshLanguage(terminalTitle: "Terminal")
+        #expect(picker.matches.map(\.id) == [first.id, last.id])
+        #expect(picker.selectedID == nil)
+        #expect(picker.scrollTarget == nil)
+        picker.refreshLanguage(terminalTitle: "終端機")
+        #expect(picker.selectedID == nil)
+        var backwards = picker
+        picker.move(.down)
+        #expect(picker.selectedID == first.id)
+        backwards.move(.up)
+        #expect(backwards.selectedID == last.id)
+    }
+
     @Test func preservesIdentityForDuplicateNamesAndWrapsWithinResults() {
         let other = WorkspaceSessionSearch.Entry(
             id: UUID(), title: review.title, location: .init(tab: 3, split: nil), project: "另一项目"

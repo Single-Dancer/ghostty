@@ -58,8 +58,6 @@ struct WorkspaceLayoutTransfer {
                 ?? tree.focusTarget(for: tree.first === surface ? .next : .previous, from: node)
             remaining = Tab(tree: removed, focus: next)
         }
-        let sidebar = (target as? TerminalController)?.sidebar
-        let name = sidebar?.isVisible == true && sidebar?.mode == .workspace ? "移动分屏" : "Move Split"
         let group = origin.window?.tabGroup
         return Self(
             source: Tab(tree: tree, focus: origin.focusedSurface ?? tree.first),
@@ -69,7 +67,7 @@ struct WorkspaceLayoutTransfer {
             previous: foreground,
             foreground: surface,
             sameGroup: target == nil || (group != nil && group === target?.window?.tabGroup),
-            name: target == nil ? "移到独立标签页" : name
+            name: target == nil ? "Move to Separate Tab" : "Move Split"
         ).apply()
     }
 
@@ -135,7 +133,7 @@ struct WorkspaceLayoutTransfer {
         undoManager?.registerUndo(withTarget: origin.ghostty, expiresAfter: origin.undoExpiration) { _ in
             _ = inverse.apply(restoring: closed)
         }
-        undoManager?.setActionName(name)
+        undoManager?.setActionName(key: name)
         return true
     }
 

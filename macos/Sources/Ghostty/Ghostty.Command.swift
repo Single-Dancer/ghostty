@@ -1,8 +1,9 @@
+import Foundation
 import GhosttyKit
 
 extension Ghostty {
     /// `ghostty_command_s`
-    struct Command: Sendable {
+    struct Command: Sendable, Hashable {
         /// The title of the command.
         let title: String
 
@@ -15,6 +16,18 @@ extension Ghostty {
         /// Only the key portion of the action so you can compare action types, e.g. `goto_split`
         /// instead of `goto_split:left`.
         let actionKey: String
+
+        // Compare the full entry. A custom command can reuse a built-in title or action.
+        private static let builtins = Set(Config(config: ghostty_config_new()).commandPaletteEntries)
+        var isBuiltin: Bool { Self.builtins.contains(self) }
+
+        func paletteText(in bundle: Bundle) -> (title: String, description: String) {
+            guard isBuiltin else { return (title, description) }
+            return (
+                bundle.localizedString(forKey: title, value: nil, table: nil),
+                bundle.localizedString(forKey: description, value: nil, table: nil)
+            )
+        }
 
         /// True if this can be performed on this target.
         var isSupported: Bool {

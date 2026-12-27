@@ -1,9 +1,15 @@
 import Foundation
 
-enum WorkspaceDiffGranularity: String, CaseIterable, Sendable {
-    case line = "行"
-    case word = "单词"
-    case character = "字符"
+enum WorkspaceDiffGranularity: CaseIterable, Sendable {
+    case line, word, character
+
+    var title: String {
+        switch self {
+        case .line: return localized("Line")
+        case .word: return localized("Word")
+        case .character: return localized("Character")
+        }
+    }
 }
 
 struct WorkspaceDiffLine: Equatable, Sendable {

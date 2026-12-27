@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AboutView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @Environment(\.openURL) var openURL
 
     private let githubURL = URL(string: "https://github.com/ghostty-org/ghostty")
@@ -93,20 +94,20 @@ struct AboutView: View {
                 VStack(spacing: 2) {
                     switch versionConfig {
                     case .stable(let version):
-                        PropertyRow(label: "Version", text: version, url: versionConfig.url)
+                        PropertyRow(label: localized("Version"), text: version, url: versionConfig.url)
                     case .tip:
-                        PropertyRow(label: "Version", text: "Tip Release")
+                        PropertyRow(label: localized("Version"), text: localized("Tip Release"))
                     case .other(let v):
-                        PropertyRow(label: "Version", text: v)
+                        PropertyRow(label: localized("Version"), text: v)
                     case .none:
                         EmptyView()
                     }
                     if let build {
-                        PropertyRow(label: "Build", text: build)
+                        PropertyRow(label: localized("Build"), text: build)
                     }
                     if let commit, commit != "",
                        let url = githubURL?.appendingPathComponent("/commits/\(commit)") {
-                        PropertyRow(label: "Commit", text: commit, url: url)
+                        PropertyRow(label: localized("Commit"), text: commit, url: url)
                     }
                 }
                 .frame(maxWidth: .infinity)

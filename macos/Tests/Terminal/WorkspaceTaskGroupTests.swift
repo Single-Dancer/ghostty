@@ -76,14 +76,18 @@ struct WorkspaceTaskGroupTests {
         let entries = try makeEntries(project)
         let section = WorkspaceSection(project: project, entries: entries)
         let rows = WorkspaceGroupEditor.rows(in: section, editing: nil)
-        #expect(rows.map(\.position) == ["标签 1 · 分屏 1", "标签 1 · 分屏 2", "标签 2"])
-        #expect(rows.map(\.accessibilityLabel) == [
-            "任务，标签 1 · 分屏 1，Shell", "任务，标签 1 · 分屏 2，Shell", "任务，标签 2，Shell",
-        ])
+        let positions = [
+            localized("Tab \(1) · Split \(1)"),
+            localized("Tab \(1) · Split \(2)"),
+            localized("Tab \(2)"),
+        ]
+        #expect(rows.map(\.position) == positions)
+        let labels = positions.map { ["任务", $0, "Shell"].joined(separator: localized(", ")) }
+        #expect(rows.map(\.accessibilityLabel) == labels)
         entries[2].surface.titleOverride = "另一任务"
         let unique = try #require(WorkspaceGroupEditor.rows(in: section, editing: nil).last)
         #expect(unique.position == nil)
-        #expect(unique.accessibilityLabel == "另一任务，Shell")
+        #expect(unique.accessibilityLabel == ["另一任务", "Shell"].joined(separator: localized(", ")))
     }
 
     private func makeEntries(_ project: WorkspaceProject) throws -> [WorkspaceSection.Entry] {

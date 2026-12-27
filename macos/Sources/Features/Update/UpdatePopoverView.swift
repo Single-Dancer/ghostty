@@ -118,6 +118,7 @@ private struct CheckingView: View {
 }
 
 private struct UpdateAvailableView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let update: UpdateState.UpdateAvailable
     let dismiss: DismissAction
 

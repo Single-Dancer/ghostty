@@ -35,23 +35,36 @@ final class WorkspaceCatalog: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .unavailable: return "无法访问项目目录，请检查磁盘连接和目录权限。"
-            case .duplicate: return "该目录已属于另一个项目。"
-            case .storageUnavailable: return "项目列表无法写入。"
+            case .unavailable: return localized("Cannot access the project directory. Check the disk connection and directory permissions.")
+            case .duplicate: return localized("This directory already belongs to another project.")
+            case .storageUnavailable: return localized("Cannot write the project list.")
             }
+        }
+    }
+
+    private enum StorageFailure {
+        case write(Error), invalidFormat, read(Error)
+    }
+
+    var storageError: String? {
+        switch storageFailure {
+        case .write(let error): return localized("Cannot save the project list. \(error.localizedDescription)")
+        case .invalidFormat: return localized("The project list has an invalid format. The original data was preserved.")
+        case .read(let error): return localized("Cannot read the project list. The original data was preserved. \(error.localizedDescription)")
+        case nil: return nil
         }
     }
 
     private let defaults: UserDefaults
     private let key = "TerminalWorkspaceProjects"
-    @Published private(set) var storageError: String?
+    @Published private var storageFailure: StorageFailure?
     @Published private(set) var projects: [WorkspaceProject] = [] {
         didSet {
-            guard storageError == nil else { return }
+            guard storageFailure == nil else { return }
             do {
                 defaults.set(try PropertyListEncoder().encode(projects), forKey: key)
             } catch {
-                storageError = "无法保存项目列表。\(error.localizedDescription)"
+                storageFailure = .write(error)
             }
         }
     }
@@ -60,14 +73,14 @@ final class WorkspaceCatalog: ObservableObject {
         self.defaults = defaults
         guard let stored = defaults.object(forKey: key) else { return }
         guard let data = stored as? Data else {
-            storageError = "项目列表格式无效，原数据已保留。"
+            storageFailure = .invalidFormat
             return
         }
         do {
             projects = try PropertyListDecoder().decode([WorkspaceProject].self, from: data)
         } catch {
             // Never replace an unreadable catalog with an empty list.
-            storageError = "无法读取项目列表，原数据已保留。\(error.localizedDescription)"
+            storageFailure = .read(error)
         }
     }
 
@@ -85,7 +98,7 @@ final class WorkspaceCatalog: ObservableObject {
 
     @discardableResult
     func add(_ url: URL) throws -> WorkspaceProject {
-        guard storageError == nil else { throw DirectoryError.storageUnavailable }
+        guard storageFailure == nil else { throw DirectoryError.storageUnavailable }
         let directory = try Self.checkedDirectory(url)
         if let existing = projects.first(where: { $0.directory.path == directory.path }) {
             return existing
@@ -130,7 +143,7 @@ final class WorkspaceCatalog: ObservableObject {
         _ id: UUID, tool: WorkspaceAgent, title: String?, projectID: UUID, directory: URL,
         projectDirectory: URL? = nil, groupID: UUID? = nil, worktree: WorkspaceWorktree? = nil
     ) {
-        guard storageError == nil, let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
+        guard storageFailure == nil, let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
         let root = (worktree?.directory ?? projectDirectory ?? projects[index].directory).pathComponents
         guard directory.pathComponents.starts(with: root) else { return }
         let record = WorkspaceConversation(
@@ -152,7 +165,7 @@ final class WorkspaceCatalog: ObservableObject {
     }
 
     func renameConversation(_ id: UUID, tool: WorkspaceAgent, projectID: UUID, to name: String?) {
-        guard storageError == nil, let index = projects.firstIndex(where: { $0.id == projectID }),
+        guard storageFailure == nil, let index = projects.firstIndex(where: { $0.id == projectID }),
               let position = projects[index].conversations?.firstIndex(where: { $0.tool == tool && $0.sessionID == id }),
               projects[index].conversations?[position].name != name else { return }
         projects[index].conversations?[position].name = name
@@ -164,7 +177,7 @@ final class WorkspaceCatalog: ObservableObject {
         guard let tree = requested.worktree else { throw WorkspaceLaunchError.directoryChanged }
         let moved = try tree.reselect(directory, in: project.directory)
         try await moved.validateGit(for: project.directory)
-        guard storageError == nil else { throw DirectoryError.storageUnavailable }
+        guard storageFailure == nil else { throw DirectoryError.storageUnavailable }
         // The picker can stay open while another window edits or resumes this conversation.
         guard let index = projects.firstIndex(where: { $0.id == project.id && $0.directory == project.directory }),
               let row = projects[index].conversations?.firstIndex(where: { $0.id == requested.id }),
@@ -189,7 +202,7 @@ final class WorkspaceCatalog: ObservableObject {
 extension WorkspaceCatalog {
     @discardableResult
     func saveGroup(in projectID: UUID, name: String, editing group: WorkspaceTaskGroup? = nil) throws -> UUID {
-        guard storageError == nil else { throw DirectoryError.storageUnavailable }
+        guard storageFailure == nil else { throw DirectoryError.storageUnavailable }
         guard let index = projects.firstIndex(where: { $0.id == projectID }) else { throw WorkspaceGroupError.changed }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw WorkspaceGroupError.empty }

@@ -14,13 +14,14 @@ struct WorkspaceLayoutButton: View {
             Image(systemName: "rectangle.split.2x1").frame(width: 24, height: 24)
         }
         .disabled(model.focusedSession == nil)
-        .help("分屏显示会话")
-        .accessibilityLabel("分屏显示会话")
+        .help("Show Sessions in Splits")
+        .accessibilityLabel("Show Sessions in Splits")
         .sheet(item: $layout, onDismiss: applySelection) { request in
             WorkspaceLayoutPicker(model: model, layout: request) { action in
                 selection = (request, action)
                 layout = nil
             }
+            .interfaceLanguage()
         }
     }
 
@@ -33,6 +34,7 @@ struct WorkspaceLayoutButton: View {
 }
 
 private struct WorkspaceLayoutPicker: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     let layout: WorkspaceLayout
     let choose: (WorkspaceLayout.Action) -> Void
@@ -48,12 +50,12 @@ private struct WorkspaceLayoutPicker: View {
         VStack(alignment: .leading, spacing: 16) {
             if let target = model.focusedSession, target.id == layout.id {
                 HStack {
-                    Text("分屏").font(.headline)
+                    Text("Split").font(.headline)
                     Text(verbatim: target.title).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Picker("位置", selection: $position) {
-                        Text("右侧").tag(WorkspaceLayout.Position.right)
-                        Text("下方").tag(WorkspaceLayout.Position.below)
+                    Picker("Position", selection: $position) {
+                        Text("Right").tag(WorkspaceLayout.Position.right)
+                        Text("Below").tag(WorkspaceLayout.Position.below)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
@@ -71,18 +73,18 @@ private struct WorkspaceLayoutPicker: View {
                 }
                 Divider()
             } else {
-                Text("当前会话已变更，请重新选择。")
+                Text("The current session changed. Select it again.")
             }
             HStack {
                 if model.focusedSession?.id == layout.id {
-                    Button("新建终端") { choose(.newShell(position)) }
+                    Button("New Terminal") { choose(.newShell(position)) }
                         .disabled(model.focusedSession?.surface == nil)
                     if model.current.window?.terminalController?.surfaceTree.isSplit == true {
-                        Button("移到独立标签页") { choose(.detach(layout.id)) }
+                        Button("Move to Separate Tab") { choose(.detach(layout.id)) }
                     }
                 }
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .buttonStyle(.automatic)
@@ -93,7 +95,7 @@ private struct WorkspaceLayoutPicker: View {
 
     private func row(_ entry: WorkspaceSection.Entry, project: String?) -> some View {
         let surface = entry.surface
-        let title = surface.title.isEmpty ? "终端" : surface.title
+        let title = surface.title.isEmpty ? localized("Terminal") : surface.title
         let location = entry.location.detail(directory: nil, project: project, title: title)
         let detail = [project, surface.workspaceAgent?.tool.rawValue, location].compactMap { $0 }
         return Button {
@@ -119,6 +121,6 @@ private struct WorkspaceLayoutPicker: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? entry.id : nil }
-        .help("移动此会话，保留正在运行的进程")
+        .help("Move this session without stopping its processes")
     }
 }

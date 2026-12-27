@@ -1,15 +1,21 @@
 import Foundation
 
 struct WorkspaceAgentStatus: Equatable {
-    enum Phase: String {
-        case unknown = "状态未知"
-        case idle = "空闲"
-        case running = "运行中"
-        case approval = "待确认"
-        case reply = "待回复"
-        case turnFailed = "本轮失败"
-        case exited = "已退出"
-        case failed = "异常退出"
+    enum Phase {
+        case unknown, idle, running, approval, reply, turnFailed, exited, failed
+
+        var title: String {
+            switch self {
+            case .unknown: return localized("Unknown")
+            case .idle: return localized("Idle")
+            case .running: return localized("Running")
+            case .approval: return localized("Awaiting Approval")
+            case .reply: return localized("Awaiting Reply")
+            case .turnFailed: return localized("Turn Failed")
+            case .exited: return localized("Exited")
+            case .failed: return localized("Unexpected Exit")
+            }
+        }
 
         var needsResponse: Bool { self == .approval || self == .reply }
         var finished: Bool { self == .exited || self == .failed }

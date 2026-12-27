@@ -22,7 +22,7 @@ extension WorkspaceGitChanges {
         let largest = max(old.size, new.size)
         if !expanded, largest > 1_024 * 1_024 { return .large(oldSize: old.size, newSize: new.size) }
         guard largest <= 8 * 1_024 * 1_024 else {
-            throw WorkspaceGitError.git("文件超过 8 MiB，无法预览。")
+            throw WorkspaceGitError.gitMessage("Cannot preview files larger than 8 MiB.")
         }
         async let before = old.read(in: root)
         async let after = new.read(in: root)
@@ -79,13 +79,13 @@ extension WorkspaceGitChanges {
         static func object(_ id: String?, mode: String?, in root: URL) async throws -> Side {
             guard let id else { return .empty }
             guard [40, 64].contains(id.utf8.count), id.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
-                throw WorkspaceGitError.git("无效的 Git 对象编号。")
+                throw WorkspaceGitError.gitMessage("Invalid Git object ID.")
             }
             if mode == "160000" { return .gitlink(Data("Subproject commit \(id)\n".utf8)) }
             let output = try await WorkspaceGit.preview(in: root, checkout + ["cat-file", "-s", id], maxBytes: 64)
             guard output.last == UInt8(ascii: "\n"), let digits = String(data: output.dropLast(), encoding: .utf8),
                   let size = Int(digits), size >= 0 else {
-                throw WorkspaceGitError.git("无法读取文件大小。")
+                throw WorkspaceGitError.gitMessage("Cannot read file size.")
             }
             return .blob(id, size)
         }
@@ -107,7 +107,7 @@ extension WorkspaceGitChanges {
         }
 
         static func working(_ path: String, in root: URL) throws -> Side {
-            let invalid = WorkspaceGitError.git("只能读取工作树内的普通文件，无法预览链接、目录或已移走的文件。")
+            let invalid = WorkspaceGitError.gitMessage("Only regular files in the worktree can be previewed. Links, directories, and moved files are not supported.")
             let parts = path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
             guard root.isFileURL, root.resolvingSymlinksInPath().path == root.path, !path.utf8.contains(0),
                   parts.allSatisfy({ !$0.isEmpty && !$0.elementsEqual("..".utf8) && !$0.elementsEqual(".".utf8) }) else {
@@ -142,7 +142,7 @@ extension WorkspaceGitChanges {
             case .file(let handle, let count):
                 data = try handle.read(upToCount: count + 1) ?? Data()
             }
-            guard data.count == size else { throw WorkspaceGitError.git("文件已变更，请刷新后重试。") }
+            guard data.count == size else { throw WorkspaceGitError.gitMessage("The file changed. Refresh and try again.") }
             return data
         }
     }

@@ -16,25 +16,25 @@ enum TerminalTabColor: Int, CaseIterable, Codable {
     var localizedName: String {
         switch self {
         case .none:
-            return "None"
+            return localized("None")
         case .blue:
-            return "Blue"
+            return localized("Blue")
         case .purple:
-            return "Purple"
+            return localized("Purple")
         case .pink:
-            return "Pink"
+            return localized("Pink")
         case .red:
-            return "Red"
+            return localized("Red")
         case .orange:
-            return "Orange"
+            return localized("Orange")
         case .yellow:
-            return "Yellow"
+            return localized("Yellow")
         case .green:
-            return "Green"
+            return localized("Green")
         case .teal:
-            return "Teal"
+            return localized("Teal")
         case .graphite:
-            return "Graphite"
+            return localized("Graphite")
         }
     }
 

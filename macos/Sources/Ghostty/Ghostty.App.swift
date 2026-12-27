@@ -999,9 +999,9 @@ extension Ghostty {
                 guard let appState = self.appState(fromView: surfaceView) else { return }
                 guard appState.config.windowDecorations else {
                     let alert = NSAlert()
-                    alert.messageText = "Tabs are disabled"
-                    alert.informativeText = "Enable window decorations to use tabs"
-                    alert.addButton(withTitle: "OK")
+                    alert.messageText = localized("Tabs are disabled")
+                    alert.informativeText = localized("Enable window decorations to use tabs")
+                    alert.addButton(withTitle: localized("OK"))
                     alert.alertStyle = .warning
                     _ = alert.runModal()
                     return
@@ -1712,11 +1712,11 @@ extension Ghostty {
                 if actions.contains(.notify) {
                     let title: String
                     if v.exit_code < 0 {
-                        title = "Command Finished"
+                        title = localized("Command Finished")
                     } else if v.exit_code == 0 {
-                        title = "Command Succeeded"
+                        title = localized("Command Succeeded")
                     } else {
-                        title = "Command Failed"
+                        title = localized("Command Failed")
                     }
 
                     let body: String
@@ -1725,12 +1725,12 @@ extension Ghostty {
                             allowed: [.hours, .minutes, .seconds, .milliseconds],
                             width: .abbreviated,
                             fractionalPart: .hide
-                        )
+                        ).locale(InterfaceLanguage.current.locale)
                     )
                     if v.exit_code < 0 {
-                        body = "Command took \(formattedDuration)."
+                        body = localized("Command took \(formattedDuration).")
                     } else {
-                        body = "Command took \(formattedDuration) and exited with code \(v.exit_code)."
+                        body = localized("Command took \(formattedDuration) and exited with code \(Int32(v.exit_code)).")
                     }
 
                     showDesktopNotification(

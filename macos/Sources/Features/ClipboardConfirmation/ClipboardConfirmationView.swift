@@ -7,6 +7,7 @@ protocol ClipboardConfirmationViewDelegate: AnyObject {
 
 /// The SwiftUI view for showing a clipboard confirmation dialog.
 struct ClipboardConfirmationView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     enum Action: String {
         case cancel
         case confirm
@@ -14,15 +15,15 @@ struct ClipboardConfirmationView: View {
         static func text(_ action: Action, _ reason: Ghostty.ClipboardRequest) -> String {
             switch (action, reason) {
             case (.cancel, .paste):
-                return "Cancel"
+                return localized("Cancel")
             case (.cancel, .osc_52_read), (.cancel, .osc_52_write),
                  (.cancel, .kitty_read), (.cancel, .kitty_write):
-                return "Deny"
+                return localized("Deny")
             case (.confirm, .paste):
-                return "Paste"
+                return localized("Paste")
             case (.confirm, .osc_52_read), (.confirm, .osc_52_write),
                  (.confirm, .kitty_read), (.confirm, .kitty_write):
-                return "Allow"
+                return localized("Allow")
             }
         }
     }

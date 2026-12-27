@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceGitPreviewTitle: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
     let width: CGFloat
 
@@ -10,7 +11,7 @@ struct WorkspaceGitPreviewTitle: View {
                 if width >= 220 { Label(snapshot.root.lastPathComponent, systemImage: "folder") }
                 Label(snapshot.branch, systemImage: "arrow.triangle.branch").layoutPriority(1)
                 if width >= 310 {
-                    Label(review.isLinked ? "独立工作树" : "主工作树", systemImage: "square.stack.3d.up")
+                    Label(review.isLinked ? localized("Linked Worktree") : localized("Main Worktree"), systemImage: "square.stack.3d.up")
                 }
             }
             .font(.system(size: 13))
@@ -23,6 +24,7 @@ struct WorkspaceGitPreviewTitle: View {
 }
 
 struct WorkspaceGitPreviewView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
     @ObservedObject var sidebar: TerminalSidebarModel
     @Environment(\.colorScheme) private var scheme
@@ -68,6 +70,7 @@ struct WorkspaceGitPreviewView: View {
                 if compact && !review.showDetail { review.showFileList() }
             }
         }
+        .interfaceLanguage()
         .onChange(of: review.focus) { focus in
             if focus == .code {
                 // Give AppKit one turn to release the dismissed field editor.
@@ -88,16 +91,16 @@ struct WorkspaceGitPreviewView: View {
         Button {
             sidebar.current.window?.terminalController?.closeGitPreview()
         } label: {
-            Label("返回终端", systemImage: "chevron.backward").fontWeight(.medium)
+            Label("Back to Terminal", systemImage: "chevron.backward").fontWeight(.medium)
         }
-        .help("返回终端 (Esc)")
+        .help("Back to Terminal (Esc)")
     }
 
     private var refresh: some View {
         Button { review.refresh() } label: {
             Image(systemName: "arrow.clockwise").frame(width: 24, height: 26).contentShape(Rectangle())
         }
-        .accessibilityLabel("刷新变更").help("刷新变更 (⌘R)")
+        .accessibilityLabel("Refresh Changes").help("Refresh Changes (⌘R)")
         .disabled(review.loading)
     }
 
@@ -106,18 +109,18 @@ struct WorkspaceGitPreviewView: View {
             HStack {
                 back
                 Spacer()
-                if compact { Text("Git 变更").bold(); Spacer() }
+                if compact { Text("Git Changes").bold(); Spacer() }
                 refresh
             }
             .padding(.horizontal, 14).frame(height: 39)
             if compact { WorkspaceGitPreviewTitle(review: review, width: 310).padding(.bottom, 10) }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("筛选文件", text: $review.filter)
+                TextField("Filter files", text: $review.filter)
                     .textFieldStyle(.plain).focused($focused, equals: .files)
                 if !review.filter.isEmpty {
                     Button { review.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("清除筛选")
+                        .accessibilityLabel("Clear Filter")
                 }
             }
             .padding(.horizontal, 8).frame(height: 28)
@@ -132,9 +135,9 @@ struct WorkspaceGitPreviewView: View {
             if compact {
                 Divider()
                 HStack {
-                    Text("↩  查看变更")
+                    Text("↩  View Changes")
                     Spacer()
-                    Text("Esc  返回终端")
+                    Text("Esc  Back to Terminal")
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 14).frame(height: 29)
@@ -146,7 +149,7 @@ struct WorkspaceGitPreviewView: View {
     @ViewBuilder private var refreshNotice: some View {
         if review.stale || review.watchFailed {
             Button { review.refresh() } label: {
-                Label(review.watchFailed ? "无法监听工作树，请手动刷新" : "工作树有更新，点击刷新", systemImage: "arrow.clockwise")
+                Label(review.watchFailed ? localized("Cannot watch the worktree. Refresh manually.") : localized("Worktree changed. Click to refresh."), systemImage: "arrow.clockwise")
                     .font(.callout).frame(maxWidth: .infinity, minHeight: 28)
                     .background(Color.accentColor.opacity(0.12))
             }
@@ -155,15 +158,15 @@ struct WorkspaceGitPreviewView: View {
 
     @ViewBuilder private var status: some View {
         if review.loading {
-            ProgressView("正在读取 Git 变更…").controlSize(.small)
+            ProgressView("Reading Git changes…").controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let failure = review.failure {
-            GitPreviewMessage(icon: "exclamationmark.triangle", title: "无法查看变更", detail: failure) {
-                Button("重试") { review.refresh() }
+            GitPreviewMessage(icon: "exclamationmark.triangle", title: localized("Cannot view changes"), detail: failure) {
+                Button("Retry") { review.refresh() }
             }
         } else {
-            GitPreviewMessage(icon: "checkmark.circle", title: "主仓库没有未提交的变更",
-                              detail: "子模块只比较提交号，不包含内部文件改动。")
+            GitPreviewMessage(icon: "checkmark.circle", title: localized("No uncommitted changes in the main repository"),
+                              detail: localized("Only submodule commit IDs are compared. Changes inside submodules are excluded."))
         }
     }
 
@@ -174,13 +177,13 @@ struct WorkspaceGitPreviewView: View {
                     Button {
                         review.showFileList()
                     } label: {
-                        Label("文件列表", systemImage: "chevron.backward")
+                        Label("Files", systemImage: "chevron.backward")
                     }
                     Spacer()
                     refresh
                     Button { sidebar.current.window?.terminalController?.closeGitPreview() } label: {
                         Image(systemName: "xmark").frame(width: 23, height: 24)
-                    }.accessibilityLabel("返回终端")
+                    }.accessibilityLabel("Back to Terminal")
                 }
                 .padding(.horizontal, 12).frame(height: 34)
                 Divider()
@@ -200,16 +203,16 @@ struct WorkspaceGitPreviewView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                GitPreviewMessage(icon: "doc.text.magnifyingglass", title: "选择文件查看变更")
+                GitPreviewMessage(icon: "doc.text.magnifyingglass", title: localized("Select a file to view changes"))
             }
             Divider()
             HStack(spacing: 16) {
                 if layout.contentWidth >= 440 {
-                    Text(review.focus == .files ? "↑ ↓  切换文件" : "Tab  切换焦点")
+                    Text(review.focus == .files ? localized("↑ ↓  Switch File") : localized("Tab  Switch Focus"))
                 }
-                Text("⌘R  刷新")
+                Text("⌘R  Refresh")
                 Spacer()
-                Text("Esc  返回终端")
+                Text("Esc  Back to Terminal")
             }
             .font(.caption).foregroundStyle(.secondary)
             .padding(.horizontal, 14).frame(height: 29)

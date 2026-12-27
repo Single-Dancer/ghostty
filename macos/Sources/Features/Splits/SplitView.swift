@@ -6,6 +6,7 @@ import SwiftUI
 /// This view is purpose built for our use case and I imagine we'll continue to make it more configurable
 /// as time goes on. For example, the splitter divider size and styling is all hardcoded.
 struct SplitView<L: View, R: View>: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     /// Direction of the split
     let direction: SplitViewDirection
 
@@ -158,27 +159,27 @@ struct SplitView<L: View, R: View>: View {
     private var splitViewLabel: String {
         switch direction {
         case .horizontal:
-            return "Horizontal split view"
+            return localized("Horizontal split view")
         case .vertical:
-            return "Vertical split view"
+            return localized("Vertical split view")
         }
     }
 
     private var leftPaneLabel: String {
         switch direction {
         case .horizontal:
-            return "Left pane"
+            return localized("Left pane")
         case .vertical:
-            return "Top pane"
+            return localized("Top pane")
         }
     }
 
     private var rightPaneLabel: String {
         switch direction {
         case .horizontal:
-            return "Right pane"
+            return localized("Right pane")
         case .vertical:
-            return "Bottom pane"
+            return localized("Bottom pane")
         }
     }
 }

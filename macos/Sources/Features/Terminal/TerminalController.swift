@@ -313,7 +313,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Setup our undo
         if let undoManager = c.undoManager {
-            undoManager.setActionName("New Window")
+            undoManager.setActionName(key: "New Window")
             undoManager.registerUndo(
                 withTarget: c,
                 expiresAfter: c.undoExpiration
@@ -388,7 +388,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Setup our undo
         if let undoManager = c.undoManager {
-            undoManager.setActionName("New Window")
+            undoManager.setActionName(key: "New Window")
             undoManager.registerUndo(
                 withTarget: c,
                 expiresAfter: c.undoExpiration
@@ -437,12 +437,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // See: https://github.com/mitchellh/ghostty/issues/392
         if let fullscreenStyle = parentController.fullscreenStyle,
            fullscreenStyle.isFullscreen && !fullscreenStyle.supportsTabs {
-            let alert = NSAlert()
-            alert.messageText = "Cannot Create New Tab"
-            alert.informativeText = "New tabs are unsupported while in non-native fullscreen. Exit fullscreen and try again."
-            alert.addButton(withTitle: "OK")
-            alert.alertStyle = .warning
-            alert.beginSheetModal(for: parent)
+            LocalizedAlert(
+                message: localized("Cannot Create New Tab"),
+                detail: localized("New tabs are unsupported while in non-native fullscreen. Exit fullscreen and try again.")
+            ).beginSheetModal(for: parent)
             return nil
         }
 
@@ -531,7 +529,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Setup our undo
         if let undoManager = parentController.undoManager {
-            undoManager.setActionName("New Tab")
+            undoManager.setActionName(key: "New Tab")
             undoManager.registerUndo(
                 withTarget: controller,
                 expiresAfter: controller.undoExpiration
@@ -749,7 +747,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Undo
         if let undoManager, let undoState {
             // Register undo action to restore the tab
-            undoManager.setActionName("Close Tab")
+            undoManager.setActionName(key: "Close Tab")
             undoManager.registerUndo(
                 withTarget: ghostty,
                 expiresAfter: undoExpiration
@@ -798,7 +796,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         if let undoManager {
-            undoManager.setActionName("Close Other Tabs")
+            undoManager.setActionName(key: "Close Other Tabs")
 
             // We need to register an undo that refocuses this window. Otherwise, the
             // undo operation above for each tab will steal focus.
@@ -841,7 +839,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         if let undoManager {
-            undoManager.setActionName("Close Tabs to the Right")
+            undoManager.setActionName(key: "Close Tabs to the Right")
 
             undoManager.registerUndo(
                 withTarget: self,
@@ -899,7 +897,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // No tabs, just save this window's state
             if let undoState {
                 // Register undo action to restore the window
-                undoManager.setActionName("Close Window")
+                undoManager.setActionName(key: "Close Window")
                 undoManager.registerUndo(
                     withTarget: ghostty,
                     expiresAfter: undoExpiration) { ghostty in
@@ -956,7 +954,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Register undo action to restore all windows
         guard !undoStates.isEmpty else { return }
 
-        undoManager.setActionName("Close Window")
+        undoManager.setActionName(key: "Close Window")
         undoManager.registerUndo(
             withTarget: ghostty,
             expiresAfter: undoExpiration
@@ -1016,17 +1014,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
 
-        let alert = NSAlert()
-        alert.messageText = "Close All Windows?"
-        alert.informativeText = "All terminal sessions will be terminated."
-        alert.addButton(withTitle: "Close All Windows")
-        alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
-        alert.beginSheetModal(for: confirmWindow, completionHandler: { response in
+        let sheet = LocalizedAlert(
+            message: localized("Close All Windows?"),
+            detail: localized("All terminal sessions will be terminated."),
+            buttons: ["Close All Windows", "Cancel"]
+        )
+        sheet.beginSheetModal(for: confirmWindow, completionHandler: { response in
             if response == .alertFirstButtonReturn {
                 // This is important so that we avoid losing focus when Stage
                 // Manager is used (#8336)
-                alert.window.orderOut(nil)
+                sheet.alert.window.orderOut(nil)
                 closeAllWindowsImmediately()
             }
         })
@@ -1036,7 +1033,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let undoManager = (NSApp.delegate as? AppDelegate)?.undoManager
         undoManager?.beginUndoGrouping()
         all.forEach { $0.closeWindowImmediately() }
-        undoManager?.setActionName("Close All Windows")
+        undoManager?.setActionName(key: "Close All Windows")
         undoManager?.endUndoGrouping()
     }
 
@@ -1849,7 +1846,7 @@ extension TerminalController {
             return canShowGitChanges
 
         case #selector(toggleTerminalSidebar):
-            item.title = sidebar.isVisible ? "Hide Sidebar" : "Show Sidebar"
+            item.title = sidebar.isVisible ? localized("Hide Sidebar") : localized("Show Sidebar")
             return sidebar.isAvailable
 
         case #selector(showSessionSwitcher):

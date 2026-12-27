@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 extension TerminalSidebarModel {
     func chooseDirectory(for project: WorkspaceProject? = nil) {
@@ -6,8 +7,11 @@ extension TerminalSidebarModel {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.prompt = project == nil ? "添加项目" : "重新定位"
+        let observation = InterfaceLanguageStore.shared.observe { [weak panel] in
+            panel?.prompt = project == nil ? localized("Add Project") : localized("Locate")
+        }
         panel.beginSheetModal(for: window) { [weak self] response in
+            observation.cancel()
             guard response == .OK, let url = panel.url, let self else { return }
             do {
                 if let project {
@@ -45,18 +49,13 @@ extension TerminalSidebarModel {
         _ error: Error, directory: URL, project: WorkspaceProject? = nil, groupID: UUID? = nil
     ) {
         guard let window = current.window else { return }
-        let alert = NSAlert()
-        alert.messageText = error.localizedDescription
-        alert.informativeText = directory.path
-        guard let project else {
-            alert.addButton(withTitle: "好")
-            alert.beginSheetModal(for: window)
-            return
-        }
-        alert.addButton(withTitle: "重试")
-        alert.addButton(withTitle: "重新定位…")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { [weak self] response in
+        let sheet = LocalizedAlert(
+            message: error.localizedDescription,
+            detail: directory.path,
+            buttons: project == nil ? ["OK"] : ["Retry", "Locate…", "Cancel"]
+        )
+        sheet.beginSheetModal(for: window) { [weak self] response in
+            guard let project else { return }
             switch response {
             case .alertFirstButtonReturn: self?.openSession(in: project, groupID: groupID)
             case .alertSecondButtonReturn: self?.chooseDirectory(for: project)
@@ -67,16 +66,16 @@ extension TerminalSidebarModel {
 
     func renameProject(_ project: WorkspaceProject) {
         guard let window = current.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "重命名项目"
-        alert.informativeText = project.directory.path
+        let sheet = LocalizedAlert(
+            message: localized("Rename Project"),
+            detail: project.directory.path,
+            buttons: ["OK", "Cancel"]
+        )
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = project.name
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { response in
+        sheet.alert.accessoryView = field
+        sheet.alert.window.initialFirstResponder = field
+        sheet.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             WorkspaceCatalog.shared.rename(project.id, to: field.stringValue)
         }
@@ -84,12 +83,11 @@ extension TerminalSidebarModel {
 
     func removeProject(_ project: WorkspaceProject) {
         guard let window = current.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "移除项目“\(project.name)”？"
-        alert.informativeText = "所有窗口中的相关终端都会移至「未分组」并继续运行。磁盘文件会保留。"
-        alert.addButton(withTitle: "移除项目")
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { response in
+        LocalizedAlert(
+            message: localized("Remove project “\(project.name)”?"),
+            detail: localized("Terminals in all windows will continue running under Ungrouped. Files on disk will be kept."),
+            buttons: ["Remove Project", "Cancel"]
+        ).beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             WorkspaceCatalog.shared.remove(project.id)
         }

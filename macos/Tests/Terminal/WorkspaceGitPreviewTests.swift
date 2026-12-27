@@ -112,7 +112,7 @@ struct WorkspaceGitPreviewTests {
         review.refresh()
         try await wait { review.revision > 0 }
         #expect(review.canFind)
-        #expect(review.byteOrderMarkChange == (adding ? "已添加 UTF-8 BOM" : "已移除 UTF-8 BOM"))
+        #expect(review.byteOrderMarkChange == (adding ? localized("Added UTF-8 BOM") : localized("Removed UTF-8 BOM")))
         review.move(1)
         #expect(review.byteOrderMarkChange == nil)
     }
@@ -124,11 +124,11 @@ struct WorkspaceGitPreviewTests {
         file.oldMode = "100755"
         #expect(file.modeChange == nil)
         file.oldMode = "100644"
-        #expect(file.modeChange?.title == "已添加执行权限")
+        #expect(file.modeChange?.title == localized("Added execute permission"))
         #expect(file.modeChange?.detail == "100644 → 100755")
         file.oldMode = "100755"
         file.newMode = "100644"
-        #expect(file.modeChange?.title == "已移除执行权限")
+        #expect(file.modeChange?.title == localized("Removed execute permission"))
     }
 
     @Test func hidingAllChangesClosesTheSearchAndReleasesKeyboardFocus() async throws {
@@ -236,6 +236,35 @@ struct WorkspaceGitPreviewTests {
         #expect(review.selected?.path == "notes")
         #expect(review.search == nil)
         #expect(review.focus == .code)
+    }
+
+    @Test func aFailedFilePreviewRetainsTheDiagnosticForAnotherLanguage() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        try fixture.write("one\n", "notes")
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        let file = try #require(review.snapshot?.files.first)
+        try FileManager.default.moveItem(
+            at: fixture.root.appendingPathComponent("notes"),
+            to: fixture.root.appendingPathComponent("moved")
+        )
+        review.select(file)
+        try await wait {
+            if case .loading = review.detail { return false }
+            return true
+        }
+        guard case .failed(let error) = review.detail, case WorkspaceGitError.gitMessage(let message) = error else {
+            Issue.record("Expected a localizable file read failure")
+            return
+        }
+        let english = String(localized: message, bundle: InterfaceLanguage.english.bundle)
+        let chinese = String(localized: message, bundle: InterfaceLanguage.simplifiedChinese.bundle)
+        #expect(english.hasPrefix("Only regular files"))
+        #expect(chinese != english)
+        #expect(review.selected?.id == file.id)
     }
 
     private func wait(until ready: () -> Bool) async throws {

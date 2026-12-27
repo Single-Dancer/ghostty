@@ -119,9 +119,20 @@ enum WorkspaceOverview {
         }
     }
 
-    enum Filter: String, CaseIterable {
-        case all = "全部状态", pending = "待处理", unread = "新回复"
-        case running = "运行中", idle = "空闲", failed = "本轮失败", unknown = "状态未知"
+    enum Filter: CaseIterable {
+        case all, pending, unread, running, idle, failed, unknown
+
+        var title: String {
+            switch self {
+            case .all: return localized("All Statuses")
+            case .pending: return localized("Pending")
+            case .unread: return localized("New Reply")
+            case .running: return localized("Running")
+            case .idle: return localized("Idle")
+            case .failed: return localized("Turn Failed")
+            case .unknown: return localized("Unknown")
+            }
+        }
 
         func matches(_ status: WorkspaceAgentStatus) -> Bool {
             switch self {
@@ -152,6 +163,7 @@ enum WorkspaceOverview {
 /// A sheet keeps terminal views attached at their original size and gives
 /// keyboard focus to the overview rather than to a background PTY.
 struct WorkspaceOverviewView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
@@ -193,7 +205,7 @@ struct WorkspaceOverviewView: View {
             filters(agents)
             Divider()
             if filtered.isEmpty {
-                Text(agents.isEmpty ? "当前窗口没有运行中的 Agent" : "没有匹配的会话")
+                Text(agents.isEmpty ? localized("No agents running in this window") : localized("No matching sessions"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if grid {
@@ -214,16 +226,16 @@ struct WorkspaceOverviewView: View {
 
     private func header(count: Int) -> some View {
         HStack(spacing: 10) {
-            Text("全部 Agent").font(.headline)
+            Text("All Agents").font(.headline)
             Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
             Spacer()
             if size.width >= 720 {
-                Picker("显示方式", selection: Binding(
+                Picker("Display", selection: Binding(
                     get: { grid ? "grid" : "list" },
                     set: { layout = $0 }
                 )) {
-                    Label("网格", systemImage: "square.grid.2x2").tag("grid")
-                    Label("列表", systemImage: "list.bullet").tag("list")
+                    Label("Grid", systemImage: "square.grid.2x2").tag("grid")
+                    Label("List", systemImage: "list.bullet").tag("list")
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 150)
                 Spacer()
@@ -231,17 +243,17 @@ struct WorkspaceOverviewView: View {
             Button { hidden.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 28, height: 26)
             }
-            .help(hidden ? "显示终端输出" : "隐藏终端输出")
-            .accessibilityLabel(hidden ? "显示终端输出" : "隐藏终端输出")
-            Button("返回") { dismiss() }.keyboardShortcut(.cancelAction)
+            .help(hidden ? localized("Show Terminal Output") : localized("Hide Terminal Output"))
+            .accessibilityLabel(hidden ? localized("Show Terminal Output") : localized("Hide Terminal Output"))
+            Button("Back") { dismiss() }.keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 16).frame(height: 50)
     }
 
     private func filters(_ agents: [WorkspaceOverview.Session]) -> some View {
         HStack(spacing: 10) {
-            Picker("项目", selection: $projectID) {
-                Text("全部项目").tag(nil as UUID?)
+            Picker("Projects", selection: $projectID) {
+                Text("All Projects").tag(nil as UUID?)
                 ForEach(catalog.projects.filter { project in
                     agents.contains { $0.surface.workspaceSession.projectID == project.id } || project.id == projectID
                 }) { project in
@@ -249,14 +261,14 @@ struct WorkspaceOverviewView: View {
                 }
             }
             .frame(maxWidth: 146)
-            Picker("状态", selection: $filter) {
+            Picker("Status", selection: $filter) {
                 ForEach(WorkspaceOverview.Filter.allCases, id: \.self) {
-                    Text(verbatim: $0.rawValue).tag($0)
+                    Text(verbatim: $0.title).tag($0)
                 }
             }
             .frame(maxWidth: 110)
             Spacer(minLength: 0)
-            TextField("搜索会话", text: $search)
+            TextField("Search sessions", text: $search)
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 96, maxWidth: 200)
         }
@@ -294,9 +306,9 @@ struct WorkspaceOverviewView: View {
             }
             if agents.count > 4 {
                 HStack {
-                    Button("上一页") { page -= 1 }.disabled(page == 0)
+                    Button("Previous Page") { page -= 1 }.disabled(page == 0)
                     Text("\(page + 1) / \((agents.count + 3) / 4)").monospacedDigit()
-                    Button("下一页") { page += 1 }.disabled((page + 1) * 4 >= agents.count)
+                    Button("Next Page") { page += 1 }.disabled((page + 1) * 4 >= agents.count)
                 }
                 .frame(maxWidth: .infinity, minHeight: 42).background(model.background)
             }

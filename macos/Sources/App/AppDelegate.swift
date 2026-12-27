@@ -79,6 +79,7 @@ class AppDelegate: NSObject,
     private weak var menuSessionSwitcher: NSMenuItem?
     private weak var menuGitChanges: NSMenuItem?
     private var workspaceModeObservation: AnyCancellable?
+    private var languageObservation: AnyCancellable?
 
     @IBOutlet private var menuEqualizeSplits: NSMenuItem?
     @IBOutlet private var menuMoveSplitDividerUp: NSMenuItem?
@@ -198,6 +199,7 @@ class AppDelegate: NSObject,
             UserDefaults.ghostty.removePersistentDomain(forName: suite)
         }
         #endif
+        if let menu = NSApp.mainMenu { InterfaceLanguageMenu.shared.install(mainMenu: menu) }
         UserDefaults.ghostty.register(defaults: [
             // Disable the automatic full screen menu item because we handle
             // it manually.
@@ -297,21 +299,12 @@ class AppDelegate: NSObject,
             object: nil)
 
         // Configure user notifications
-        let actions = [
-            UNNotificationAction(identifier: Ghostty.userNotificationActionShow, title: "Show")
-        ]
-
-        let center = UNUserNotificationCenter.current()
-
-        center.setNotificationCategories([
-            UNNotificationCategory(
-                identifier: Ghostty.userNotificationCategory,
-                actions: actions,
-                intentIdentifiers: [],
-                options: [.customDismissAction]
-            )
-        ])
-        center.delegate = self
+        UNUserNotificationCenter.current().delegate = self
+        configureNotificationActions()
+        languageObservation = InterfaceLanguageStore.shared.didChange.sink { [weak self] in
+            self?.reloadDockMenu()
+            self?.configureNotificationActions()
+        }
 
         // Observe our appearance so we can report the correct value to libghostty.
         self.appearanceObserver = NSApplication.shared.observe(
@@ -332,12 +325,14 @@ class AppDelegate: NSObject,
 
         // Setup our menu
         menuSessionSwitcher = TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
+        InterfaceLanguageMenu.shared.install(after: menuSessionSwitcher)
         TerminalThemeStore.shared.installMenu(after: menuSessionSwitcher)
         if let menu = menuSessionSwitcher?.menu, let switcher = menuSessionSwitcher {
             menuGitChanges = menu.insertItem(
-                withTitle: "查看 Git 变更", action: #selector(TerminalController.showGitChanges(_:)),
+                withTitle: "View Git Changes", action: #selector(TerminalController.showGitChanges(_:)),
                 keyEquivalent: "", at: menu.index(of: switcher) + 1
             )
+            if let menuGitChanges { InterfaceLanguageMenu.shared.register(menuGitChanges) }
             syncGitChangesMenu(NSApp.keyWindow)
         }
         setupMenuImages()
@@ -535,9 +530,9 @@ class AppDelegate: NSObject,
                 // `debugDescription` makes the hidden characters visible in the log.
                 Self.logger.warning("refusing to execute file with control characters path=\(filename.debugDescription, privacy: .public)")
                 let alert = NSAlert()
-                alert.messageText = "Cannot Execute File"
-                alert.informativeText = "This file's path contains hidden control characters, which could make Ghostty run a different command than the one shown."
-                alert.addButton(withTitle: "OK")
+                alert.messageText = localized("Cannot Execute File")
+                alert.informativeText = localized("This file's path contains hidden control characters, which could make Ghostty run a different command than the one shown.")
+                alert.addButton(withTitle: localized("OK"))
                 alert.alertStyle = .warning
                 alert.runModal()
                 return false
@@ -565,9 +560,9 @@ class AppDelegate: NSObject,
             // may want to show this as a sheet on the focused window (especially if we're
             // opening a tab). I'm not sure.
             let alert = NSAlert()
-            alert.messageText = "Allow Ghostty to execute \"\(filename)\"?"
-            alert.addButton(withTitle: "Allow")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = localized("Allow Ghostty to execute \"\(filename)\"?")
+            alert.addButton(withTitle: localized("Allow"))
+            alert.addButton(withTitle: localized("Cancel"))
             alert.alertStyle = .warning
             switch alert.runModal() {
             case .alertFirstButtonReturn:
@@ -1170,9 +1165,26 @@ extension AppDelegate {
         return dockMenu
     }
 
+    private func configureNotificationActions() {
+        let actions = [
+            UNNotificationAction(identifier: Ghostty.userNotificationActionShow, title: localized("Show"))
+        ]
+
+        let center = UNUserNotificationCenter.current()
+
+        center.setNotificationCategories([
+            UNNotificationCategory(
+                identifier: Ghostty.userNotificationCategory,
+                actions: actions,
+                intentIdentifiers: [],
+                options: [.customDismissAction]
+            )
+        ])
+    }
+
     private func reloadDockMenu() {
-        let newWindow = NSMenuItem(title: "New Window", action: #selector(newWindow), keyEquivalent: "")
-        let newTab = NSMenuItem(title: "New Tab", action: #selector(newTab), keyEquivalent: "")
+        let newWindow = NSMenuItem(title: localized("New Window"), action: #selector(newWindow), keyEquivalent: "")
+        let newTab = NSMenuItem(title: localized("New Tab"), action: #selector(newTab), keyEquivalent: "")
 
         dockMenu.removeAllItems()
         dockMenu.addItem(newWindow)
@@ -1341,13 +1353,14 @@ extension AppDelegate {
             guard let error else { return }
             Task { @MainActor in
                 let alert = NSAlert()
-                alert.messageText = "Failed to Set Default Terminal"
-                alert.informativeText = """
+                alert.messageText = localized("Failed to Set Default Terminal")
+                alert.informativeText = localized("""
                 Ghostty could not be set as the default terminal application.
 
                 Error: \(error.localizedDescription)
-                """
+                """)
                 alert.alertStyle = .warning
+                alert.addButton(withTitle: localized("OK"))
                 alert.runModal()
             }
         }
@@ -1369,19 +1382,11 @@ extension AppDelegate: NSMenuItemValidation {
             return NSApp.keyWindow is TerminalWindow
 
         case #selector(undo(_:)):
-            if undoManager.canUndo {
-                item.title = "Undo \(undoManager.undoActionName)"
-            } else {
-                item.title = "Undo"
-            }
+            item.title = undoManager.undoMenuItemTitle
             return undoManager.canUndo
 
         case #selector(redo(_:)):
-            if undoManager.canRedo {
-                item.title = "Redo \(undoManager.redoActionName)"
-            } else {
-                item.title = "Redo"
-            }
+            item.title = undoManager.redoMenuItemTitle
             return undoManager.canRedo
 
         default:
@@ -1393,6 +1398,7 @@ extension AppDelegate: NSMenuItemValidation {
 // MARK: - Termination Flow
 
 extension AppDelegate {
+    @MainActor
     func terminate() -> NSApplication.TerminateReply {
         let controllersNeedConfirmation = NSApplication.shared.windows
             .compactMap { $0.windowController as? BaseTerminalController }
@@ -1411,9 +1417,9 @@ extension AppDelegate {
                 )
 
                 if [.OK, .alertFirstButtonReturn].contains(response) {
-                    await NSApp.reply(toApplicationShouldTerminate: true)
+                    NSApp.reply(toApplicationShouldTerminate: true)
                 } else {
-                    await NSApp.reply(toApplicationShouldTerminate: false)
+                    NSApp.reply(toApplicationShouldTerminate: false)
                 }
             }
 

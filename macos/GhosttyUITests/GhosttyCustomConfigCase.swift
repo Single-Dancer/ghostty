@@ -43,6 +43,8 @@ class GhosttyCustomConfigCase: XCTestCase {
     func ghosttyApplication(defaultsSuite: String = GhosttyCustomConfigCase.defaultsSuiteName) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments.append(contentsOf: ["-ApplePersistenceIgnoreState", "YES"])
+        // These tests locate commands and panes by their English accessibility labels.
+        app.launchArguments.append(contentsOf: ["-InterfaceLanguage", "en"])
         app.launchEnvironment["GHOSTTY_CONFIG_PATH"] = configFile.path
         app.launchEnvironment["GHOSTTY_USER_DEFAULTS_SUITE"] = defaultsSuite
         return app

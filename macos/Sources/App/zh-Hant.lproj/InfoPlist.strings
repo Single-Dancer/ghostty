@@ -1,0 +1,14 @@
+"NSAppleEventsUsageDescription" = "在 Ghostty 中執行的程式想要使用 AppleScript。";
+"NSAudioCaptureUsageDescription" = "在 Ghostty 中執行的程式想要取用系統音訊。";
+"NSBluetoothAlwaysUsageDescription" = "在 Ghostty 中執行的程式想要使用藍牙。";
+"NSCalendarsUsageDescription" = "在 Ghostty 中執行的程式想要取用你的行事曆。";
+"NSCameraUsageDescription" = "在 Ghostty 中執行的程式想要使用相機。";
+"NSContactsUsageDescription" = "在 Ghostty 中執行的程式想要取用你的聯絡人。";
+"NSLocalNetworkUsageDescription" = "在 Ghostty 中執行的程式想要取用區域網路。";
+"NSLocationUsageDescription" = "在 Ghostty 中執行的程式想要取用你的位置資訊。";
+"NSMicrophoneUsageDescription" = "在 Ghostty 中執行的程式想要使用麥克風。";
+"NSMotionUsageDescription" = "在 Ghostty 中執行的程式想要取用動作資料。";
+"NSPhotoLibraryUsageDescription" = "在 Ghostty 中執行的程式想要取用你的照片圖庫。";
+"NSRemindersUsageDescription" = "在 Ghostty 中執行的程式想要取用你的提醒事項。";
+"NSSpeechRecognitionUsageDescription" = "在 Ghostty 中執行的程式想要使用語音辨識。";
+"NSSystemAdministrationUsageDescription" = "在 Ghostty 中執行的程式想要取得管理者權限。";

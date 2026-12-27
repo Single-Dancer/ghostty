@@ -43,13 +43,13 @@ final class WorkspaceGlassToolbar {
         leading.layoutAttribute = .left
         leading.view = Self.group([
             NSHostingView(rootView: WorkspaceSearchInset(model: model)),
-            NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model)),
-            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: false)),
+            NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage()),
+            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: false).interfaceLanguage()),
         ])
         trailing.layoutAttribute = .right
         let actions = Self.group([
-            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: true)),
-            NonDraggableHostingView(rootView: WorkspaceToolbarActions(model: model)),
+            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: true).interfaceLanguage()),
+            NonDraggableHostingView(rootView: WorkspaceToolbarActions(model: model).interfaceLanguage()),
         ])
         actions.edgeInsets.right = 12
         trailing.view = actions
@@ -98,14 +98,15 @@ private struct WorkspaceSearchInset: View {
 
 @available(macOS 27.0, *)
 private struct WorkspaceSearchButton: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
         Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
             Image(systemName: "magnifyingglass").frame(width: 30, height: 25).contentShape(Rectangle())
         }
-        .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
-        .accessibilityLabel("快速切换会话")
+        .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
+        .accessibilityLabel("Quick Switch Session")
         .workspaceControlGroup()
         .disabled(model.gitPreview != nil)
         .opacity(model.gitPreview == nil ? 1 : 0)
@@ -123,8 +124,8 @@ private struct WorkspaceToolbarActions: View {
             Button { model.current.window?.terminalController?.newTab(nil) } label: {
                 Image(systemName: "plus").frame(width: 30, height: 25).contentShape(Rectangle())
             }
-            .accessibilityLabel("新建标签页")
-            .help("新建标签页")
+            .accessibilityLabel("New Tab")
+            .help("New Tab")
         }
         .workspaceControlGroup()
         .disabled(model.gitPreview != nil)
@@ -144,6 +145,7 @@ private extension View {
 }
 
 private struct WorkspaceToolbarTitle: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var tab: TerminalSidebarTab
     let context: Bool
@@ -168,7 +170,7 @@ private struct WorkspaceToolbarTitle: View {
                 Text("Ghostty").fontWeight(.semibold)
                 if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
                     Divider().frame(height: 14)
-                    let title = model.gitPreview == nil ? tab.title : "Git 变更"
+                    let title = model.gitPreview == nil ? tab.title : localized("Git Changes")
                     Text(verbatim: title).truncationMode(.middle).help(title)
                 }
             }

@@ -1,6 +1,7 @@
 import Foundation
 import Cocoa
 import SwiftUI
+import Combine
 
 /// This initializes a clipboard confirmation warning window. The window itself
 /// WILL NOT show automatically and the caller must show the window via
@@ -10,6 +11,7 @@ class ClipboardConfirmationController: NSWindowController {
 
     private(set) var confirmation: Ghostty.ClipboardConfirmationRequest
     weak private var delegate: ClipboardConfirmationViewDelegate?
+    private var languageObservation: AnyCancellable?
 
     init(
         confirmation: Ghostty.ClipboardConfirmationRequest,
@@ -44,11 +46,13 @@ class ClipboardConfirmationController: NSWindowController {
     }
 
     private func configure(_ window: NSWindow) {
-        switch confirmation.kind {
-        case .paste:
-            window.title = "Warning: Potentially Unsafe Paste"
-        case .osc_52_read, .osc_52_write, .kitty_read, .kitty_write:
-            window.title = "Authorize Clipboard Access"
+        languageObservation = InterfaceLanguageStore.shared.observe { [weak window, kind = confirmation.kind] in
+            switch kind {
+            case .paste:
+                window?.title = localized("Warning: Potentially Unsafe Paste")
+            case .osc_52_read, .osc_52_write, .kitty_read, .kitty_write:
+                window?.title = localized("Authorize Clipboard Access")
+            }
         }
 
         window.contentView = NSHostingView(rootView: ClipboardConfirmationView(
@@ -57,6 +61,6 @@ class ClipboardConfirmationController: NSWindowController {
             canRemember: confirmation.canRemember,
             previewImage: confirmation.previewImage,
             delegate: delegate
-        ))
+        ).interfaceLanguage())
     }
 }

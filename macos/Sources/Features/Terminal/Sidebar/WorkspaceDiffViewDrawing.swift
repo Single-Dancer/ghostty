@@ -85,7 +85,7 @@ extension WorkspaceDiffDocument {
     }
 
     private func drawFold(count: Int, expanded: Bool, in rect: NSRect) {
-        let title = expanded ? "⌃  收起 \(count) 行" : "···  \(count) 行未更改  ···"
+        let title = expanded ? localized("⌃  Collapse \(count) lines") : localized("···  \(count) unchanged lines  ···")
         let font = NSFont.systemFont(ofSize: 12)
         let width = (title as NSString).size(withAttributes: [.font: font]).width
         let start = max(rect.minX, round(rect.midX - width / 2))
@@ -147,7 +147,7 @@ extension WorkspaceDiffDocument {
         let source = plan.diff.rows[plan.rows[index].source]
         if NSMaxRange(fragment.range) == line.text.utf16.count,
            line.terminator.isEmpty || (source.kind == .modified && source.old?.terminator != source.new?.terminator) {
-            let ending = line.terminator.isEmpty ? "无结尾换行" : line.terminator == "\r\n" ? "CRLF" : "LF"
+            let ending = line.terminator.isEmpty ? localized("No newline at end of file") : line.terminator == "\r\n" ? "CRLF" : "LF"
             code.append(NSAttributedString(string: "  ⟨\(ending)⟩", attributes: [.font: style.numberFont, .foregroundColor: style.secondary]))
         }
         NSGraphicsContext.saveGraphicsState()

@@ -1,10 +1,19 @@
 import SwiftUI
 
 struct CommandOption: Identifiable, Hashable {
-    /// Unique identifier for this option.
-    let id = UUID()
+    enum ID: Hashable {
+        // The configuration may bind the same action more than once.
+        case command(action: String, index: Int)
+        case surface(UUID)
+        case installUpdate
+        case cancelUpdate
+    }
+
+    let id: ID
     /// The primary text displayed for this command.
     let title: String
+    /// Keep built-in commands searchable by their English names after translation.
+    let originalTitle: String?
     /// Secondary text displayed below the title.
     let subtitle: String?
     /// Tooltip text shown on hover.
@@ -25,7 +34,9 @@ struct CommandOption: Identifiable, Hashable {
     let action: () -> Void
 
     init(
+        id: ID,
         title: String,
+        originalTitle: String? = nil,
         subtitle: String? = nil,
         description: String? = nil,
         symbols: [String]? = nil,
@@ -36,7 +47,9 @@ struct CommandOption: Identifiable, Hashable {
         sortKey: ObjectIdentifier? = nil,
         action: @escaping () -> Void
     ) {
+        self.id = id
         self.title = title
+        self.originalTitle = originalTitle
         self.subtitle = subtitle
         self.description = description
         self.symbols = symbols
@@ -63,8 +76,8 @@ struct CommandPaletteView: View {
     var options: [CommandOption]
     @ObservedObject private var theme = TerminalThemeStore.shared
     @State private var rawQuery = ""
-    @State private var selectedIndex: UInt?
-    @State private var hoveredOptionID: UUID?
+    @State private var selection = CommandPaletteSelection()
+    @State private var hoveredOptionID: CommandOption.ID?
 
     var query: String {
         rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,16 +94,8 @@ struct CommandPaletteView: View {
         }
     }
 
-    var selectedOption: CommandOption? {
-        guard let selectedIndex else { return nil }
-        return if selectedIndex < filteredOptions.count {
-            filteredOptions[Int(selectedIndex)]
-        } else {
-            filteredOptions.last
-        }
-    }
-
     var body: some View {
+        let matches = filteredOptions
         let usesGlass = theme.selection == .liquidGlass
         let scheme: ColorScheme = if NSColor(backgroundColor).isLightColor {
             .light
@@ -106,48 +111,26 @@ struct CommandPaletteView: View {
 
                 case .submit:
                     isPresented = false
-                    selectedOption?.action()
+                    selection.option(in: matches)?.action()
 
-                case .move(.up):
-                    if filteredOptions.isEmpty { break }
-                    let current = selectedIndex ?? UInt(filteredOptions.count)
-                    selectedIndex = (current == 0)
-                        ? UInt(filteredOptions.count - 1)
-                        : current - 1
-
-                case .move(.down):
-                    if filteredOptions.isEmpty { break }
-                    let current = selectedIndex ?? UInt.max
-                    selectedIndex = (current >= UInt(filteredOptions.count - 1))
-                        ? 0
-                        : current + 1
-
-                case .move:
-                    // Unknown, ignore
-                    break
+                case .move(let direction):
+                    selection.move(direction, in: matches)
                 }
             }
             .onChange(of: query) { newValue in
-                // If the user types a query then we want to make sure the first
-                // value is selected. If the user clears the query and we were selecting
-                // the first, we unset any selection.
-                if !newValue.isEmpty {
-                    if selectedIndex == nil {
-                        selectedIndex = 0
-                    }
-                } else {
-                    if let selectedIndex, selectedIndex == 0 {
-                        self.selectedIndex = nil
-                    }
-                }
+                // onChange captures the previous render's local matches.
+                selection.queryChanged(newValue, matches: filteredOptions)
+            }
+            .onChange(of: matches) { current in
+                selection.reconcile(with: current)
             }
 
             Divider()
 
             CommandTable(
-                options: filteredOptions,
+                options: matches,
                 query: query,
-                selectedIndex: $selectedIndex,
+                selectedID: selection.id,
                 hoveredOptionID: $hoveredOptionID) { option in
                     isPresented = false
                     option.action()
@@ -263,9 +246,19 @@ private struct CommandPaletteQuery: View {
 private struct CommandTable: View {
     var options: [CommandOption]
     var query: String
-    @Binding var selectedIndex: UInt?
-    @Binding var hoveredOptionID: UUID?
+    let selectedID: CommandOption.ID?
+    @Binding var hoveredOptionID: CommandOption.ID?
     var action: (CommandOption) -> Void
+
+    private struct ScrollTarget: Equatable {
+        let id: CommandOption.ID
+        let index: Int
+    }
+
+    private var scrollTarget: ScrollTarget? {
+        guard let selectedID, let index = options.firstIndex(where: { $0.id == selectedID }) else { return nil }
+        return ScrollTarget(id: selectedID, index: index)
+    }
 
     var body: some View {
         if options.isEmpty {
@@ -276,19 +269,11 @@ private struct CommandTable: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(options.enumerated()), id: \.1.id) { index, option in
+                        ForEach(options) { option in
                             CommandRow(
                                 option: option,
                                 query: query,
-                                isSelected: {
-                                    if let selected = selectedIndex {
-                                        return selected == index ||
-                                            (selected >= options.count &&
-                                                index == options.count - 1)
-                                    } else {
-                                        return false
-                                    }
-                                }(),
+                                isSelected: option.id == selectedID,
                                 hoveredID: $hoveredOptionID
                             ) {
                                 action(option)
@@ -298,11 +283,8 @@ private struct CommandTable: View {
                     .padding(10)
                 }
                 .frame(maxHeight: 200)
-                .onChange(of: selectedIndex) { _ in
-                    guard let selectedIndex,
-                          selectedIndex < options.count else { return }
-                    proxy.scrollTo(
-                        options[Int(selectedIndex)].id)
+                .onChange(of: scrollTarget) { target in
+                    if let target { proxy.scrollTo(target.id) }
                 }
             }
         }
@@ -314,7 +296,7 @@ private struct CommandRow: View {
     let option: CommandOption
     var query: String
     var isSelected: Bool
-    @Binding var hoveredID: UUID?
+    @Binding var hoveredID: CommandOption.ID?
     var action: () -> Void
 
     private var highlightedTitle: Text {
@@ -497,7 +479,8 @@ struct CommandOptionMatch {
     /// Returns nil if the option doesn't match the query at all.
     init?(option: CommandOption, query: String) {
         let colorScore = Self.colorMatchScore(for: option.leadingColor, query: query)
-        let textScore: Int = if option.title.matchedIndices(for: query) != nil {
+        let textScore: Int = if option.title.matchedIndices(for: query) != nil ||
+            option.originalTitle?.matchedIndices(for: query) != nil {
             3
         } else if option.subtitle?.matchedIndices(for: query) != nil {
             2

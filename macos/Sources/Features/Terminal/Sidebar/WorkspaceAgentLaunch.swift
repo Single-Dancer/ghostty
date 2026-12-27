@@ -3,16 +3,17 @@ import GhosttyKit
 
 enum WorkspaceLaunchError: LocalizedError {
     case outsideProject, outsideWorktree, missingExecutable, invalidConfiguration
-    case directoryChanged, conversationInUse
+    case directoryChanged, conversationInUse, cannotCreateTab
 
     var errorDescription: String? {
         switch self {
-        case .outsideProject: return "请选择项目目录或它的子目录。"
-        case .outsideWorktree: return "请选择当前工作树的根目录或它的子目录。"
-        case .missingExecutable: return "找不到当前应用的可执行文件，无法接入会话事件。"
-        case .invalidConfiguration: return "无法生成会话的事件配置。"
-        case .directoryChanged: return "目录已变更，请重新确认项目和会话目录。"
-        case .conversationInUse: return "该对话已在其他终端打开，请前往原会话，或等它退出后重试。"
+        case .outsideProject: return localized("Select the project directory or one of its subdirectories.")
+        case .outsideWorktree: return localized("Select the current worktree root or one of its subdirectories.")
+        case .missingExecutable: return localized("Cannot find the application executable to receive session events.")
+        case .invalidConfiguration: return localized("Cannot configure session events.")
+        case .directoryChanged: return localized("The directory changed. Check the project and session directories again.")
+        case .conversationInUse: return localized("This conversation is open in another terminal. Go to that session or try again after it exits.")
+        case .cannotCreateTab: return localized("Cannot create a tab in this window.")
         }
     }
 }
@@ -99,16 +100,17 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
         // new PTY and re-check cwd after the user's startup files have run.
         // macOS login(1) loses the child's exit code. Report it before the
         // wrapper exits, including failures to resolve the directory or CLI.
+        let missingTool = localized("Cannot find \(arguments[0]). Check the terminal PATH and installation directory.")
         let script = #"""
         function ghostty_start_workspace_agent() {
           builtin cd -P -- "$GHOSTTY_WORKSPACE_DIRECTORY" || return 1
           if [[ "$PWD" != "$GHOSTTY_WORKSPACE_DIRECTORY" ]]; then
-            print -u2 -- "项目目录已改变，请重新定位。"
+            print -u2 -- \#(Self.quote(localized("Project directory changed. Locate it again.")))
             return 1
           fi
           unset GHOSTTY_WORKSPACE_DIRECTORY
           if ! whence -p -- "$1" >/dev/null; then
-            print -u2 -- "找不到 $1，请检查终端中的 PATH 和工具安装位置。"
+            print -u2 -- \#(Self.quote(missingTool))
             return 127
           fi
           command "$@"

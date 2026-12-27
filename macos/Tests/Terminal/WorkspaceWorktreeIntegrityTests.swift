@@ -163,8 +163,8 @@ extension WorkspaceWorktreeTests {
                 do {
                     _ = try await plan.create(branch: retryName, sessionDirectory: project)
                     Issue.record("The missing checkout still has a registration")
-                } catch {
-                    #expect(error.localizedDescription.contains("已登记"))
+                } catch WorkspaceGitError.destinationRegistered {
+                    continue
                 }
             }
             #expect(FileManager.default.fileExists(atPath: original.gitDirectory.path))
@@ -184,9 +184,9 @@ extension WorkspaceWorktreeTests {
                 Issue.record("Git cannot create the administration directory")
             } catch {
                 let message = error.localizedDescription
-                #expect(message.contains("分支已存在"))
-                #expect(message.contains("目录不存在"))
-                #expect(message.contains("未登记"))
+                #expect(message.contains(localized("Branch exists")))
+                #expect(message.contains(localized("Directory does not exist")))
+                #expect(message.contains(localized("Worktree not registered")))
             }
             try git("show-ref", "--verify", "refs/heads/partial", in: project)
             await #expect(throws: WorkspaceGitError.self) {

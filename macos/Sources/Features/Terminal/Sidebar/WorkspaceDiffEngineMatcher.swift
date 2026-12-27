@@ -5,10 +5,10 @@ enum WorkspaceDiffError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .tooLarge: return "文件超过 8 MiB，无法预览差异。"
-        case .tooManyLines: return "文件超过 50,000 行，无法预览差异。"
-        case .lineTooLong: return "文件含超过 16 KiB 的单行，无法预览差异。"
-        case .tooComplex: return "差异过于复杂，已停止计算。"
+        case .tooLarge: return localized("Cannot preview differences in files larger than 8 MiB.")
+        case .tooManyLines: return localized("Cannot preview differences in files with more than 50,000 lines.")
+        case .lineTooLong: return localized("Cannot preview differences when a line exceeds 16 KiB.")
+        case .tooComplex: return localized("Comparison stopped because the differences are too complex.")
         }
     }
 }

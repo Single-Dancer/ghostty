@@ -34,4 +34,9 @@ if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCE
 // action is a command starting with a `+`, such as `ghostty +boo`.
 ghostty_cli_try_action()
 
+// libghostty has already captured the system locale for child processes.
+// Set the UI preference before AppKit loads MainMenu.xib.
+MainActor.assumeIsolated {
+    InterfaceLanguage.selection(in: .ghostty).applyToAppKit(in: .standard)
+}
 _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)

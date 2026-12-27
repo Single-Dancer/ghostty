@@ -17,10 +17,10 @@ struct WorkspaceLayout: Identifiable {
     @MainActor
     func apply(_ action: Action, in model: TerminalSidebarModel) {
         guard !perform(action, in: model), let window = model.current.window else { return }
-        let alert = NSAlert()
-        alert.messageText = "无法更改分屏布局"
-        alert.informativeText = "请确认会话仍在当前窗口，且当前窗口支持标签页。"
-        alert.beginSheetModal(for: window)
+        LocalizedAlert(
+            message: localized("Cannot change the split layout"),
+            detail: localized("Check that the session is still in this window and that the window supports tabs.")
+        ).beginSheetModal(for: window)
     }
 
     @MainActor

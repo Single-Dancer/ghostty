@@ -196,7 +196,8 @@ extension Ghostty {
         /// A missing workspace directory must not prevent restoring sibling splits.
         @Published private(set) var pendingWorkspaceLaunch: SurfaceConfiguration?
         @Published private(set) var isCheckingWorkspace = false
-        private(set) var workspaceCheckFailure: String?
+        private var workspaceCheckError: Swift.Error?
+        var workspaceCheckFailure: String? { workspaceCheckError?.localizedDescription }
         private(set) var workspaceCheckout: WorkspaceCheckout?
         private(set) var workspaceAgent: WorkspaceAgentSession?
         /// Follows the live pane through transfers and undo without archiving a command.
@@ -468,7 +469,7 @@ extension Ghostty {
         // A valid registration can still point Git at a different working directory.
         // Reserve the resume ID while Git checks both roots off the UI thread.
         private func checkWorkspace(_ tree: WorkspaceWorktree, config: SurfaceConfiguration) {
-            workspaceCheckFailure = nil
+            workspaceCheckError = nil
             isCheckingWorkspace = true
             pendingWorkspaceLaunch = config
             if config.workspaceResumeID != nil { WorkspaceConversationRegistry.shared.register(self) }
@@ -483,7 +484,7 @@ extension Ghostty {
                     try current.prepareWorkspaceDirectory(in: .shared, excluding: self)
                     self.startPendingWorkspace(current)
                 } catch {
-                    self?.workspaceCheckFailure = error.localizedDescription
+                    self?.workspaceCheckError = error
                 }
             }
         }
@@ -693,22 +694,20 @@ extension Ghostty {
         /// Set the title by prompting the user.
         func promptTitle() {
             // Create an alert dialog
-            let alert = NSAlert()
-            alert.messageText = "Change Terminal Title"
-            alert.informativeText = "Leave blank to restore the default."
-            alert.alertStyle = .informational
+            let sheet = LocalizedAlert(
+                message: localized("Change Terminal Title"),
+                detail: localized("Leave blank to restore the default."),
+                buttons: ["OK", "Cancel"],
+                style: .informational
+            )
 
             // Add a text field to the alert
             let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
             textField.stringValue = title
-            alert.accessoryView = textField
-
-            // Add buttons
-            alert.addButton(withTitle: "OK")
-            alert.addButton(withTitle: "Cancel")
+            sheet.alert.accessoryView = textField
 
             // Make the text field the first responder so it gets focus
-            alert.window.initialFirstResponder = textField
+            sheet.alert.window.initialFirstResponder = textField
 
             let completionHandler: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self else { return }
@@ -723,12 +722,12 @@ extension Ghostty {
 
             // We prefer to run our alert in a sheet modal if we have a window.
             if let window {
-                alert.beginSheetModal(for: window, completionHandler: completionHandler)
+                sheet.beginSheetModal(for: window, completionHandler: completionHandler)
             } else {
                 // On macOS 26 RC, this codepath results in the "OK" button not being
                 // visible. The above codepath should be taken most times but I'm just
                 // noting this as something I noticed consistently.
-                completionHandler(alert.runModal())
+                completionHandler(sheet.runModal())
             }
         }
 
@@ -1760,35 +1759,35 @@ extension Ghostty {
 
             // If we have a selection, add copy
             if let text = self.accessibilitySelectedText(), text.count > 0 {
-                menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+                menu.addItem(withTitle: localized("Copy"), action: #selector(copy(_:)), keyEquivalent: "")
             }
-            menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: localized("Paste"), action: #selector(paste(_:)), keyEquivalent: "")
 
             menu.addItem(.separator())
-            item = menu.addItem(withTitle: "Split Right", action: #selector(splitRight(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Split Right"), action: #selector(splitRight(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "rectangle.righthalf.inset.filled")
-            item = menu.addItem(withTitle: "Split Left", action: #selector(splitLeft(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Split Left"), action: #selector(splitLeft(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "rectangle.leadinghalf.inset.filled")
-            item = menu.addItem(withTitle: "Split Down", action: #selector(splitDown(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Split Down"), action: #selector(splitDown(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "rectangle.bottomhalf.inset.filled")
-            item = menu.addItem(withTitle: "Split Up", action: #selector(splitUp(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Split Up"), action: #selector(splitUp(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "rectangle.tophalf.inset.filled")
             menu.addItem(.separator())
-            item = menu.addItem(withTitle: "Close Split", action: #selector(closeSurface(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Close Split"), action: #selector(closeSurface(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "xmark.rectangle")
 
             menu.addItem(.separator())
-            item = menu.addItem(withTitle: "Reset Terminal", action: #selector(resetTerminal(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Reset Terminal"), action: #selector(resetTerminal(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "arrow.trianglehead.2.clockwise")
-            item = menu.addItem(withTitle: "Toggle Terminal Inspector", action: #selector(toggleTerminalInspector(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Toggle Terminal Inspector"), action: #selector(toggleTerminalInspector(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "scope")
-            item = menu.addItem(withTitle: "Terminal Read-only", action: #selector(toggleReadonly(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Terminal Read-only"), action: #selector(toggleReadonly(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "eye.fill")
             item.state = readonly ? .on : .off
             menu.addItem(.separator())
-            item = menu.addItem(withTitle: "Change Tab Title...", action: #selector(BaseTerminalController.changeTabTitle(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Change Tab Title..."), action: #selector(BaseTerminalController.changeTabTitle(_:)), keyEquivalent: "")
             item.setImageIfDesired(systemSymbolName: "pencil.line")
-            item = menu.addItem(withTitle: "Change Terminal Title...", action: #selector(changeTitle(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: localized("Change Terminal Title..."), action: #selector(changeTitle(_:)), keyEquivalent: "")
 
             return menu
         }
@@ -2513,7 +2512,7 @@ extension Ghostty.SurfaceView {
     }
 
     override func accessibilityHelp() -> String? {
-        return "Terminal content area"
+        return localized("Terminal content area")
     }
 
     override func accessibilityValue() -> Any? {

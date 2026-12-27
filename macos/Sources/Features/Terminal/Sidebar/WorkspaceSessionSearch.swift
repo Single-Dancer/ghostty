@@ -15,20 +15,20 @@ struct WorkspaceSessionSearch: Identifiable {
         var tabTitle: String?
 
         var toolName: String { tool?.rawValue ?? "Shell" }
-
         var displayTitle: String {
+            let title = title.isEmpty ? localized("Terminal") : title
             guard let tabTitle, !tabTitle.isEmpty, tabTitle != title else { return title }
             return location.split == nil ? "\(tabTitle) · \(title)" : "\(title) · \(tabTitle)"
         }
 
-        func matchesName(_ word: String) -> Bool {
-            title.localizedStandardContains(word) || tabTitle?.localizedStandardContains(word) == true
+        func matchesName(_ word: String, terminalTitle: String) -> Bool {
+            (title.isEmpty ? terminalTitle : title).localizedStandardContains(word) || tabTitle?.localizedStandardContains(word) == true
         }
 
-        func matches(_ words: [String]) -> Bool {
+        func matches(_ words: [String], terminalTitle: String) -> Bool {
             let fields = [project, group, directory, worktreeDirectory, toolName].compactMap { $0 }
             return words.allSatisfy { word in
-                matchesName(word) || fields.contains { $0.localizedStandardContains(word) }
+                matchesName(word, terminalTitle: terminalTitle) || fields.contains { $0.localizedStandardContains(word) }
             }
         }
     }
@@ -38,6 +38,7 @@ struct WorkspaceSessionSearch: Identifiable {
     struct ScrollTarget: Equatable {
         let id: UUID
         let query: String
+        let terminalTitle: String
     }
 
     let id = UUID()
@@ -46,10 +47,11 @@ struct WorkspaceSessionSearch: Identifiable {
     private(set) var matches: [Entry]
     private(set) var selectedID: UUID?
     private var query = ""
+    private var terminalTitle = localized("Terminal")
 
     // Filtering can move the same session to another row or follow a manual scroll.
     var scrollTarget: ScrollTarget? {
-        selectedID.map { ScrollTarget(id: $0, query: query) }
+        selectedID.map { ScrollTarget(id: $0, query: query, terminalTitle: terminalTitle) }
     }
 
     init(entries: [Entry], current: UUID?) {
@@ -69,8 +71,8 @@ struct WorkspaceSessionSearch: Identifiable {
         }
         var names: [Entry] = []
         var other: [Entry] = []
-        for entry in entries where entry.matches(words) {
-            if words.contains(where: entry.matchesName) {
+        for entry in entries where entry.matches(words, terminalTitle: terminalTitle) {
+            if words.contains(where: { entry.matchesName($0, terminalTitle: terminalTitle) }) {
                 names.append(entry)
             } else {
                 other.append(entry)
@@ -80,8 +82,19 @@ struct WorkspaceSessionSearch: Identifiable {
         selectedID = matches.first?.id
     }
 
+    mutating func refreshLanguage(terminalTitle: String = localized("Terminal")) {
+        self.terminalTitle = terminalTitle
+        let previous = selectedID
+        filter(query)
+        // A translation can hide the selected session. Never redirect Return to another one.
+        selectedID = matches.first { $0.id == previous }?.id
+    }
+
     mutating func move(_ direction: Direction) {
-        guard let index = matches.firstIndex(where: { $0.id == selectedID }) else { return }
+        guard let index = matches.firstIndex(where: { $0.id == selectedID }) else {
+            selectedID = (direction == .up ? matches.last : matches.first)?.id
+            return
+        }
         let offset = direction == .up ? -1 : 1
         selectedID = matches[(index + offset + matches.count) % matches.count].id
     }
@@ -101,7 +114,7 @@ extension TerminalSidebarModel {
                 let directory = surface.pwd.flatMap { $0.isEmpty ? nil : $0 }
                 return .init(
                     id: surface.id,
-                    title: surface.title.isEmpty ? tool?.rawValue ?? "终端" : surface.title,
+                    title: surface.title.isEmpty ? tool?.rawValue ?? "" : surface.title,
                     location: .init(tab: tabIndex + 1, split: tree.isSplit ? index + 1 : nil),
                     project: project?.name,
                     group: project?.group(session.groupID)?.name,

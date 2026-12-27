@@ -7,9 +7,13 @@ enum TerminalInterfaceTheme: String, CaseIterable {
     case liquidGlass
 
     var title: String {
+        InterfaceLanguage.resources.localizedString(forKey: titleKey, value: nil, table: nil)
+    }
+
+    var titleKey: String {
         switch self {
-        case .classic: return "经典"
-        case .liquidGlass: return "液态玻璃"
+        case .classic: return "Classic"
+        case .liquidGlass: return "Liquid Glass"
         }
     }
 
@@ -46,15 +50,16 @@ final class TerminalThemeStore: NSObject, ObservableObject, NSMenuItemValidation
 
     func installMenu(after anchor: NSMenuItem?) {
         guard let anchor, let menu = anchor.menu else { return }
-        let themes = NSMenu(title: "界面主题")
+        let themes = NSMenu(title: "Interface Theme")
         for theme in TerminalInterfaceTheme.allCases {
-            let item = themes.addItem(withTitle: theme.title, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+            let item = themes.addItem(withTitle: theme.titleKey, action: #selector(chooseTheme(_:)), keyEquivalent: "")
             item.representedObject = theme
             item.target = self
         }
         let index = menu.index(of: anchor) + 1
         let parent = menu.insertItem(withTitle: themes.title, action: nil, keyEquivalent: "", at: index)
         parent.submenu = themes
+        InterfaceLanguageMenu.shared.register(parent)
     }
 
     @objc private func chooseTheme(_ item: NSMenuItem) {

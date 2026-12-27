@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 class ServiceProvider: NSObject {
-    static private let errorNoString = NSString(string: "Could not load any text from the clipboard.")
+    private static var errorNoString: NSString { localized("Could not load any text from the clipboard.") as NSString }
 
     /// The target for an open operation
     private enum OpenTarget {

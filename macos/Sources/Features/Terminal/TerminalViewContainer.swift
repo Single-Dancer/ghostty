@@ -52,7 +52,7 @@ class TerminalViewContainer: NSView {
     }
 
     init<Root: View>(@ViewBuilder rootView: () -> Root) {
-        self.terminalView = NSHostingView(rootView: rootView())
+        self.terminalView = NSHostingView(rootView: rootView().interfaceLanguage())
         super.init(frame: .zero)
         setup()
     }

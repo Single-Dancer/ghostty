@@ -62,6 +62,7 @@ struct SecureInputOverlay: View {
                         or at all times if `Ghostty > Secure Keyboard Entry` is active.
                         """)
                         .padding(.all)
+                        .interfaceLanguage()
                     }
                     .padding(.top, 10)
                     .padding(.trailing, 10)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ChildExitedMessageBar: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let msg: Ghostty.ChildExitedMessage
     @State private var isHovered: Bool = false
 

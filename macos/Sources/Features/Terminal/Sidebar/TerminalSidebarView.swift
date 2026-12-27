@@ -8,7 +8,7 @@ struct TerminalSidebarView: View {
             VStack(spacing: 0) {
                 if let previous = model.returnTarget {
                     Button { model.returnToSession(previous) } label: {
-                        Label("返回上一会话", systemImage: "arrow.uturn.backward")
+                        Label("Return to Previous Session", systemImage: "arrow.uturn.backward")
                             .font(.system(size: 12, weight: .medium))
                             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                             .padding(.horizontal, 14)
@@ -41,15 +41,19 @@ struct TerminalSidebarView: View {
             .foregroundStyle(model.foreground)
             .sheet(item: $model.newSessionRequest) { request in
                 WorkspaceNewSessionView(model: model, request: request)
+                    .interfaceLanguage()
             }
             .sheet(item: $model.groupRequest) { request in
                 WorkspaceGroupEditor(model: model, request: request)
+                    .interfaceLanguage()
             }
             .sheet(item: $model.historyProject) { project in
                 WorkspaceConversationView(model: model, initialProject: project)
+                    .interfaceLanguage()
             }
             .sheet(isPresented: $model.showsAgentOverview, onDismiss: restoreOverviewFocus) {
                 WorkspaceOverviewView(model: model)
+                    .interfaceLanguage()
             }
         }
     }
@@ -92,7 +96,7 @@ struct TerminalSidebarView: View {
             .contextMenu {
                 Button("New Tab") { model.current.window?.terminalController?.newTab(nil) }
                 Divider()
-                Button("项目工作区") { model.current.window?.terminalController?.showProjectWorkspace(nil) }
+                Button("Project Workspace") { model.current.window?.terminalController?.showProjectWorkspace(nil) }
                 Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
             }
         }
@@ -136,6 +140,7 @@ struct GlassSidebarSelection: View {
 }
 
 private struct SidebarTabRow: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var tab: TerminalSidebarTab
     let model: TerminalSidebarModel
     let pending: [Ghostty.SurfaceView]
@@ -144,7 +149,7 @@ private struct SidebarTabRow: View {
     @State private var hovered = false
 
     private var title: String {
-        tab.title.isEmpty ? tab.directory ?? "Terminal" : tab.title
+        tab.title.isEmpty ? tab.directory ?? localized("Terminal") : tab.title
     }
 
     var body: some View {
@@ -198,6 +203,7 @@ private struct SidebarTabRow: View {
 }
 
 struct SidebarResourceBar: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @StateObject private var monitor = TerminalResourceMonitor.shared()
     var expanded = false
 
@@ -208,12 +214,12 @@ struct SidebarResourceBar: View {
 
     static func readings(cpu: Int?, memory: UInt64?, disk: UInt64?, expanded: Bool = false) -> some View {
         HStack(spacing: 0) {
-            reading("cpu", value: cpu.map { "\($0)%" } ?? "—", label: "CPU usage", expanded: expanded)
+            reading("cpu", value: cpu.map { "\($0)%" } ?? "—", label: localized("CPU usage"), expanded: expanded)
                 .layoutPriority(1)
             Spacer(minLength: 3)
-            reading("memorychip", value: capacity(memory, expanded: expanded), label: "Memory used", expanded: expanded)
+            reading("memorychip", value: capacity(memory, expanded: expanded), label: localized("Memory used"), expanded: expanded)
             Spacer(minLength: 3)
-            reading("internaldrive", value: capacity(disk, expanded: expanded), label: "Disk available", expanded: expanded)
+            reading("internaldrive", value: capacity(disk, expanded: expanded), label: localized("Disk available"), expanded: expanded)
         }
         .font(.system(size: 11, weight: .medium))
         .monospacedDigit()

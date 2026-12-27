@@ -12,6 +12,7 @@ extension TerminalWindow {
 }
 
 struct TerminalDisplayOptions: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     static let accessoryWidth: CGFloat = 40
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var store: TerminalThemeStore
@@ -26,25 +27,25 @@ struct TerminalDisplayOptions: View {
         .buttonStyle(.plain)
         .focusable(false)
         .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
-        .help("显示选项（\(currentOptions)）")
-        .accessibilityLabel("显示选项")
+        .help(localized("Display Options (\(currentOptions))"))
+        .accessibilityLabel("Display Options")
         .accessibilityValue(currentOptions)
         .popover(isPresented: isPresented, arrowEdge: .top) {
             VStack(spacing: 12) {
-                option("模式", selection: sidebarMode) {
-                    Text("轻量模式").tag(TerminalSidebarMode.light)
-                    Text("正常模式").tag(TerminalSidebarMode.workspace)
+                option("Mode", selection: sidebarMode) {
+                    Text("Compact").tag(TerminalSidebarMode.light)
+                    Text("Standard").tag(TerminalSidebarMode.workspace)
                 }
-                .help("轻量模式按标签页显示，正常模式按项目组织会话")
+                .help("Compact mode shows tabs. Standard mode groups sessions by project.")
                 if model.mode == .light {
-                    option("标签位置", selection: tabPosition) {
-                        Text("左侧列表").tag(TerminalTabPosition.left)
-                        Text("顶部标签").tag(TerminalTabPosition.top)
+                    option("Tabs", selection: tabPosition) {
+                        Text("Left Sidebar").tag(TerminalTabPosition.left)
+                        Text("Top Bar").tag(TerminalTabPosition.top)
                     }
-                    .help("在左侧显示标签列表，或使用顶部原生标签栏")
+                    .help("Show a list of tabs on the left or use the native tab bar at the top.")
                 }
                 if store.supportsLiquidGlass {
-                    option("主题", selection: theme) {
+                    option("Theme", selection: theme) {
                         ForEach(TerminalInterfaceTheme.allCases, id: \.self) { theme in
                             Text(verbatim: theme.title).tag(theme)
                         }
@@ -52,9 +53,12 @@ struct TerminalDisplayOptions: View {
                 }
             }
             .pickerStyle(.segmented)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(16)
             .onExitCommand { isPresented.wrappedValue = false }
+            .interfaceLanguage()
         }
+        .interfaceLanguage()
         .frame(width: Self.accessoryWidth, height: titleHeight, alignment: .leading)
     }
 
@@ -66,7 +70,7 @@ struct TerminalDisplayOptions: View {
     ) -> some View {
         HStack(spacing: 10) {
             Text(title).frame(width: 54, alignment: .trailing).accessibilityHidden(true)
-            Picker(title, selection: selection, content: content).labelsHidden().frame(width: 156)
+            Picker(title, selection: selection, content: content).labelsHidden().frame(minWidth: 156, maxWidth: .infinity)
         }
     }
 
@@ -76,8 +80,8 @@ struct TerminalDisplayOptions: View {
     }
 
     private var currentOptions: String {
-        let mode = model.mode == .light ? "轻量模式，标签位于\(model.lightTabPosition.title)" : "正常模式"
-        return store.supportsLiquidGlass ? "\(mode)，\(store.selection.title)" : mode
+        let mode = model.mode == .light ? localized("Compact mode, tabs at the \(model.lightTabPosition.title)") : localized("Standard")
+        return store.supportsLiquidGlass ? localized("\(mode), \(store.selection.title)") : mode
     }
 
     private var isPresented: Binding<Bool> {

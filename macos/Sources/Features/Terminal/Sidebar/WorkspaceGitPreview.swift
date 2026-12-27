@@ -7,7 +7,7 @@ import CoreServices
 @MainActor
 final class WorkspaceGitPreview: ObservableObject {
     enum Detail {
-        case loading, diff(WorkspaceDiff), image(Data?, Data?), binary(Int, Int), large(Int, Int), indexChanged, failed(String)
+        case loading, diff(WorkspaceDiff), image(Data?, Data?), binary(Int, Int), large(Int, Int), indexChanged, failed(Error)
     }
 
     enum Focus { case files, search, code }
@@ -18,7 +18,7 @@ final class WorkspaceGitPreview: ObservableObject {
     @Published private(set) var snapshot: GitChangeSnapshot?
     @Published private(set) var isLinked = false
     @Published private(set) var loading = false
-    @Published private(set) var failure: String?
+    @Published private var scanError: Error?
     @Published private(set) var stale = false
     @Published private(set) var watchFailed = false
     @Published private(set) var selected: GitChangeFile?
@@ -36,8 +36,16 @@ final class WorkspaceGitPreview: ObservableObject {
         get { search ?? "" }
         set { if search != nil { search = newValue } }
     }
+    var failure: String? {
+        guard let scanError else { return nil }
+        if case WorkspaceGitError.git(let message) = scanError,
+           message.hasPrefix("fatal: not a git repository (or any ") {
+            return localized("The current directory is not in a Git worktree.")
+        }
+        return scanError.localizedDescription
+    }
     var canFind: Bool {
-        guard !loading, failure == nil, case .diff(let diff) = detail else { return false }
+        guard !loading, scanError == nil, case .diff(let diff) = detail else { return false }
         return diff.hunkCount > 0
     }
     var canCompare: Bool { text != nil }
@@ -46,7 +54,7 @@ final class WorkspaceGitPreview: ObservableObject {
         let before = text.old.unicodeScalars.first == "\u{feff}"
         let after = text.new.unicodeScalars.first == "\u{feff}"
         guard before != after else { return nil }
-        return after ? "已添加 UTF-8 BOM" : "已移除 UTF-8 BOM"
+        return after ? localized("Added UTF-8 BOM") : localized("Removed UTF-8 BOM")
     }
     @Published var filter = "" {
         didSet { applyFilter() }
@@ -83,7 +91,7 @@ final class WorkspaceGitPreview: ObservableObject {
         watchFailed = false
         if focus == .search { focus = .code }
         search = nil
-        failure = nil
+        scanError = nil
         let location = identity == nil ? directory : root ?? directory
         scan = Task { [weak self, identity] in
             do {
@@ -105,12 +113,7 @@ final class WorkspaceGitPreview: ObservableObject {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 loading = false
-                if case WorkspaceGitError.git(let message) = error,
-                   message.hasPrefix("fatal: not a git repository (or any ") {
-                    failure = "当前目录不在 Git 工作树中。"
-                } else {
-                    failure = error.localizedDescription
-                }
+                scanError = error
             }
         }
     }
@@ -163,7 +166,7 @@ final class WorkspaceGitPreview: ObservableObject {
     }
 
     func select(_ file: GitChangeFile, expanded: Bool = false) {
-        guard let snapshot, let identity, !loading, failure == nil else { return }
+        guard let snapshot, let identity, !loading, scanError == nil else { return }
         read?.cancel()
         if focus == .search { focus = .code }
         search = nil
@@ -187,7 +190,7 @@ final class WorkspaceGitPreview: ObservableObject {
                 stale = true
                 detail = .indexChanged
             } catch {
-                if !Task.isCancelled { self?.detail = .failed(error.localizedDescription) }
+                if !Task.isCancelled { self?.detail = .failed(error) }
             }
         }
     }
@@ -216,7 +219,7 @@ final class WorkspaceGitPreview: ObservableObject {
                 detail = .diff(result)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.detail = .failed(error.localizedDescription)
+                self?.detail = .failed(error)
             }
             guard let self, !canFind, search != nil else { return }
             search = nil

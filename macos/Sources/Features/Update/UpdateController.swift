@@ -73,13 +73,13 @@ class UpdateController {
             let alert = NSAlert()
             alert.alertStyle = .informational
             let accessoryView = NSHostingView(
-                rootView: InstallingAccessoryView(installing: installing)
+                rootView: InstallingAccessoryView(installing: installing).interfaceLanguage()
                     .frame(width: 228, alignment: .leading)
             )
             accessoryView.frame = .init(origin: .zero, size: accessoryView.fittingSize)
             alert.accessoryView = accessoryView
-            alert.addButton(withTitle: "Restart Now")
-            alert.addButton(withTitle: "Restart Later")
+            alert.addButton(withTitle: localized("Restart Now"))
+            alert.addButton(withTitle: localized("Restart Later"))
                 .keyEquivalent = .init([KeyboardShortcut(.escape).key.character])
             switch alert.runModal() {
             case .alertFirstButtonReturn:

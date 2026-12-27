@@ -15,6 +15,7 @@ struct WorkspaceSessionSwitcherPresenter: ViewModifier {
                 destination = target
                 model.sessionSwitcher = nil
             }
+            .interfaceLanguage()
         }
     }
 
@@ -45,14 +46,15 @@ extension TerminalSidebarModel {
                 return
             }
         }
-        let alert = NSAlert()
-        alert.messageText = "该会话已关闭或移出当前窗口"
-        alert.informativeText = "请重新打开快速切换，选择其他会话。"
-        alert.beginSheetModal(for: window)
+        LocalizedAlert(
+            message: localized("This session was closed or moved out of this window"),
+            detail: localized("Open Quick Switch again to choose another session.")
+        ).beginSheetModal(for: window)
     }
 }
 
 private struct WorkspaceSessionSwitcher: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @State var search: WorkspaceSessionSearch
     let usesGlass: Bool
     let windowWidth: CGFloat?
@@ -89,10 +91,10 @@ private struct WorkspaceSessionSwitcher: View {
                 .frame(height: CGFloat(max(2, min(search.entries.count, 7))) * 52 + 14)
             Divider()
             HStack(spacing: 16) {
-                Label("选择", systemImage: "arrow.up.arrow.down")
-                Label("切换", systemImage: "return")
+                Label("Select", systemImage: "arrow.up.arrow.down")
+                Label("Switch", systemImage: "return")
                 Spacer()
-                Button("取消  esc") { finish(nil) }
+                Button("Cancel  esc") { finish(nil) }
                     .buttonStyle(.plain)
                     .focusable(false)
             }
@@ -102,11 +104,12 @@ private struct WorkspaceSessionSwitcher: View {
             .frame(height: 34)
         }
         .frame(width: sheetWidth)
+        .onReceive(language.didChange) { search.refreshLanguage() }
     }
 
     @ViewBuilder private var results: some View {
         if search.matches.isEmpty {
-            Text("没有匹配的会话").foregroundStyle(.secondary)
+            Text("No matching sessions").foregroundStyle(.secondary)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -144,7 +147,7 @@ private struct WorkspaceSessionSwitcher: View {
                 .truncationMode(.middle)
                 Spacer(minLength: 8)
                 if entry.id == search.current {
-                    Image(systemName: "checkmark").accessibilityLabel("当前会话")
+                    Image(systemName: "checkmark").accessibilityLabel("Current Session")
                 }
                 Text(verbatim: position).font(.caption).foregroundStyle(.secondary).fixedSize()
             }
@@ -160,13 +163,14 @@ private struct WorkspaceSessionSwitcher: View {
         .focusable(false)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovering in hovered = hovering ? entry.id : nil }
-        .help(entry.directory ?? entry.worktreeDirectory.map { "工作树 · \($0)" } ?? entry.displayTitle)
+        .help(entry.directory ?? entry.worktreeDirectory.map { localized("Worktree · \($0)") } ?? entry.displayTitle)
     }
 }
 
 /// Handle commands after input method processing, without registering arrow
 /// or Return shortcuts that would also fire while choosing Chinese candidates.
 private struct SessionSearchField: NSViewRepresentable {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let filter: (String) -> Void
     let move: (WorkspaceSessionSearch.Direction) -> Void
     let submit: () -> Void
@@ -176,8 +180,6 @@ private struct SessionSearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
-        field.placeholderString = "搜索会话、项目、任务组或目录"
-        field.setAccessibilityLabel("快速切换会话")
         field.isBezeled = false
         field.focusRingType = .none
         field.drawsBackground = false
@@ -190,6 +192,8 @@ private struct SessionSearchField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
+        field.placeholderString = localized("Search sessions, projects, groups, or directories")
+        field.setAccessibilityLabel(localized("Quick Switch Session"))
         context.coordinator.actions = self
     }
 

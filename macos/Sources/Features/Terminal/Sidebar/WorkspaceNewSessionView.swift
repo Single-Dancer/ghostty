@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceNewSessionView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     @ObservedObject private var catalog = WorkspaceCatalog.shared
@@ -9,10 +10,10 @@ struct WorkspaceNewSessionView: View {
     @State private var name = ""
     @State private var location = WorkspaceLaunchDirectory()
     @State private var splitRight = false
-    @State private var failure: String?
+    @State private var failure: Error?
     @State private var groupID: UUID?
     @State private var repository: WorkspaceRepository?
-    @State private var gitFailure: String?
+    @State private var gitFailure: WorktreeFailure?
     @State private var separate = false
     @State private var branch = ""
     @State private var creating = false
@@ -29,15 +30,15 @@ struct WorkspaceNewSessionView: View {
     }
 
     private var action: String {
-        if creating { return "正在创建…" }
-        if created != nil { return "重试启动" }
-        return separate ? "创建工作树并启动" : "创建会话"
+        if creating { return localized("Creating…") }
+        if created != nil { return localized("Retry Launch") }
+        return separate ? localized("Create Worktree and Start") : localized("Create Session")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
-                Text("新建会话").font(.title2.weight(.semibold))
+                Text("New Session").font(.title2.weight(.semibold))
                 Label(project.name, systemImage: "folder")
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -45,8 +46,8 @@ struct WorkspaceNewSessionView: View {
             }
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 14) {
                 GridRow {
-                    Text("类型")
-                    Picker("类型", selection: $tool) {
+                    Text("Type")
+                    Picker("Type", selection: $tool) {
                         ForEach(WorkspaceAgent.allCases, id: \.self) { agent in
                             Text(verbatim: agent.rawValue).tag(Optional(agent))
                         }
@@ -56,34 +57,34 @@ struct WorkspaceNewSessionView: View {
                     .pickerStyle(.segmented)
                 }
                 GridRow {
-                    Text("名称")
-                    TextField("可选，留空时使用终端标题", text: $name)
-                        .accessibilityLabel("会话名称")
+                    Text("Name")
+                    TextField("Optional, defaults to the terminal title", text: $name)
+                        .accessibilityLabel("Session Name")
                 }
                 if !groups.isEmpty || groupID != nil {
                     GridRow {
-                        Text("任务组")
-                        Picker("任务组", selection: $groupID) {
-                            Text("不分组").tag(UUID?.none)
+                        Text("Task Group")
+                        Picker("Task Group", selection: $groupID) {
+                            Text("No Group").tag(UUID?.none)
                             ForEach(groups) { group in Text(verbatim: group.name).tag(Optional(group.id)) }
                             if let groupID, !groups.contains(where: { $0.id == groupID }) {
-                                Text("已解散，请重新选择").tag(Optional(groupID)).disabled(true)
+                                Text("Group removed. Choose another.").tag(Optional(groupID)).disabled(true)
                             }
                         }
                         .labelsHidden()
                     }
                 }
                 GridRow {
-                    Text("位置")
-                    Picker("打开位置", selection: $splitRight) {
-                        Text("新标签").tag(false)
-                        Text("右侧分屏").tag(true)
+                    Text("Position")
+                    Picker("Open In", selection: $splitRight) {
+                        Text("New Tab").tag(false)
+                        Text("Split Right").tag(true)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
                 }
                 GridRow {
-                    Text("目录")
+                    Text("Directory")
                     Button(action: chooseDirectory) {
                         HStack {
                             Image(systemName: "folder")
@@ -93,14 +94,14 @@ struct WorkspaceNewSessionView: View {
                             Image(systemName: "chevron.up.chevron.down").font(.caption)
                         }
                     }
-                    .help(created == nil ? "选择项目目录或子目录" : "在已创建的工作树内选择启动目录")
+                    .help(created == nil ? localized("Select the project directory or a subdirectory") : localized("Select a starting directory in the new worktree"))
                 }
                 if let repository {
                     GridRow {
-                        Text("工作区")
-                        Picker("工作区", selection: $separate) {
-                            Text("共用目录").tag(false)
-                            Text("新建 Git 工作树").tag(true)
+                        Text("Workspace")
+                        Picker("Workspace", selection: $separate) {
+                            Text("Shared Directory").tag(false)
+                            Text("New Git Worktree").tag(true)
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
@@ -108,9 +109,9 @@ struct WorkspaceNewSessionView: View {
                     }
                     if separate {
                         GridRow {
-                            Text("新分支")
-                            TextField("例如 feature/search", text: $branch)
-                                .accessibilityLabel("新分支")
+                            Text("New Branch")
+                            TextField("For example, feature/search", text: $branch)
+                                .accessibilityLabel("New Branch")
                                 .disabled(created != nil)
                         }
                         WorkspaceWorktreePreview(repository: repository, branch: branch, directory: location.directory,
@@ -119,20 +120,20 @@ struct WorkspaceNewSessionView: View {
                 }
             }
             if let gitFailure {
-                Text(verbatim: gitFailure).font(.callout).foregroundStyle(.secondary)
+                Text(verbatim: gitFailure.localizedDescription).font(.callout).foregroundStyle(.secondary)
                 if separate {
-                    Button("改用共用目录") { separate = false }
+                    Button("Use Shared Directory") { separate = false }
                 }
             }
             if let failure {
-                Text(verbatim: failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: failure.localizedDescription).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else if tool == .codex {
-                Text("首次在 Codex 的 /hooks 中信任事件钩子后，侧栏才会显示状态。")
+                Text("In Codex, use /hooks to trust event hooks and show sidebar status.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button(created == nil ? "取消" : "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(created == nil ? localized("Cancel") : localized("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(action, action: create).keyboardShortcut(.defaultAction)
                     .disabled(separate && (branch.isEmpty || repository == nil))
             }
@@ -147,13 +148,26 @@ struct WorkspaceNewSessionView: View {
         .onChange(of: separate) { _ in failure = nil }
     }
 
+    private enum WorktreeFailure: LocalizedError {
+        case missingRepository, inspection(Error), repositoryChanged, missingDirectory
+
+        var errorDescription: String? {
+            switch self {
+            case .missingRepository: return localized("This directory is no longer a Git repository.")
+            case .inspection(let error): return localized("Cannot create a worktree. \(error.localizedDescription)")
+            case .repositoryChanged: return localized("The repository changed. Check the new base commit and directory before creating the worktree.")
+            case .missingDirectory: return localized("The selected directory is missing or inaccessible. Choose another directory in the new worktree.")
+            }
+        }
+    }
+
     private func inspectRepository() async {
         do {
             repository = try await WorkspaceRepository.inspect(project.sessionDirectory(nil, in: catalog))
-            gitFailure = separate && repository == nil ? "此目录已不是 Git 仓库。" : nil
+            gitFailure = separate && repository == nil ? .missingRepository : nil
         } catch {
             repository = nil
-            gitFailure = "无法新建工作树。\(error.localizedDescription)"
+            gitFailure = .inspection(error)
         }
     }
 
@@ -162,14 +176,14 @@ struct WorkspaceNewSessionView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.directoryURL = created?.directory ?? location.directory ?? project.directory
-        if created != nil { panel.message = "请在已创建的工作树内选择启动目录。" }
-        panel.prompt = "选择目录"
+        if created != nil { panel.message = localized("Select a starting directory in the new worktree.") }
+        panel.prompt = localized("Choose Directory")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try location.select(url, in: project, catalog: catalog)
             failure = nil
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 
@@ -198,22 +212,23 @@ struct WorkspaceNewSessionView: View {
                 in: project, agent: tool, name: name, directory: destination, splitRight: splitRight,
                 groupID: groupID, worktree: created
             ) != nil else {
-                failure = "无法在当前窗口新建标签。"
+                failure = WorkspaceLaunchError.cannotCreateTab
                 return
             }
             dismiss()
         } catch WorkspaceGitError.repositoryChanged {
             await inspectRepository()
-            failure = repository == nil ? nil : "仓库已更换，请核对新的基准提交和目录后再创建。"
+            failure = repository == nil ? nil : WorktreeFailure.repositoryChanged
         } catch WorkspaceCatalog.DirectoryError.unavailable where created != nil {
-            failure = "所选目录未检出或不可访问，请在新工作树内重新选择目录。"
+            failure = WorktreeFailure.missingDirectory
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 }
 
 private struct WorkspaceWorktreePreview: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let repository: WorkspaceRepository
     let branch: String
     let directory: URL?
@@ -225,7 +240,7 @@ private struct WorkspaceWorktreePreview: View {
         let relative = directory?.pathComponents.dropFirst(repository.directory.pathComponents.count)
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label("基准提交", systemImage: "arrow.triangle.branch")
+                Label("Base Commit", systemImage: "arrow.triangle.branch")
                 Text(verbatim: base).lineLimit(1).truncationMode(.middle)
                 Text(verbatim: String(repository.commit.prefix(10))).monospaced().help(repository.commit)
             }
@@ -233,10 +248,10 @@ private struct WorkspaceWorktreePreview: View {
                 Text(verbatim: target.path).font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 if let relative, !relative.isEmpty {
-                    Text(verbatim: "启动子目录　\(relative.joined(separator: "/"))").lineLimit(2)
+                    Text(verbatim: localized("Start in subdirectory  \(relative.joined(separator: "/"))")).lineLimit(2)
                 }
             }
-            Text(created ? "工作树已创建，关闭面板将保留目录和分支。" : "新工作树不包含未提交的改动，关闭会话后会保留。")
+            Text(created ? localized("The worktree is ready. Closing this panel keeps its directory and branch.") : localized("The new worktree excludes uncommitted changes and will remain after the session ends."))
                 .foregroundStyle(.secondary)
         }
         .font(.callout)

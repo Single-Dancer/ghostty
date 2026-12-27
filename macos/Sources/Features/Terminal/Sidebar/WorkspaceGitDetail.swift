@@ -5,15 +5,16 @@ extension GitChangeFile {
         guard let oldMode, let newMode, oldMode != newMode else { return nil }
         let title: String
         switch (oldMode, newMode) {
-        case ("100644", "100755"): title = "已添加执行权限"
-        case ("100755", "100644"): title = "已移除执行权限"
-        default: title = "文件模式已变更"
+        case ("100644", "100755"): title = localized("Added execute permission")
+        case ("100755", "100644"): title = localized("Removed execute permission")
+        default: title = localized("File mode changed")
         }
         return (title, "\(oldMode) → \(newMode)")
     }
 }
 
 struct WorkspaceGitDetail: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var review: WorkspaceGitPreview
     let file: GitChangeFile
     let split: Bool
@@ -21,10 +22,10 @@ struct WorkspaceGitDetail: View {
 
     private var labels: (old: String, new: String) {
         switch file.group {
-        case .unstaged: return ("暂存区", "工作目录")
-        case .staged: return ("HEAD", "暂存区")
-        case .untracked: return ("空", "工作目录")
-        case .conflict: return ("我方版本", "工作目录（冲突）")
+        case .unstaged: return (localized("Index"), localized("Working Directory"))
+        case .staged: return ("HEAD", localized("Index"))
+        case .untracked: return (localized("Empty"), localized("Working Directory"))
+        case .conflict: return (localized("Ours"), localized("Working Directory (Conflict)"))
         }
     }
 
@@ -47,12 +48,12 @@ struct WorkspaceGitDetail: View {
         case .loading:
             ProgressView().controlSize(.small)
         case .indexChanged:
-            GitPreviewMessage(icon: "arrow.clockwise", title: "文件状态已变更", detail: "刷新后可查看最新的差异。") {
-                Button("刷新变更") { review.refresh() }
+            GitPreviewMessage(icon: "arrow.clockwise", title: localized("File status changed"), detail: localized("Refresh to view the latest differences.")) {
+                Button("Refresh Changes") { review.refresh() }
             }
-        case .failed(let message):
-            GitPreviewMessage(icon: "exclamationmark.triangle", title: "无法预览文件", detail: message) {
-                Button("重试") { review.select(file) }
+        case .failed(let error):
+            GitPreviewMessage(icon: "exclamationmark.triangle", title: localized("Cannot preview file"), detail: error.localizedDescription) {
+                Button("Retry") { review.select(file) }
             }
         case .diff(let diff):
             VStack(spacing: 0) {
@@ -60,7 +61,7 @@ struct WorkspaceGitDetail: View {
                     notice(change, icon: "doc.text")
                 }
                 if diff.usedLineFallback {
-                    notice("行内差异过于复杂，已按行显示", icon: "info.circle")
+                    notice(localized("Inline differences are too complex. Showing line differences."), icon: "info.circle")
                 }
                 if split {
                     HStack(spacing: WorkspaceDiffView.columnGap) {
@@ -69,7 +70,7 @@ struct WorkspaceGitDetail: View {
                     }
                 }
                 if diff.hunkCount == 0 {
-                    GitPreviewMessage(icon: "equal", title: review.ignoringWhitespace ? "忽略空白后没有差异" : "没有文本差异")
+                    GitPreviewMessage(icon: "equal", title: review.ignoringWhitespace ? localized("No differences after ignoring whitespace") : localized("No text differences"))
                 } else {
                     WorkspaceDiffView(
                         diff: diff, split: split, filename: file.path, navigation: review.navigation,
@@ -79,10 +80,10 @@ struct WorkspaceGitDetail: View {
                 }
             }
         case .binary(let old, let new):
-            GitPreviewMessage(icon: "doc", title: "二进制文件", detail: sizes(old, new))
+            GitPreviewMessage(icon: "doc", title: localized("Binary file"), detail: sizes(old, new))
         case .large(let old, let new):
-            GitPreviewMessage(icon: "doc", title: "文件较大", detail: sizes(old, new)) {
-                Button("继续加载") { review.select(file, expanded: true) }
+            GitPreviewMessage(icon: "doc", title: localized("Large file"), detail: sizes(old, new)) {
+                Button("Load Anyway") { review.select(file, expanded: true) }
             }
         case .image(let old, let new):
             HStack(spacing: 1) {
@@ -133,7 +134,7 @@ private struct GitPreviewImage: View {
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
                     .padding(12)
             } else if failed {
-                Text("无法解码图片")
+                Text("Cannot decode image")
             } else {
                 ProgressView()
             }

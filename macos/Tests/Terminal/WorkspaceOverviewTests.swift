@@ -71,7 +71,7 @@ struct WorkspaceOverviewTests {
         controller.titleOverride = "original"
         controller.hidesOverviewTitle = true
         controller.titleOverride = "updated"
-        #expect(parent.title == "全部 Agent")
+        #expect(parent.title == localized("All Agents"))
         controller.hidesOverviewTitle = false
         #expect(parent.title == "updated")
         controller.sidebar.showsAgentOverview = false

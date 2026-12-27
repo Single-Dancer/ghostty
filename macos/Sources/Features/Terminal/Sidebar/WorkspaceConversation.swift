@@ -35,12 +35,13 @@ struct WorkspaceConversation: Codable, Equatable, Identifiable {
 }
 
 struct WorkspaceConversationView: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     let initialProject: WorkspaceProject
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @ObservedObject private var registry = WorkspaceConversationRegistry.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var failure: String?
+    @State private var failure: Error?
     @State private var relocating = false
     @State private var relocatedRoot: URL?
     @State private var retry: (item: WorkspaceConversation, resume: Bool, root: URL)?
@@ -51,12 +52,12 @@ struct WorkspaceConversationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("最近对话").font(.title2.weight(.semibold))
+                Text("Recent Conversations").font(.title2.weight(.semibold))
                 if let project {
                     Text(verbatim: project.name).lineLimit(1).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let project, project.directory != confirmedRoot {
                 Text(WorkspaceLaunchError.directoryChanged.localizedDescription).foregroundStyle(.red)
@@ -71,10 +72,10 @@ struct WorkspaceConversationView: View {
                 }
                 .frame(height: min(350, CGFloat(project.conversations?.count ?? 0) * 66 + 2))
             } else {
-                Text("项目已移除，无法继续对话。")
+                Text("The project has been removed. This conversation cannot be resumed.")
             }
             if let failure {
-                Text(verbatim: failure).foregroundStyle(.red).lineLimit(3).truncationMode(.middle)
+                Text(verbatim: failure.localizedDescription).foregroundStyle(.red).lineLimit(3).truncationMode(.middle)
                 if let retry, let project, project.directory == retry.root {
                     if let tree = retry.item.worktree {
                         let path = tree.directory.appendingPathComponent(retry.item.subdirectory).path
@@ -82,9 +83,9 @@ struct WorkspaceConversationView: View {
                             .help(path).textSelection(.enabled)
                     }
                     HStack {
-                        Button("重试") { open(retry.item, in: project, resume: retry.resume) }
+                        Button("Retry") { open(retry.item, in: project, resume: retry.resume) }
                         if retry.item.worktree?.hasRecordedIdentity != false {
-                            Button("重新定位…") { relocate(retry.item, in: project, resume: retry.resume) }
+                            Button("Locate…") { relocate(retry.item, in: project, resume: retry.resume) }
                         }
                     }
                 }
@@ -114,7 +115,6 @@ struct WorkspaceConversationView: View {
                         Label(tree.directory.lastPathComponent, systemImage: "arrow.triangle.branch")
                     }
                     Text(item.updated, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-                        .environment(\.locale, Locale(identifier: "zh_CN"))
                     Text(verbatim: String(item.sessionID.uuidString.suffix(8))).monospaced()
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -124,23 +124,23 @@ struct WorkspaceConversationView: View {
             Spacer(minLength: 0)
             switch item.action {
             case .visit:
-                Button("前往会话") { visit(item) }
+                Button("Go to Session") { visit(item) }
             case .resume:
-                Button("继续对话") { open(item, in: project) }
+                Button("Resume") { open(item, in: project) }
             case .wait:
-                Text("请撤销关闭或稍后继续").font(.caption).foregroundStyle(.secondary)
+                Text("Undo close or resume later").font(.caption).foregroundStyle(.secondary)
             case .starting:
-                Text("正在启动…").font(.caption).foregroundStyle(.secondary)
+                Text("Starting…").font(.caption).foregroundStyle(.secondary)
             }
             Menu {
-                Button("在原目录新建") { open(item, in: project, resume: false) }
+                Button("New in Original Directory") { open(item, in: project, resume: false) }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("更多对话操作")
+            .accessibilityLabel("More Conversation Actions")
         }
         .frame(height: 64)
         .help("\(item.worktree?.directory.path ?? location) · \(item.sessionID.uuidString)")
@@ -183,13 +183,13 @@ struct WorkspaceConversationView: View {
                 resumeID: resume ? item.sessionID : nil, groupID: project.group(item.groupID)?.id,
                 worktree: item.worktree
             ) != nil else {
-                failure = "无法在当前窗口新建标签。"
+                failure = WorkspaceLaunchError.cannotCreateTab
                 retry = nil
                 return
             }
             dismiss()
         } catch {
-            failure = error.localizedDescription
+            failure = error
             retry = (item, resume, project.directory)
         }
     }
@@ -202,14 +202,14 @@ struct WorkspaceConversationView: View {
         if !missingRoot, let tree = item.worktree {
             panel.directoryURL = (try? tree.validate(for: project.directory)) != nil
                 ? tree.directory : project.directory.deletingLastPathComponent()
-            panel.message = "选择移动后的工作树根目录以保留原子目录，或选择树内新的启动目录。"
+            panel.message = localized("Select the relocated worktree root to keep the original subdirectory, or choose a new starting directory in the worktree.")
         } else if !missingRoot {
             panel.directoryURL = project.directory
         }
-        panel.prompt = missingRoot ? "重新定位项目" : "用于此对话"
+        panel.prompt = missingRoot ? localized("Locate Project") : localized("Use for Conversation")
         guard panel.runModal() == .OK, let location = panel.url else { return }
         guard self.project?.directory.path == project.directory.path else {
-            failure = WorkspaceLaunchError.directoryChanged.localizedDescription
+            failure = WorkspaceLaunchError.directoryChanged
             retry = nil
             return
         }
@@ -231,7 +231,7 @@ struct WorkspaceConversationView: View {
                 open(item, in: project, resume: resume, directory: location)
             }
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 
@@ -242,7 +242,7 @@ struct WorkspaceConversationView: View {
             let updated = try await catalog.relocateConversation(item, in: project, to: location)
             open(updated, in: project, resume: resume)
         } catch {
-            failure = error.localizedDescription
+            failure = error
         }
     }
 }

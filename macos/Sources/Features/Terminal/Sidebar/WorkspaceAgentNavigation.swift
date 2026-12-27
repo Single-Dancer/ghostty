@@ -56,6 +56,7 @@ struct WorkspaceAgentShortcuts: View {
 }
 
 struct WorkspaceAgentLink: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let sessions: [Ghostty.SurfaceView]
     var all = false
@@ -83,7 +84,7 @@ struct WorkspaceAgentLink: View {
                     Image(systemName: all ? "square.grid.2x2" : "bell")
                         .foregroundStyle(all ? model.foreground : Color.orange)
                         .frame(width: 16)
-                    Text(all ? "全部 Agent" : "待处理")
+                    Text(all ? localized("All Agents") : localized("Pending"))
                         .lineLimit(model.usesGlass ? 1 : nil)
                         .minimumScaleFactor(model.usesGlass ? 0.85 : 1)
                     Spacer()
@@ -106,8 +107,8 @@ struct WorkspaceAgentLink: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .accessibilityLabel(all ? "全部 Agent，\(sessions.count) 个" : "待处理，\(sessions.count) 个")
-        .help(all ? "此窗口中的 Agent 会话" : "定位到需要你处理的分屏")
+        .accessibilityLabel(all ? localized("All agents, \(sessions.count)") : localized("Pending, \(sessions.count)"))
+        .help(all ? localized("Agent sessions in this window") : localized("Go to a split that needs your attention"))
         .popover(isPresented: $showList, arrowEdge: .trailing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -126,11 +127,13 @@ struct WorkspaceAgentLink: View {
                 .padding(8)
             }
             .frame(width: 268, height: min(CGFloat(sessions.count) * 50 + 12, 362))
+            .interfaceLanguage()
         }
     }
 }
 
 private struct WorkspaceAgentListRow: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var surface: Ghostty.SurfaceView
     @ObservedObject var agent: WorkspaceAgentSession
     @State private var hovered = false
@@ -142,7 +145,7 @@ private struct WorkspaceAgentListRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: surface.title.isEmpty ? agent.tool.rawValue : surface.title)
                     .font(.system(size: 13, weight: .medium))
-                Text(verbatim: "\(project?.name ?? "未分组") · \(agent.tool.rawValue) · \(agent.status.phase.rawValue)")
+                Text(verbatim: "\(project?.name ?? localized("Ungrouped")) · \(agent.tool.rawValue) · \(agent.status.phase.title)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -164,7 +167,7 @@ struct WorkspaceAgentBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             if status.unread {
-                Circle().fill(Color.blue).frame(width: 6, height: 6).accessibilityLabel("新回复")
+                Circle().fill(Color.blue).frame(width: 6, height: 6).accessibilityLabel("New Reply")
             }
             if compact && (status.phase.needsResponse || status.phase == .running) {
                 Circle().fill(color).frame(width: 8, height: 8)

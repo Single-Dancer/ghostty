@@ -11,9 +11,9 @@ enum WorkspaceGroupError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .empty: return "请输入任务组名称。"
-        case .duplicate: return "项目中已有同名任务组，请换一个名称。"
-        case .changed: return "项目或任务组已变更，请重新选择。"
+        case .empty: return localized("Enter a task group name.")
+        case .duplicate: return localized("A task group with this name already exists in the project. Choose a different name.")
+        case .changed: return localized("The project or task group changed. Select it again.")
         }
     }
 }

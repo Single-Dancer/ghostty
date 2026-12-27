@@ -2,6 +2,7 @@ import SwiftUI
 
 /// A pill-shaped button that displays update status and provides access to update actions.
 struct UpdatePill: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     /// The update view model that provides the current state and information
     @ObservedObject var model: UpdateViewModel
 
@@ -19,6 +20,7 @@ struct UpdatePill: View {
             pillButton
                 .popover(isPresented: $showPopover, arrowEdge: .bottom) {
                     UpdatePopoverView(model: model)
+                        .interfaceLanguage()
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 .onChange(of: model.state) { newState in
