@@ -294,6 +294,7 @@ struct WorkspaceGitPreviewView: View {
 }
 
 struct WorkspaceGitPreviewLayout {
+    static let splitFilesWidth: CGFloat = 236
     let compact: Bool
     let filesWidth: CGFloat
     let contentWidth: CGFloat
@@ -301,7 +302,7 @@ struct WorkspaceGitPreviewLayout {
 
     init(width: CGFloat, detail: Bool, hideFiles: Bool) {
         compact = width < 680
-        filesWidth = compact ? (detail ? 0 : width) : (hideFiles ? 0 : 236)
+        filesWidth = compact ? (detail ? 0 : width) : (hideFiles ? 0 : Self.splitFilesWidth)
         contentWidth = width - filesWidth
     }
 }

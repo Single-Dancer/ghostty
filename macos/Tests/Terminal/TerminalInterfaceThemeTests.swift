@@ -141,9 +141,15 @@ struct TerminalInterfaceThemeTests {
         checkInset(sidebar.layoutWidth)
         sidebar.setMode(.workspace)
         checkInset(sidebar.layoutWidth)
+        sidebar.resize(to: 310)
+        checkInset(310)
         sidebar.updateWindowWidth(390)
-        checkInset(sidebar.layoutWidth)
+        checkInset(172)
+        sidebar.updateWindowWidth(900)
+        checkInset(310)
         store.select(.classic)
+        #expect(sidebar.layoutWidth == 310)
+        #expect(sidebar.contentWidth == 298)
         checkInset(0)
     }
 

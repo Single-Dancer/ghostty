@@ -183,6 +183,7 @@
 "Downloading: 100%" = "正在下载：100%";
 "Downloading…" = "正在下载…";
 "Drag to resize the left and right panes" = "拖动以调整左右窗格的大小";
+"Drag to resize the sidebar. Double-click to reset its width." = "拖动调整侧边栏宽度，双击恢复默认宽度。";
 "Drag to resize the top and bottom panes" = "拖动以调整上下窗格的大小";
 "Edit" = "编辑";
 "Edit Task Group" = "编辑任务组";
@@ -524,6 +525,7 @@
 "Show Terminal Output" = "显示终端输出";
 "Show a list of tabs on the left or use the native tab bar at the top." = "在左侧显示标签列表，或使用顶部原生标签栏";
 "Show/Hide All Terminals" = "显示或隐藏所有终端";
+"Sidebar width" = "侧边栏宽度";
 "Size:" = "大小：";
 "Skip" = "跳过";
 "Something went fatally wrong.\nCheck the logs and restart Ghostty." = "发生严重错误。\n请检查日志并重新启动 Ghostty。";

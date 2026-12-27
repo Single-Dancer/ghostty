@@ -78,7 +78,8 @@ class TerminalViewContainer: NSView {
         // @FocusedValue hasn't propagated), it returns a tiny default.
         // Fall back to initialContentSize in that case.
         guard var initialContentSize else { return hostingSize }
-        initialContentSize.width += sidebar?.layoutWidth ?? 0
+        // The initial window frame can still be narrower than the requested layout.
+        initialContentSize.width += sidebar?.preferredLayoutWidth ?? 0
         if hostingSize.width < initialContentSize.width || hostingSize.height < initialContentSize.height {
             return initialContentSize
         }
@@ -109,8 +110,7 @@ class TerminalViewContainer: NSView {
     }
 
     private var terminalGlassInset: CGFloat {
-        guard let sidebar, sidebar.usesGlass else { return 0 }
-        return sidebar.layoutWidth
+        sidebar?.glassColumnWidth ?? 0
     }
 
     /// Change the terminal's leading constraint before AppKit lays out the two panes.
@@ -136,7 +136,7 @@ class TerminalViewContainer: NSView {
             addSubview(backdrop, positioned: .below, relativeTo: terminalView)
             workspaceBackdrop = backdrop
         }
-        let width = sidebar.layoutWidth
+        let width = sidebar.glassColumnWidth
         let inset = windowThemeFrameView?.safeAreaInsets.top ?? 0
         backdrop.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height + inset)
         backdrop.update(sidebarWidth: width, titleHeight: inset, background: NSColor(sidebar.background),

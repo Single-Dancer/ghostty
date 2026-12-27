@@ -38,6 +38,11 @@ struct TerminalSidebarView: View {
             }
             .frame(width: model.contentWidth)
             .modifier(SidebarSurface(model: model))
+            .overlay(alignment: .trailing) {
+                TerminalSidebarDivider(model: model)
+            }
+            // The terminal's native view otherwise intercepts clicks on the dividing line.
+            .zIndex(1)
             .foregroundStyle(model.foreground)
             .sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
                 request.content(model: model).interfaceLanguage()

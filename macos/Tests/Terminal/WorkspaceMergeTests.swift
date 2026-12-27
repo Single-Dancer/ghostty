@@ -22,6 +22,48 @@ struct WorkspaceMergeTests {
         return controller
     }
 
+    @Test func sidebarWidthsFollowTabsAndPersistSeparatelyByMode() throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        let first = try makeTab(identifier: identifier, defaults: defaults)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults)
+        defer { second.window?.close() }
+        let parent = try #require(first.window)
+        let child = try #require(second.window)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        first.sidebar.resize(to: 222)
+        first.sidebar.saveWidth()
+        #expect(second.sidebar.layoutWidth == 222)
+
+        second.showProjectWorkspace(nil)
+        #expect(first.sidebar.layoutWidth == 236)
+        second.sidebar.resize(to: 500)
+        second.sidebar.saveWidth()
+        #expect(first.sidebar.layoutWidth == 320)
+        first.sidebar.updateWindowWidth(490)
+        #expect(first.sidebar.layoutWidth == 210)
+        first.sidebar.updateWindowWidth(800)
+        #expect(first.sidebar.layoutWidth == 320)
+
+        let saved = try #require(UserDefaults(suiteName: identifier))
+        let fresh = try makeTab(identifier: identifier, defaults: saved)
+        defer { fresh.window?.close() }
+        #expect(fresh.sidebar.layoutWidth == 222)
+        fresh.showProjectWorkspace(nil)
+        #expect(fresh.sidebar.layoutWidth == 320)
+        second.sidebar.resetWidth()
+        #expect(first.sidebar.layoutWidth == 236)
+        first.showLightSidebar(nil)
+        #expect(second.sidebar.layoutWidth == 222)
+        let restored = try makeTab(identifier: identifier, defaults: saved)
+        defer { restored.window?.close() }
+        #expect(restored.sidebar.layoutWidth == 222)
+        restored.showProjectWorkspace(nil)
+        #expect(restored.sidebar.layoutWidth == 236)
+    }
+
     @Test(arguments: [true, false])
     func mergedWorkspacesKeepDestinationLightPosition(visible: Bool) throws {
         let identifier = UUID().uuidString

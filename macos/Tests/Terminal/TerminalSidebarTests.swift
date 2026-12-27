@@ -37,7 +37,7 @@ struct TerminalSidebarTests {
     func fullCPUReadingFitsInSidebar(memoryGiB: UInt64, diskGiB: UInt64) {
         let readings = SidebarResourceBar.readings(cpu: 100, memory: memoryGiB << 30, disk: diskGiB << 30)
         let host = NSHostingView(rootView: readings)
-        #expect(host.intrinsicContentSize.width <= TerminalSidebarModel.width)
+        #expect(host.intrinsicContentSize.width <= TerminalSidebarModel.minimumContentWidth)
     }
 
     @MainActor
@@ -48,6 +48,109 @@ struct TerminalSidebarTests {
         first.setVisible(false)
         #expect(first.layoutWidth == 0)
         #expect(second.isVisible)
+    }
+
+    @MainActor
+    @Test func sidebarEdgeResizesAndDoubleClickRestoresTheDefault() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sidebar = TerminalSidebarModel()
+        let window = TerminalWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let store = TerminalThemeStore(defaults: defaults)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let terminal = NSView()
+        window.contentView = NSHostingView(rootView: HStack(spacing: 0) {
+            TerminalSidebarView(model: sidebar)
+            NativePane(view: terminal)
+        })
+        // AppKit ignores mouse events until the window is ordered on screen.
+        window.orderBack(nil)
+        func send(_ type: NSEvent.EventType, x: CGFloat, clicks: Int = 1) throws {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: 200), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: clicks, pressure: 1
+            ))
+            window.sendEvent(event)
+        }
+
+        try send(.leftMouseDown, x: 170)
+        try send(.leftMouseDragged, x: 210)
+        #expect(sidebar.layoutWidth == 212)
+        try send(.leftMouseDragged, x: 242)
+        try send(.leftMouseUp, x: 242)
+        #expect(sidebar.layoutWidth == 244)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.contentView?.hitTest(NSPoint(x: 245, y: 200)) === terminal)
+        try send(.leftMouseDown, x: 244, clicks: 2)
+        try send(.leftMouseUp, x: 244, clicks: 2)
+        #expect(sidebar.layoutWidth == 172)
+    }
+
+    // A SwiftUI color doesn't compete for AppKit mouse events like the terminal does.
+    private struct NativePane: NSViewRepresentable {
+        let view: NSView
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
+    func accessibilityAtWidthLimitPreservesAnotherWindowsPreference(atMaximum: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        func makeWindow(for sidebar: TerminalSidebarModel) -> TerminalWindow {
+            let window = TerminalWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                styleMask: [.titled, .resizable], backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+            return window
+        }
+        let first = TerminalSidebarModel()
+        let second = TerminalSidebarModel()
+        let firstWindow = makeWindow(for: first)
+        let secondWindow = makeWindow(for: second)
+        defer {
+            firstWindow.close()
+            secondWindow.close()
+        }
+        if atMaximum { first.resize(to: 320) }
+        second.resize(to: 300)
+        second.saveWidth()
+        let divider = TerminalSidebarDivider(model: first)
+        divider.adjustWidth(atMaximum ? .increment : .decrement)
+        #expect(first.layoutWidth == (atMaximum ? 320 : 172))
+        #expect(defaults.double(forKey: "TerminalSidebarWidth.light") == 300)
+
+        divider.adjustWidth(atMaximum ? .decrement : .increment)
+        #expect(first.layoutWidth == (atMaximum ? 310 : 182))
+        #expect(defaults.double(forKey: "TerminalSidebarWidth.light") == Double(first.layoutWidth))
+    }
+
+    @MainActor
+    @Test func narrowClassicWindowTemporarilyLimitsWorkspaceWidth() {
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        #expect(sidebar.layoutWidth == 236)
+        sidebar.updateWindowWidth(490)
+        #expect(sidebar.layoutWidth == 210)
+        sidebar.updateWindowWidth(390)
+        #expect(sidebar.layoutWidth == 172)
+        sidebar.updateWindowWidth(800)
+        #expect(sidebar.layoutWidth == 236)
+        sidebar.resize(to: 0)
+        #expect(sidebar.layoutWidth == 172)
     }
 
     @MainActor
@@ -63,6 +166,9 @@ struct TerminalSidebarTests {
         #expect(container.intrinsicContentSize == terminal)
         sidebar.setVisible(true)
         #expect(container.intrinsicContentSize == NSSize(width: 972, height: 480))
+        sidebar.resize(to: 320)
+        sidebar.updateWindowWidth(490)
+        #expect(container.intrinsicContentSize == NSSize(width: 1120, height: 480))
     }
 
     @MainActor

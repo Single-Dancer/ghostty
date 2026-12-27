@@ -3,9 +3,11 @@ import Combine
 import GhosttyKit
 import SwiftUI
 
-enum TerminalSidebarMode: String, Codable {
+enum TerminalSidebarMode: String, Codable, CaseIterable {
     case light
     case workspace
+
+    fileprivate var widthKey: String { "TerminalSidebarWidth.\(rawValue)" }
 }
 
 enum TerminalTabPosition: String {
@@ -49,14 +51,20 @@ final class TerminalSidebarTab: ObservableObject, Identifiable {
 /// remains the authority for selection, tab order, and window membership.
 @MainActor
 final class TerminalSidebarModel: ObservableObject {
-    static let width: CGFloat = 160
+    static let minimumContentWidth: CGFloat = 160
     static let inset: CGFloat = 6
+    private static let minimumWidth = minimumContentWidth + 2 * inset
+    private static let minimumTerminalWidth: CGFloat = 280
     let current = TerminalSidebarTab()
     @Published var toolRequest: WorkspaceToolRequest?
     @Published var newSessionRequest: WorkspaceSessionRequest?
     @Published var groupRequest: WorkspaceGroupRequest?
     @Published var historyProject: WorkspaceProject?
-    @Published var gitPreview: WorkspaceGitPreview?
+    @Published var gitPreview: WorkspaceGitPreview? {
+        didSet {
+            if usesGlass, (oldValue == nil) != (gitPreview == nil) { container?.syncSidebarLayout() }
+        }
+    }
     @Published var sessionSwitcher: WorkspaceSessionSearch? {
         willSet {
             // SwiftUI clears the item before AppKit detaches the sheet and
@@ -85,6 +93,13 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private(set) var theme: TerminalInterfaceTheme = .classic
     @Published private(set) var showsGlassToolbar = false
     @Published private(set) var windowWidth: CGFloat = 0
+    @Published private var preferredWidths: [TerminalSidebarMode: CGFloat] = [:] {
+        didSet {
+            guard preferredWidths[mode] != oldValue[mode] else { return }
+            container?.syncSidebarLayout()
+            container?.invalidateIntrinsicContentSize()
+        }
+    }
     private var themeObservation: AnyCancellable?
     @Published private(set) var sessionSwitcherShortcut: String?
     private(set) var isAvailable = false
@@ -95,24 +110,65 @@ final class TerminalSidebarModel: ObservableObject {
     var usesGlass: Bool { theme == .liquidGlass && isAvailable && isVisible }
     var foreground: Color { usesGlass ? .primary : configuredForeground }
 
-    var contentWidth: CGFloat {
-        let width = mode == .light ? Self.width : 224
-        guard usesGlass else { return width }
-        // Use the existing gutter for glass so switching themes preserves terminal columns.
-        let fullWidth = width + 2 * Self.inset
-        guard windowWidth > 0 else { return fullWidth }
-        return min(fullWidth, max(Self.width + 2 * Self.inset, windowWidth - 280))
+    private static func defaultWidth(for mode: TerminalSidebarMode) -> CGFloat {
+        (mode == .light ? minimumContentWidth : 224) + 2 * inset
     }
 
-    var layoutWidth: CGFloat { isVisible ? contentWidth + (usesGlass ? 0 : 2 * Self.inset) : 0 }
+    /// Include the classic gutter so theme changes preserve the terminal's column count.
+    var preferredLayoutWidth: CGFloat {
+        guard isVisible else { return 0 }
+        return preferredWidths[mode] ?? Self.defaultWidth(for: mode)
+    }
+
+    var layoutWidth: CGFloat { isVisible ? constrainedWidth(preferredLayoutWidth) : 0 }
+
+    /// Align the glass and titlebar with the Git file list without resizing the terminal behind it.
+    var glassColumnWidth: CGFloat {
+        guard usesGlass else { return 0 }
+        return gitPreview == nil ? layoutWidth : constrainedWidth(WorkspaceGitPreviewLayout.splitFilesWidth)
+    }
+
+    var contentWidth: CGFloat { usesGlass ? layoutWidth : max(0, layoutWidth - 2 * Self.inset) }
+
+    private func constrainedWidth(_ width: CGFloat) -> CGFloat {
+        let available = windowWidth > 0 ? windowWidth - Self.minimumTerminalWidth : width
+        return max(Self.minimumWidth, min(width, available))
+    }
+
+    @discardableResult
+    func resize(to width: CGFloat) -> Bool {
+        guard isVisible, width.isFinite else { return false }
+        let adjusted = constrainedWidth(width.rounded())
+        guard adjusted != layoutWidth else { return false }
+        preferredWidths[mode] = adjusted
+        return true
+    }
+
+    /// Commit once at the end of a drag so inactive tabs don't reflow on every mouse event.
+    func saveWidth() {
+        guard let width = preferredWidths[mode] else { return }
+        if width == Self.defaultWidth(for: mode) {
+            tabDefaults?.removeObject(forKey: mode.widthKey)
+        } else {
+            tabDefaults?.set(Double(width), forKey: mode.widthKey)
+        }
+        for tab in windowTabs where tab !== current {
+            tab.window?.terminalController?.sidebar.preferredWidths[mode] = width
+        }
+    }
+
+    func resetWidth() {
+        preferredWidths[mode] = Self.defaultWidth(for: mode)
+        saveWidth()
+    }
 
     private var container: TerminalViewContainer? { current.window?.contentView as? TerminalViewContainer }
 
     func updateWindowWidth(_ width: CGFloat) {
-        guard usesGlass, windowWidth != width else { return }
-        let previous = layoutWidth
+        guard windowWidth != width else { return }
+        let previous = glassColumnWidth
         windowWidth = width
-        if previous != layoutWidth { container?.syncSidebarLayout() }
+        if previous != glassColumnWidth { container?.syncSidebarLayout() }
     }
 
     func syncWorkspaceToolbar() {
@@ -131,6 +187,7 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func inheritLayout(from source: TerminalSidebarModel) {
+        if preferredWidths != source.preferredWidths { preferredWidths = source.preferredWidths }
         applyLayout(mode: source.mode, visible: source.isVisible, lightTabPosition: source.lightTabPosition)
     }
 
@@ -168,15 +225,23 @@ final class TerminalSidebarModel: ObservableObject {
         // windows and the hidden-titlebar style don't support native tabs.
         isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
-        // A restored window or a new tab can already have an explicit layout.
-        // Only a fresh window should start from the last user preference.
+        // Tabs inherit the group's widths before attachment. Reload only for
+        // a fresh window or when switching preference stores.
+        if preferredWidths.isEmpty || (tabDefaults != nil && tabDefaults !== defaults) {
+            for mode in TerminalSidebarMode.allCases {
+                let width = CGFloat(defaults.double(forKey: mode.widthKey))
+                preferredWidths[mode] = width.isFinite && width >= Self.minimumWidth ? width : Self.defaultWidth(for: mode)
+            }
+        }
         tabDefaults = defaults
+        // A restored window or a new tab can already have an explicit position.
         if rememberedPosition == nil {
             rememberedPosition = defaults.string(forKey: Self.lightTabPositionKey).flatMap(TerminalTabPosition.init(rawValue:))
         }
         isVisible = isAvailable && (mode == .light ? lightTabPosition == .left : isVisible)
         tabs = [current]
         guard isAvailable else { return }
+        updateWindowWidth(window.frame.width)
         let store = themeStore ?? .shared
         // Install first so the button stays at the same edge even when a saved
         // glass preference adds its titlebar controls immediately on subscription.

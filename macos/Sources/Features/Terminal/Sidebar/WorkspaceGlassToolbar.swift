@@ -92,7 +92,7 @@ private struct WorkspaceSearchInset: View {
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
-        Color.clear.frame(width: max(0, model.layoutWidth - 92 - 34), height: 32)
+        Color.clear.frame(width: max(0, model.glassColumnWidth - 92 - 34), height: 32)
     }
 }
 
@@ -151,7 +151,7 @@ private struct WorkspaceToolbarTitle: View {
     let context: Bool
 
     var body: some View {
-        let remaining = model.windowWidth - model.layoutWidth - 145 - TerminalDisplayOptions.accessoryWidth
+        let remaining = model.windowWidth - model.glassColumnWidth - 145 - TerminalDisplayOptions.accessoryWidth
         let titleWidth = min(260, remaining * 0.48)
         if context {
             let width = min(540, remaining - titleWidth)
