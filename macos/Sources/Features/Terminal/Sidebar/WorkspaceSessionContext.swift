@@ -80,7 +80,7 @@ struct WorkspaceGitContext: Equatable, Sendable {
         }
     }
 
-    private static func read(in directory: URL, watch: inout WorkspaceGitWatch) async throws -> WorkspaceGitContext? {
+    static func read(in directory: URL, watch: inout WorkspaceGitWatch) async throws -> WorkspaceGitContext? {
         let paths: (root: URL, git: URL, common: URL)
         do {
             paths = try await WorkspaceGit.worktreePaths(in: directory)

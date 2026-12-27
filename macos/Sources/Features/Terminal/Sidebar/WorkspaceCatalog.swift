@@ -200,6 +200,13 @@ final class WorkspaceCatalog: ObservableObject {
 }
 
 extension WorkspaceCatalog {
+    func restoreGroups(from snapshot: WorkspaceSnapshot) throws {
+        guard storageFailure == nil else { throw DirectoryError.storageUnavailable }
+        let merged = try snapshot.merging(into: projects)
+        if merged != projects { projects = merged }
+        if storageFailure != nil { throw DirectoryError.storageUnavailable }
+    }
+
     @discardableResult
     func saveGroup(in projectID: UUID, name: String, editing group: WorkspaceTaskGroup? = nil) throws -> UUID {
         guard storageFailure == nil else { throw DirectoryError.storageUnavailable }

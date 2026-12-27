@@ -60,16 +60,17 @@ final class WorkspaceAgentSession: ObservableObject {
     private let directory: URL
     private weak var surface: Ghostty.SurfaceView?
     @Published private(set) var status = WorkspaceAgentStatus()
-    private(set) var sessionID: UUID?
+    private var history: WorkspaceAgentHistory
+    var sessionID: UUID? { history.sessionID }
+    var resumableID: UUID? { history.resumableID }
     private var channel: WorkspaceAgentChannel?
     private var lastGroup: pid_t?
     private var wrapperFailure: Bool?
-    private var hasTurn = false
 
     init(_ tool: WorkspaceAgent, surface: Ghostty.SurfaceView, config: inout Ghostty.SurfaceConfiguration) throws {
         self.tool = tool
         self.surface = surface
-        sessionID = config.workspaceResumeID
+        history = WorkspaceAgentHistory(resuming: config.workspaceResumeID)
         launchProjectID = config.workspaceSession.projectID
         launchGroupID = surface.workspaceSession.projectID == launchProjectID
             ? surface.workspaceSession.groupID : config.workspaceSession.groupID
@@ -106,7 +107,7 @@ final class WorkspaceAgentSession: ObservableObject {
             if finished { exit(failed: code != 0) }
         case .event(let event):
             guard accepts(event, finished: finished) else { return false }
-            if let id = event.sessionID { track(id, event: event) }
+            track(event)
             if !finished { update { $0.apply(event, focused: surface.workspaceReplyVisible) } }
         }
         return true
@@ -116,7 +117,7 @@ final class WorkspaceAgentSession: ObservableObject {
         if finished {
             // Only persist a delayed final record from the known turn. An
             // already terminated session must never be marked active again.
-            guard hasTurn, event.hasHistory, event.sessionID == sessionID,
+            guard history.hasTurn, event.hasHistory, event.sessionID == sessionID,
                   status.turnID == nil || event.turnID == status.turnID,
                   [.stopped, .ended, .interrupted, .turnFailed].contains(event.kind) else { return false }
         } else if event.kind == .started && event.source != .compact {
@@ -126,17 +127,11 @@ final class WorkspaceAgentSession: ObservableObject {
         return status.acceptsTurn(event)
     }
 
-    private func track(_ id: UUID, event: WorkspaceAgentEvent) {
-        if id != sessionID {
-            sessionID = id
-            hasTurn = false
-            WorkspaceConversationRegistry.shared.changed()
-        }
-        if event.kind == .started && event.source != .compact { hasTurn = false }
-        // Stop may be redelivered after the transcript becomes available.
-        // Only the first Stop can establish a turn without a submission.
-        if event.kind == .submitted || (event.kind == .stopped && !status.receivedStop) { hasTurn = true }
-        guard hasTurn, event.hasHistory, let surface, let launchProjectID else { return }
+    private func track(_ event: WorkspaceAgentEvent) {
+        let previous = sessionID
+        let saved = history.observe(event, receivedStop: status.receivedStop)
+        if previous != sessionID { WorkspaceConversationRegistry.shared.changed() }
+        guard let id = saved, let surface, let launchProjectID else { return }
         guard WorkspaceConversationRegistry.shared.surface(for: tool, sessionID: id, excluding: surface) == nil else {
             return
         }
@@ -145,7 +140,7 @@ final class WorkspaceAgentSession: ObservableObject {
             directory: directory, projectDirectory: projectDirectory,
             groupID: launchGroupID, worktree: worktree
         )
-        if event.kind != .submitted { hasTurn = false }
+        history.recorded(event)
     }
 
     func markRead() {

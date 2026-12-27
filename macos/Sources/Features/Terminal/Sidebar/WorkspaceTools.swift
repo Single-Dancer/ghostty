@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceToolRequest: Identifiable {
     enum Page {
+        case snapshots
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
     }
@@ -12,6 +13,8 @@ struct WorkspaceToolRequest: Identifiable {
     @MainActor @ViewBuilder
     func content(model: TerminalSidebarModel) -> some View {
         switch page {
+        case .snapshots:
+            WorkspaceSnapshotsView(model: model)
         case .files(let project, let tree), .commands(let project, let tree):
             WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
         }

@@ -130,3 +130,37 @@ struct WorkspaceAgentEvent: Equatable, Codable {
         }
     }
 }
+
+/// SessionStart reserves an ID before the CLI necessarily has a transcript.
+/// Explicit resumes already refer to a saved conversation.
+struct WorkspaceAgentHistory {
+    private(set) var sessionID: UUID?
+    private(set) var resumableID: UUID?
+    private(set) var hasTurn = false
+
+    init(resuming id: UUID? = nil) {
+        sessionID = id
+        resumableID = id
+    }
+
+    @discardableResult
+    mutating func observe(_ event: WorkspaceAgentEvent, receivedStop: Bool) -> UUID? {
+        guard let id = event.sessionID else { return nil }
+        if id != sessionID {
+            sessionID = id
+            resumableID = nil
+            hasTurn = false
+        }
+        if event.kind == .started && event.source != .compact { hasTurn = false }
+        // Stop may be redelivered after the transcript becomes available.
+        // Only the first Stop can establish a turn without a submission.
+        if event.kind == .submitted || (event.kind == .stopped && !receivedStop) { hasTurn = true }
+        guard hasTurn, event.hasHistory else { return nil }
+        resumableID = id
+        return id
+    }
+
+    mutating func recorded(_ event: WorkspaceAgentEvent) {
+        if event.kind != .submitted { hasTurn = false }
+    }
+}
