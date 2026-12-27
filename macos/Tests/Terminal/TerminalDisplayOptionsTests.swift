@@ -41,12 +41,15 @@ struct TerminalDisplayOptionsTests {
         #expect(buttons.count == 1)
         let button = try #require(buttons.first)
         let options: TerminalDisplayOptions = button.rootView
+        let expected: TerminalInterfaceTheme = supportsLiquidGlass ? .liquidGlass : .classic
+        #expect(options.theme.wrappedValue == expected)
+        #expect(sidebar.theme == expected)
+        await choose(options.theme, .classic)
         #expect(options.sidebarMode.wrappedValue == .light)
         await choose(options.sidebarMode, .workspace)
         #expect(sidebar.mode == .workspace)
         #expect(store.selection == .classic)
         await choose(options.theme, .liquidGlass)
-        let expected: TerminalInterfaceTheme = supportsLiquidGlass ? .liquidGlass : .classic
         #expect(store.selection == expected)
         #expect(sidebar.mode == .workspace)
         controller.toggleTerminalSidebar(nil)

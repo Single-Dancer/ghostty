@@ -136,9 +136,7 @@ struct GlassSidebarSelection: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         if selected {
-            let tint = Color.accentColor.opacity(active ? 0.36 : 0.2)
-            shape.fill(tint)
-                .overlay(shape.fill(Color.primary.opacity(active ? 0.03 : 0.08)))
+            shape.fill(Color.primary.opacity(active ? 0.16 : 0.12))
                 .overlay(shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.16)))
         } else if hovered {
             shape.fill(Color.primary.opacity(0.09))

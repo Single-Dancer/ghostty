@@ -15,14 +15,15 @@ struct TerminalInterfaceThemeTests {
         let subscription = store.$selection.sink { changes.append($0) }
         defer { subscription.cancel() }
 
-        store.select(.classic)
+        #expect(store.selection == .liquidGlass)
+        store.select(.liquidGlass)
         #expect(defaults.object(forKey: "TerminalInterfaceTheme") == nil)
-        store.select(.liquidGlass)
-        store.select(.liquidGlass)
-        #expect(TerminalThemeStore(defaults: defaults, supportsLiquidGlass: true).selection == .liquidGlass)
+        store.select(.classic)
         store.select(.classic)
         #expect(TerminalThemeStore(defaults: defaults, supportsLiquidGlass: true).selection == .classic)
-        #expect(changes == [.classic, .liquidGlass, .classic])
+        store.select(.liquidGlass)
+        #expect(defaults.string(forKey: "TerminalInterfaceTheme") == "liquidGlass")
+        #expect(changes == [.liquidGlass, .classic, .liquidGlass])
     }
 
     @Test func unsupportedAndUnknownThemesPreserveStoredPreference() throws {
@@ -36,7 +37,7 @@ struct TerminalInterfaceThemeTests {
         #expect(defaults.string(forKey: "TerminalInterfaceTheme") == "liquidGlass")
 
         defaults.set("future", forKey: "TerminalInterfaceTheme")
-        #expect(TerminalThemeStore(defaults: defaults, supportsLiquidGlass: true).selection == .classic)
+        #expect(TerminalThemeStore(defaults: defaults, supportsLiquidGlass: true).selection == .liquidGlass)
         #expect(defaults.string(forKey: "TerminalInterfaceTheme") == "future")
     }
 
@@ -46,6 +47,7 @@ struct TerminalInterfaceThemeTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = TerminalThemeStore(defaults: defaults)
+        store.select(.classic)
         func makeWindow() -> TerminalWindow {
             let window = TerminalWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 900, height: 480),
@@ -115,6 +117,7 @@ struct TerminalInterfaceThemeTests {
         try settings.write(to: file, atomically: true, encoding: .utf8)
         let config = Ghostty.Config(at: file.path)
         let store = TerminalThemeStore(defaults: defaults)
+        store.select(.classic)
         let sidebar = TerminalSidebarModel()
         let window = TerminalWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 480),
@@ -146,7 +149,7 @@ struct TerminalInterfaceThemeTests {
 
 #if compiler(>=6.2)
     @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass), arguments: [false, true])
-    func glassTitleBackgroundFollowsLabelAppearance(dark: Bool) throws {
+    func glassBackdropPreservesColorsAndLabelContrast(dark: Bool) throws {
         guard #available(macOS 27.0, *) else { return }
         let backdrop = WorkspaceGlassBackdrop(frame: NSRect(x: 0, y: 0, width: 900, height: 480))
         let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
@@ -164,10 +167,16 @@ struct TerminalInterfaceThemeTests {
 
         let matching: NSColor = dark ? .black : .white
         let actual = try titleColor(matching.withAlphaComponent(0.5))
-        appearance.performAsCurrentDrawingAppearance {
-            let expected = matching.withAlphaComponent(0.86).blended(withFraction: 0.12, of: .systemIndigo)
-            #expect(actual == expected?.cgColor)
-        }
+        #expect(actual == matching.withAlphaComponent(0.86).cgColor)
+
+        let glass = try #require(backdrop.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+        #expect(glass.tintColor == nil)
+        let contrast = try #require(backdrop.layer?.sublayers?.first {
+            $0.frame == glass.frame && $0.zPosition > 0
+        })
+        let shade = try #require(contrast.backgroundColor)
+        #expect(shade.alpha > 0 && shade.alpha < 1)
+        #expect(shade == matching.withAlphaComponent(shade.alpha).cgColor)
     }
 
     @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
@@ -186,6 +195,7 @@ struct TerminalInterfaceThemeTests {
         let sidebar = TerminalSidebarModel()
         let disabled = Ghostty.Config(config: nil)
         let enabled = MockConfig(backgroundBlur: .macosGlassRegular, backgroundColor: .black, backgroundOpacity: 1)
+        store.select(.classic)
         sidebar.attach(to: window, config: disabled, themeStore: store, defaults: defaults)
         let container = TerminalViewContainer { Color.clear }
         container.sidebar = sidebar
@@ -229,8 +239,13 @@ struct TerminalInterfaceThemeTests {
         themes.update()
         #expect(classic.isEnabled)
         #expect(glass.isEnabled == supportsLiquidGlass)
-        #expect(classic.state == .on && glass.state == .off)
+        #expect(classic.state == (supportsLiquidGlass ? .off : .on))
+        #expect(glass.state == (supportsLiquidGlass ? .on : .off))
         guard supportsLiquidGlass else { return }
+        themes.performActionForItem(at: 0)
+        #expect(store.selection == .classic)
+        themes.update()
+        #expect(classic.state == .on && glass.state == .off)
         themes.performActionForItem(at: 1)
         #expect(store.selection == .liquidGlass)
         themes.update()

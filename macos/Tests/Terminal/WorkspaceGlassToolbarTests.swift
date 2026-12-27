@@ -20,6 +20,7 @@ struct WorkspaceGlassToolbarTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = TerminalThemeStore(defaults: defaults)
+        store.select(.classic)
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let controller = TerminalController(app, withSurfaceTree: .init())
         let window = makeWindow()
@@ -79,6 +80,7 @@ struct WorkspaceGlassToolbarTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = TerminalThemeStore(defaults: defaults)
+        store.select(.classic)
         let window = makeWindow()
         defer { window.close() }
         let sidebar = TerminalSidebarModel()

@@ -39,7 +39,7 @@ final class TerminalThemeStore: NSObject, ObservableObject, NSMenuItemValidation
         self.supportsLiquidGlass = supportsLiquidGlass
         // Preserve the saved preference when running on an older system or app version.
         let saved = defaults.string(forKey: Self.key).flatMap(TerminalInterfaceTheme.init(rawValue:))
-        selection = supportsLiquidGlass ? saved ?? .classic : .classic
+        selection = supportsLiquidGlass ? saved ?? .liquidGlass : .classic
     }
 
     func select(_ theme: TerminalInterfaceTheme) {
