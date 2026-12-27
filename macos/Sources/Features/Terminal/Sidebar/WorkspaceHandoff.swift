@@ -3,10 +3,41 @@ import Foundation
 struct WorkspaceHandoff {
     let project: WorkspaceProject
     let context: String
+    var initialDraft: WorkspaceTaskDraft?
 
     struct Item {
         let review: WorkspaceAgentReview?
         let revision: Int
+    }
+
+    struct Selection: Identifiable {
+        let id = UUID()
+        let sessions: [WorkspaceOverview.Session]
+        let items: [UUID: Item]
+        var reassign = false
+
+        @MainActor
+        func prepare(in catalog: WorkspaceCatalog) async throws -> WorkspaceHandoff {
+            for session in sessions {
+                guard let item = items[session.id] else { throw WorkspaceLaunchError.directoryChanged }
+                try await item.validate(for: session, in: catalog)
+            }
+            try Task.checkCancellation()
+            guard let project = WorkspaceHandoff.project(for: sessions, in: catalog) else {
+                throw WorkspaceLaunchError.directoryChanged
+            }
+            let summaries = sessions.compactMap { items[$0.id]?.summary(for: $0) }
+            guard summaries.count == items.count else { throw WorkspaceLaunchError.directoryChanged }
+            var next = WorkspaceHandoff(project: project, context: summaries.joined(separator: "\n\n"))
+            if reassign {
+                guard sessions.count == 1, let session = sessions.first,
+                      let draft = items[session.id]?.reworkDraft(for: session) else {
+                    throw WorkspaceLaunchError.directoryChanged
+                }
+                next.initialDraft = draft
+            }
+            return next
+        }
     }
 
     // A second window can relocate the same catalog ID after selection.
@@ -25,7 +56,17 @@ struct WorkspaceHandoff {
 
 @MainActor
 extension WorkspaceHandoff.Item {
-    func test(for agent: WorkspaceAgentSession, in commands: WorkspaceCommandsStore) -> WorkspaceCommandTest? {
+    // Leave instructions empty so retrying always requires a new, reviewed prompt.
+    func reworkDraft(for session: WorkspaceOverview.Session) -> WorkspaceTaskDraft? {
+        guard let agent = session.surface.workspaceAgent, agent.status.phase.finished,
+              agent.reviewRevision == revision, agent.hasOriginalRoot else { return nil }
+        return WorkspaceTaskDraft(
+            tool: agent.tool, name: session.title(hidden: true), checkout: agent.worktree?.directory,
+            workingDirectory: agent.launchDirectory
+        )
+    }
+
+    func testProject(for agent: WorkspaceAgentSession) -> UUID? {
         guard revision == agent.reviewRevision, let project = agent.launchProjectID, agent.hasOriginalRoot else { return nil }
         let root = agent.launchRoot
         // A nested repository may have a different test suite.
@@ -34,7 +75,42 @@ extension WorkspaceHandoff.Item {
         } else if root.directory.path != agent.directory.path {
             return nil
         }
-        return commands.latestTest(projectID: project, root: root)
+        return project
+    }
+
+    func test(for agent: WorkspaceAgentSession, in commands: WorkspaceCommandsStore) -> WorkspaceCommandTest? {
+        guard let project = testProject(for: agent) else { return nil }
+        return commands.latestTest(projectID: project, root: agent.launchRoot, for: agent, version: review?.version)
+    }
+
+    func validate(for session: WorkspaceOverview.Session, in catalog: WorkspaceCatalog) async throws {
+        guard let agent = session.surface.workspaceAgent, revision == agent.reviewRevision,
+              let project = WorkspaceHandoff.project(for: [session], in: catalog) else {
+            throw WorkspaceLaunchError.directoryChanged
+        }
+        try await agent.worktree?.validateGit(for: project.directory)
+        if let review {
+            try await review.validate()
+        } else if try await agent.reviewIfRepository() != nil {
+            throw WorkspaceGitError.repositoryChanged
+        }
+        try Task.checkCancellation()
+        guard session.surface.workspaceAgent === agent, agent.reviewRevision == revision,
+              WorkspaceHandoff.project(for: [session], in: catalog)?.id == project.id else {
+            throw WorkspaceLaunchError.directoryChanged
+        }
+    }
+
+    func run(
+        _ command: WorkspaceCommand, for session: WorkspaceOverview.Session,
+        in catalog: WorkspaceCatalog, commands: WorkspaceCommandsStore
+    ) async throws {
+        try await validate(for: session, in: catalog)
+        guard command.kind == .test, let agent = session.surface.workspaceAgent, let project = testProject(for: agent) else {
+            throw WorkspaceCommandsError.changed
+        }
+        let origin = WorkspaceTestOrigin(agent: agent, revision: revision, version: review?.version)
+        try commands.run(command, projectID: project, root: agent.launchRoot, origin: origin)
     }
 
     // Never copy terminal text, automatic titles or transcripts into another CLI.
@@ -61,7 +137,9 @@ extension WorkspaceHandoff.Item {
                 lines.append(localized("Partial summary. See Git for the full list."))
             }
         }
-        if let test { lines.append("\(test.name) · \(test.status) · \(test.date.formatted())") }
+        if let test, test.scope != .directory {
+            lines.append("\(test.scope.title) · \(test.name) · \(test.status) · \(test.date.formatted())")
+        }
         return lines.joined(separator: "\n")
     }
 }

@@ -66,9 +66,10 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
     }
 
     func command(
-        executable: String, resumeID: UUID? = nil, assigned: Bool = false, expectedRoot: WorkspaceFilesRoot? = nil
+        executable: String, resumeID: UUID? = nil, assigned: Bool = false, expectedRoot: WorkspaceFilesRoot? = nil,
+        isolated: Bool = false
     ) throws -> String {
-        guard !assigned || expectedRoot != nil, resumeID == nil || expectedRoot == nil else {
+        guard !isolated || assigned, !assigned || expectedRoot != nil, resumeID == nil || expectedRoot == nil else {
             throw WorkspaceLaunchError.invalidConfiguration
         }
         let observer = "\(Self.quote(executable)) +workspace-event"
@@ -118,6 +119,13 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
           set -- "$@" -- "$GHOSTTY_WORKSPACE_TASK"
           unset GHOSTTY_WORKSPACE_TASK
         """# : ""
+        let isolation = isolated ? #"""
+          if ! \#(Self.quote(executable)) +workspace-check-isolation </dev/null; then
+            print -u2 -- \#(Self.quote(localized("A new worktree changed before launch. Check its branch and files.")))
+            return 1
+          fi
+          unset \#(WorkspaceIsolationCheck.key)
+        """# : ""
         let script = #"""
         function ghostty_start_workspace_agent() {
         \#(task)
@@ -131,6 +139,7 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
             print -u2 -- \#(Self.quote(missingTool))
             return 127
           fi
+        \#(isolation)
           command "$@"
         }
         result=0

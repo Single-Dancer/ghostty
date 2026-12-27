@@ -29,9 +29,22 @@ struct WorkspaceCommand: Codable, Identifiable, Equatable {
 }
 
 struct WorkspaceCommandTest {
+    enum Scope: Equatable {
+        case directory, task, commit(String)
+
+        var title: String {
+            switch self {
+            case .directory: return localized("Directory history only")
+            case .task: return localized("Task test · Revision unverified")
+            case .commit(let head): return localized("Task test · Started at \(String(head.prefix(8)))")
+            }
+        }
+    }
+
     let name: String
     let date: Date
     let status: String
+    let scope: Scope
 }
 
 /// Launching needs a verified directory, but a running process can outlive it.
@@ -129,12 +142,14 @@ final class WorkspaceCommandsStore: ObservableObject {
     }
 
     @discardableResult
-    func run(_ command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot) throws -> WorkspaceCommandRun {
+    func run(
+        _ command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot, origin: WorkspaceTestOrigin? = nil
+    ) throws -> WorkspaceCommandRun {
         guard command.valid, commands(for: projectID).contains(command) else { throw WorkspaceCommandsError.changed }
         guard !runs.contains(where: { $0.root == root && $0.command.id == command.id && $0.state.active }) else {
             throw WorkspaceCommandsError.busy
         }
-        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root)
+        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root, origin: origin)
         runs.insert(run, at: 0)
         run.onFinish = { [weak self] in
             guard let self else { return }
@@ -154,10 +169,21 @@ final class WorkspaceCommandsStore: ObservableObject {
         return latestTest(projectID: projectID, root: root)
     }
 
-    func latestTest(projectID: UUID, root: WorkspaceFilesRoot) -> WorkspaceCommandTest? {
-        guard let run = runs.first(where: {
+    func latestTest(
+        projectID: UUID, root: WorkspaceFilesRoot, for agent: WorkspaceAgentSession? = nil,
+        version: WorkspaceAcceptanceVersion? = nil
+    ) -> WorkspaceCommandTest? {
+        let tests = runs.filter {
             $0.projectID == projectID && $0.root == root && $0.command.kind == .test
-        }) else { return nil }
-        return .init(name: run.command.name, date: run.date, status: run.state.title)
+        }
+        // A second session in the same directory must not displace this task's test.
+        if let agent {
+            for test in tests {
+                guard let scope = test.origin?.scope(for: agent, version: version), scope != .directory else { continue }
+                return .init(name: test.command.name, date: test.date, status: test.state.title, scope: scope)
+            }
+        }
+        guard let run = tests.first else { return nil }
+        return .init(name: run.command.name, date: run.date, status: run.state.title, scope: .directory)
     }
 }

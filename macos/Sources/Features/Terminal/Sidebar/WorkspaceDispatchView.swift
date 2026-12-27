@@ -9,17 +9,22 @@ struct WorkspaceDispatchView: View {
     @State private var groupID: UUID?
     @State private var preview: WorkspaceDispatch?
     @State private var errorText: String?
-    @State private var submitting = false
+    @State private var separate = false
+    @State private var isolation: WorkspaceIsolation?
+    @State private var pending: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject private var catalog = WorkspaceCatalog.shared
 
-    init(model: TerminalSidebarModel, project: WorkspaceProject, context: String = "", cancel: (() -> Void)? = nil) {
+    init(
+        model: TerminalSidebarModel, project: WorkspaceProject, context: String = "",
+        initialDraft: WorkspaceTaskDraft? = nil, cancel: (() -> Void)? = nil
+    ) {
         self.model = model
         self.project = project
         self.cancel = cancel
         _context = State(initialValue: context)
-        _drafts = State(initialValue: context.isEmpty ? [.init(), .init()] : [.init()])
+        _drafts = State(initialValue: initialDraft.map { [$0] } ?? (context.isEmpty ? [.init(), .init()] : [.init()]))
     }
 
     var body: some View {
@@ -46,7 +51,7 @@ struct WorkspaceDispatchView: View {
             }
             .id(preview != nil)
             if let errorText {
-                Text(verbatim: errorText).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: errorText).foregroundStyle(.red).lineLimit(4).help(errorText).textSelection(.enabled)
             }
             Divider()
             HStack {
@@ -55,11 +60,14 @@ struct WorkspaceDispatchView: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                if submitting { ProgressView().controlSize(.small) }
+                if pending != nil { ProgressView().controlSize(.small) }
                 if let preview {
-                    Button("Edit") { self.preview = nil; errorText = nil }
-                    Button("Start \(preview.recipients.count) Agents") { send(preview) }
-                        .buttonStyle(.borderedProminent)
+                    Button("Edit") { self.preview = nil; isolation = nil; errorText = nil }
+                    let count = preview.recipients.count
+                    Button(isolation == nil ? localized("Start \(count) Agents") : localized("Create and Start (\(count))")) {
+                        send(preview)
+                    }
+                    .buttonStyle(.borderedProminent)
                 } else {
                     Button("Preview Tasks") { prepare(trees: trees) }
                         .buttonStyle(.borderedProminent)
@@ -68,22 +76,9 @@ struct WorkspaceDispatchView: View {
         }
         .padding(16)
         .frame(width: min(600, max(288, size.width - 36)), height: min(cancel == nil ? 610 : 540, max(282, size.height - 72)))
-        .disabled(submitting)
-        .interactiveDismissDisabled(submitting)
-        .task(id: submitting) {
-            guard submitting, var dispatch = preview else { return }
-            do {
-                try await dispatch.captureBases()
-                try Task.checkCancellation()
-                try dispatch.check(in: catalog)
-                model.pendingDispatch = dispatch
-                dismiss()
-            } catch {
-                guard !Task.isCancelled else { return }
-                submitting = false
-                errorText = error.localizedDescription
-            }
-        }
+        .disabled(pending != nil)
+        .interactiveDismissDisabled(pending != nil)
+        .onDisappear { pending?.cancel() }
     }
 
     @ViewBuilder
@@ -93,6 +88,10 @@ struct WorkspaceDispatchView: View {
                 Text("No Group").tag(UUID?.none)
                 ForEach(groups) { Text(verbatim: $0.name).tag(Optional($0.id)) }
             }
+        }
+        if separate || FileManager.default.fileExists(atPath: project.directory.appendingPathComponent(".git").path) {
+            Toggle("Create a separate Git worktree for each task", isOn: $separate)
+                .fixedSize(horizontal: false, vertical: true)
         }
         Text("Shared Context").font(.headline)
         TextField("Optional context sent to every agent", text: $context, axis: .vertical)
@@ -110,13 +109,18 @@ struct WorkspaceDispatchView: View {
                 }
                 .buttonStyle(.borderless).disabled(drafts.count == 1).accessibilityLabel("Remove Task")
             }
-            if !trees.isEmpty || draft.checkout != nil {
+            if !separate && (!trees.isEmpty || draft.checkout != nil) {
                 Picker("Workspace", selection: $draft.checkout) {
                     Text(verbatim: project.directory.path).tag(URL?.none)
                     ForEach(trees, id: \.directory) { tree in
                         Text(verbatim: tree.directory.path).tag(Optional(tree.directory))
                     }
                 }.lineLimit(1).truncationMode(.head)
+            }
+            if !separate, let directory = draft.workingDirectory?.directory,
+               directory.path != (draft.checkout ?? project.directory).path {
+                Text(verbatim: directory.path).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
             TextField("Instructions for this agent", text: $draft.instruction, axis: .vertical)
                 .lineLimit(2...8).textFieldStyle(.roundedBorder)
@@ -126,7 +130,14 @@ struct WorkspaceDispatchView: View {
 
     @ViewBuilder
     private func review(_ dispatch: WorkspaceDispatch) -> some View {
-        if dispatch.sharesDirectory {
+        if let isolation {
+            let repository = isolation.repository
+            Label {
+                Text(verbatim: "\(repository.branch) · \(repository.commit.prefix(12))")
+            } icon: { Image(systemName: "arrow.triangle.branch") }
+            Text("New worktrees exclude uncommitted changes. Created branches and directories are kept even if you cancel after an error.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if dispatch.sharesDirectory {
             Label("Some agents will share a directory. Their changes may overlap.", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
         }
@@ -135,36 +146,74 @@ struct WorkspaceDispatchView: View {
         ForEach(dispatch.recipients) { recipient in
             Divider()
             Text(verbatim: "\(recipient.tool.rawValue) · \(recipient.name)").font(.headline)
-            Text(verbatim: (recipient.tree?.directory ?? project.directory).path)
-                .font(.caption.monospaced()).foregroundStyle(.secondary)
+            if let isolation, let branch = isolation.branch(for: recipient) {
+                Label {
+                    Text(verbatim: branch)
+                } icon: {
+                    Image(systemName: isolation.created[recipient.id] == nil ? "plus" : "checkmark")
+                }
+                .textSelection(.enabled)
+                Text(verbatim: isolation.repository.destination(for: branch).path)
+                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            } else {
+                Text(verbatim: recipient.root.directory.path)
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
             Text(verbatim: recipient.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func prepare(trees: [WorkspaceWorktree]) {
-        do {
-            let dispatch = try WorkspaceDispatch(project: project, groupID: groupID, trees: trees, drafts: drafts, context: context)
+        perform {
+            var tasks = drafts
+            if separate {
+                for index in tasks.indices {
+                    tasks[index].checkout = nil
+                    tasks[index].workingDirectory = nil
+                }
+            }
+            let dispatch = try WorkspaceDispatch(project: project, groupID: groupID, trees: trees, drafts: tasks, context: context)
             try dispatch.check(in: catalog)
-            errorText = nil
+            isolation = separate ? try await WorkspaceIsolation(dispatch: dispatch) : nil
+            try Task.checkCancellation()
             preview = dispatch
-        } catch {
-            errorText = error.localizedDescription
         }
     }
 
     private func send(_ dispatch: WorkspaceDispatch) {
-        guard !submitting, model.pendingDispatch == nil else { return }
-        do {
+        guard model.pendingDispatch == nil else { return }
+        perform {
             try dispatch.check(in: catalog)
             guard let controller = model.current.window?.terminalController else { throw WorkspaceLaunchError.cannotCreateTab }
             if let style = controller.fullscreenStyle, style.isFullscreen && !style.supportsTabs {
                 errorText = localized("New tabs are unsupported while in non-native fullscreen. Exit fullscreen and try again.")
                 return
             }
-            errorText = nil
-            submitting = true
-        } catch {
-            errorText = error.localizedDescription
+            var ready = dispatch
+            if let isolation {
+                ready = try await isolation.provision(dispatch, in: catalog)
+            } else {
+                try await ready.captureBases()
+            }
+            try Task.checkCancellation()
+            try ready.check(in: catalog)
+            guard model.pendingDispatch == nil else { throw WorkspaceLaunchError.cannotCreateTab }
+            model.pendingDispatch = ready
+            dismiss()
+        }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard pending == nil else { return }
+        errorText = nil
+        pending = Task { @MainActor in
+            defer { pending = nil }
+            do {
+                try await action()
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorText = error.localizedDescription
+            }
         }
     }
 }

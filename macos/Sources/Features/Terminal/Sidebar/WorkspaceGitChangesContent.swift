@@ -14,7 +14,8 @@ extension WorkspaceGitChanges {
         if !file.readsWorkingFile {
             new = try await Side.object(file.newBlob, mode: file.newMode, in: root)
         } else if file.newMode == "160000" {
-            new = try await Side.workingGitlink(file.path, in: root)
+            let id = try await workingGitlinkID(file.path, in: root)
+            new = try await Side.object(id, mode: file.newMode, in: root)
         } else {
             new = try Side.working(file.path, in: root)
         }
@@ -61,6 +62,26 @@ extension WorkspaceGitChanges {
         return CGImageSourceGetCount(source) > 0
     }
 
+    // Porcelain reports that the checked-out commit changed but omits its
+    // ID. Ask the superproject for just this gitlink, never list its files.
+    static func workingGitlinkID(_ path: String, in root: URL) async throws -> String {
+        let overrides = try await disabledFilters(in: root)
+        let data = try await WorkspaceGit.preview(
+            in: root, checkout + ["--literal-pathspecs", "diff-files", "--patch", "--no-color", "--text",
+                                  "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty",
+                                  "--submodule=short", "--", path],
+            maxBytes: 32 * 1_024, overrides: overrides
+        )
+        let prefix = "+Subproject commit "
+        guard let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last,
+              line.hasPrefix(prefix) else { throw GitChangeReadError.indexChanged }
+        let id = String(line.dropFirst(prefix.count))
+        guard [40, 64].contains(id.utf8.count), GitRevisionComparison.isCommitID(id) else {
+            throw GitChangeReadError.indexChanged
+        }
+        return id
+    }
+
     // Check both sizes before requesting either blob or reading the working file.
     private enum Side: Sendable {
         case empty
@@ -88,22 +109,6 @@ extension WorkspaceGitChanges {
                 throw WorkspaceGitError.gitMessage("Cannot read file size.")
             }
             return .blob(id, size)
-        }
-
-        // Porcelain reports that the checked-out commit changed but omits its
-        // ID. Ask the superproject for just this gitlink, never list its files.
-        static func workingGitlink(_ path: String, in root: URL) async throws -> Side {
-            let overrides = try await disabledFilters(in: root)
-            let data = try await WorkspaceGit.preview(
-                in: root, checkout + ["--literal-pathspecs", "diff-files", "--patch", "--no-color", "--text",
-                                      "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty",
-                                      "--submodule=short", "--", path],
-                maxBytes: 32 * 1_024, overrides: overrides
-            )
-            let prefix = "+Subproject commit "
-            guard let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last,
-                  line.hasPrefix(prefix) else { throw GitChangeReadError.indexChanged }
-            return try await object(String(line.dropFirst(prefix.count)), mode: "160000", in: root)
         }
 
         static func working(_ path: String, in root: URL) throws -> Side {

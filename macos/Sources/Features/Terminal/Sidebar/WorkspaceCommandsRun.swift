@@ -41,6 +41,7 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
     let command: WorkspaceCommand
     let projectID: UUID
     let root: WorkspaceFilesRoot
+    let origin: WorkspaceTestOrigin?
     let date = Date()
     private let process = Process()
     private var stoppingGroup = false
@@ -50,10 +51,11 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
     @Published private(set) var output = ""
     private(set) var truncated = false
 
-    init(command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot) throws {
+    init(command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot, origin: WorkspaceTestOrigin? = nil) throws {
         self.command = command
         self.projectID = projectID
         self.root = root
+        self.origin = origin
         let descriptor = try root.openItem("")
         defer { close(descriptor) }
         var info = stat()

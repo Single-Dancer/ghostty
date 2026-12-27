@@ -7,6 +7,10 @@ struct WorkspaceAgentResultsView: View {
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @State private var selection: [UUID: WorkspaceHandoff.Item] = [:]
     @State private var refresh = 0
+    @State private var pending: Request?
+    @State private var failure: String?
+
+    private typealias Request = WorkspaceHandoff.Selection
 
     private var selected: [WorkspaceOverview.Session] {
         sessions.filter { session in
@@ -18,23 +22,22 @@ struct WorkspaceAgentResultsView: View {
     var body: some View {
         let selectedSessions = selected
         let destination = WorkspaceHandoff.project(for: selectedSessions, in: catalog)
+        let ready = destination != nil && selectedSessions.count == selection.count
         VStack(spacing: 0) {
             HStack {
-                Button {
-                    selection.removeAll()
-                    refresh += 1
-                } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                Button(action: reload) { Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
+                    .help("Refresh")
+                if pending != nil { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Hand Off (\(selectedSessions.count))") {
-                    let selected = self.selected
-                    guard let project = WorkspaceHandoff.project(for: selected, in: catalog) else { return }
-                    let summaries = selected.compactMap { selection[$0.id]?.summary(for: $0) }
-                    guard summaries.count == selection.count else { return }
-                    handoff(.init(project: project, context: summaries.joined(separator: "\n\n")))
+                    pending = Request(sessions: selectedSessions, items: selection)
                 }
-                .disabled(destination == nil || selectedSessions.count != selection.count)
+                .disabled(!ready)
             }
             .padding(.horizontal, 14).frame(height: 42)
+            if let failure {
+                Text(verbatim: failure).foregroundStyle(.red).lineLimit(3).help(failure).padding(.horizontal, 14)
+            }
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -43,7 +46,8 @@ struct WorkspaceAgentResultsView: View {
                             WorkspaceResultRow(
                                 session: session, agent: agent, refresh: refresh, selection: $selection[session.id],
                                 canSelect: isEligible(agent) && (selectedSessions.isEmpty || destination?.id == agent.launchProjectID),
-                                open: { open(session.surface, $0) }
+                                open: { open(session.surface, $0) },
+                                reassign: { pending = Request(sessions: [session], items: [session.id: $0], reassign: true) }
                             )
                             Divider()
                         }
@@ -51,7 +55,23 @@ struct WorkspaceAgentResultsView: View {
                 }
             }
         }
+        .disabled(pending != nil)
+        .task(id: pending?.id) {
+            guard let pending else { return }
+            defer { self.pending = nil }
+            do {
+                handoff(try await pending.prepare(in: catalog))
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
         .onChange(of: selectedSessions.map(\.id)) { ids in selection = selection.filter { ids.contains($0.key) } }
+    }
+
+    private func reload() {
+        failure = nil
+        selection.removeAll()
+        refresh += 1
     }
 
     private func isEligible(_ agent: WorkspaceAgentSession) -> Bool {
@@ -71,7 +91,7 @@ private struct WorkspaceResultRow: View {
     @Binding var selection: WorkspaceHandoff.Item?
     let canSelect: Bool
     let open: (WorkspaceReviewRequest?) -> Void
-    @ObservedObject private var commands = WorkspaceCommandsStore.shared
+    let reassign: (WorkspaceHandoff.Item) -> Void
     @State private var loaded: WorkspaceHandoff.Item?
     @State private var failure: String?
     @State private var expanded = false
@@ -81,7 +101,6 @@ private struct WorkspaceResultRow: View {
     var body: some View {
         let title = session.title(hidden: false)
         let request = Load(refresh: refresh, revision: agent.reviewRevision)
-        let recent = loaded?.test(for: agent, in: commands)
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Toggle("", isOn: Binding(
@@ -90,7 +109,7 @@ private struct WorkspaceResultRow: View {
                 ))
                 .labelsHidden().toggleStyle(.checkbox)
                 .disabled((!canSelect || loaded?.revision != request.revision || !agent.hasOriginalRoot) && selection == nil)
-                .accessibilityLabel("Include in Handoff")
+                .accessibilityLabel("Select Task")
                 Text(verbatim: title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(title)
                 WorkspaceAgentBadge(status: agent.status)
                 Text(verbatim: agent.status.phase.title).font(.callout).foregroundStyle(.secondary)
@@ -107,13 +126,12 @@ private struct WorkspaceResultRow: View {
             } else {
                 ProgressView().controlSize(.small)
             }
-            if let recent {
-                Label {
-                    Text(verbatim: "\(recent.name) · \(recent.status) · \(recent.date.formatted(date: .abbreviated, time: .shortened))")
-                } icon: { Image(systemName: "testtube.2") }
-                .font(.callout).help("Latest test command in this directory")
-            } else {
-                Text("No recorded test run in this directory").font(.caption).foregroundStyle(.secondary)
+            if let loaded, loaded.revision == request.revision {
+                WorkspaceAcceptanceView(
+                    session: session, agent: agent, item: loaded,
+                    open: { open(nil) }, reassign: { reassign(loaded) }
+                )
+                .id(refresh)
             }
         }
         .padding(14)
@@ -126,18 +144,19 @@ private struct WorkspaceResultRow: View {
             loaded = nil
             failure = nil
             do {
-                let result = try await agent.readReview()
+                let result = try await agent.reviewIfRepository()
                 try Task.checkCancellation()
                 loaded = .init(review: result, revision: request.revision)
+                if result == nil { failure = localized("The current directory is not in a Git worktree.") }
             } catch {
                 guard !Task.isCancelled else { return }
-                loaded = .init(review: nil, revision: request.revision)
-                if case WorkspaceGitError.git(let message) = error, message.contains("not a git repository") {
-                    failure = localized("The current directory is not in a Git worktree.")
-                } else {
-                    failure = error.localizedDescription
+                failure = error.localizedDescription
+                let decisions = WorkspaceAcceptanceStore.shared
+                if request.revision == agent.reviewRevision, decisions.decision(for: agent) == .accepted {
+                    decisions.undo(for: agent)
                 }
             }
+            if let loaded { WorkspaceAcceptanceStore.shared.reconcile(loaded, for: agent) }
         }
     }
 

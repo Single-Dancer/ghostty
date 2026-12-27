@@ -10,6 +10,8 @@ enum WorkspaceAgentHook {
         guard arguments.count > 1 else { return false }
         let message: WorkspaceAgentChannel.Message
         switch arguments[1] {
+        case "+workspace-check-isolation" where arguments.count == 2:
+            WorkspaceIsolationCheck.verifyBeforeLaunch()
         case "+workspace-exit" where arguments.count == 3:
             guard let code = UInt8(arguments[2]) else { return true }
             message = .exit(code)
@@ -58,9 +60,13 @@ final class WorkspaceAgentSession: ObservableObject {
     let projectDirectory: URL?
     let worktree: WorkspaceWorktree?
     let directory: URL
+    let launchDirectory: WorkspaceFilesRoot
     let launchRoot: WorkspaceFilesRoot
     private let linkedProjectRoot: WorkspaceFilesRoot?
-    var hasOriginalRoot: Bool { launchRoot.isCurrent && (linkedProjectRoot?.isCurrent ?? true) }
+    var hasOriginalRoot: Bool {
+        launchRoot.isCurrent && (launchDirectory == launchRoot || launchDirectory.isCurrent) &&
+            (linkedProjectRoot?.isCurrent ?? true)
+    }
     let reviewBase: Task<WorkspaceReviewBase, Error>
     private(set) var reviewRevision = 0
     private var recoveredBase: WorkspaceReviewBase?
@@ -94,8 +100,9 @@ final class WorkspaceAgentSession: ObservableObject {
         // A linked checkout can survive replacement of the main project that
         // receives handoffs. Pin both directories before starting the CLI.
         launchRoot = try WorkspaceFilesRoot(worktree?.directory ?? projectDirectory ?? directory)
+        launchDirectory = try WorkspaceFilesRoot(directory)
         linkedProjectRoot = worktree == nil ? nil : try projectDirectory.map(WorkspaceFilesRoot.init)
-        if let assignment = config.workspaceAssignment, launchRoot != assignment.root {
+        if let assignment = config.workspaceAssignment, launchDirectory != assignment.root {
             throw WorkspaceLaunchError.directoryChanged
         }
         let recorded = config.workspaceAssignment?.base
@@ -108,10 +115,13 @@ final class WorkspaceAgentSession: ObservableObject {
         }
         if let assignment = config.workspaceAssignment {
             guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
+            let isolation = assignment.isolation
             let prompt = assignment.take()
             config.command = try tool.command(
-                executable: executable, resumeID: sessionID, assigned: prompt != nil, expectedRoot: assignment.root
+                executable: executable, resumeID: sessionID, assigned: prompt != nil, expectedRoot: assignment.root,
+                isolated: isolation != nil
             )
+            config.environmentVariables[WorkspaceIsolationCheck.key] = try isolation?.encoded()
             config.environmentVariables["GHOSTTY_WORKSPACE_TASK"] = prompt
         }
         channel = listener
@@ -121,6 +131,23 @@ final class WorkspaceAgentSession: ObservableObject {
 
     deinit {
         reviewBase.cancel()
+    }
+
+    /// Only a directory consistently outside Git can be reviewed without a
+    /// revision. A broken or missing checkout must never bypass validation.
+    func reviewIfRepository() async throws -> WorkspaceAgentReview? {
+        func outsideGit(_ error: Error) -> Bool {
+            guard case WorkspaceGitError.git(let message) = error else { return false }
+            return message.hasPrefix("fatal: not a git repository (or any ")
+        }
+        do {
+            return try await readReview()
+        } catch {
+            guard outsideGit(error), case .failure(let original) = await reviewBase.result,
+                  outsideGit(original), worktree == nil, recoveredBase == nil,
+                  !WorkspaceGitWatch(directory: directory).hasRegistration else { throw error }
+            return nil
+        }
     }
 
     func readReview() async throws -> WorkspaceAgentReview {

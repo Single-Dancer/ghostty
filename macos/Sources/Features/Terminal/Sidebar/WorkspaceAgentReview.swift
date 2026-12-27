@@ -79,6 +79,7 @@ struct WorkspaceChangeCount: Equatable, Sendable {
 /// the same file or line can change in both ranges, or in another terminal.
 struct WorkspaceAgentReview: Sendable {
     let base: WorkspaceReviewBase
+    let version: WorkspaceAcceptanceVersion
     let head: String?
     let branch: String
     let working: WorkspaceChangeCount
@@ -106,6 +107,7 @@ struct WorkspaceAgentReview: Sendable {
         guard try WorkspaceCheckoutIdentity(root) == base.identity else { throw WorkspaceGitError.invalidWorktree }
         let snapshot = try await WorkspaceGitChanges.snapshot(in: root)
         guard snapshot.root.path == root.path else { throw WorkspaceGitError.invalidWorktree }
+        let version = try await WorkspaceAcceptanceVersion(snapshot: snapshot, identity: base.identity)
         let head = snapshot.head == "(initial)" ? nil : snapshot.head
         if let head, !GitRevisionComparison.isCommitID(head) { throw WorkspaceGitError.invalidWorktree }
         let settings = try await snapshot.settings + WorkspaceGitChanges.disabledFilters(in: root)
@@ -142,7 +144,7 @@ struct WorkspaceAgentReview: Sendable {
         }
         guard try await WorkspaceReviewBase.head(in: root) == head,
               try WorkspaceCheckoutIdentity(root) == base.identity else { throw WorkspaceGitError.repositoryChanged }
-        return Self(base: base, head: head, branch: snapshot.branch, working: working, untracked: untracked,
+        return Self(base: base, version: version, head: head, branch: snapshot.branch, working: working, untracked: untracked,
                     committed: committed, commits: commits, diverged: diverged)
     }
 }

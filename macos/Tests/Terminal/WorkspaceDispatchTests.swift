@@ -142,7 +142,50 @@ struct WorkspaceDispatchTests {
         }
     }
 
-    private func run(_ command: String, in directory: URL, path: URL, prompt: String?) throws -> (Int32, Data) {
+    @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func isolatedWrapperChecksTheCheckoutJustBeforeTheCLIStarts() async throws {
+        let repo = try WorkspaceGitChangesTests.Repository()
+        defer { repo.cleanUp() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        try repo.git("commit", "--allow-empty", "-m", "base")
+        let plan = try WorkspaceDispatch(
+            project: catalog.add(repo.root), groupID: nil, trees: [], drafts: [.init(instruction: "check")], context: ""
+        )
+        let preview = try await WorkspaceIsolation(dispatch: plan)
+        let ready = try await preview.provision(plan, in: catalog)
+        let task = try #require(ready.recipients.first)
+        let root = task.root.directory
+        let script = """
+        #!/bin/zsh -f
+        [[ -z "$GHOSTTY_WORKSPACE_ISOLATION" && -z "$GHOSTTY_WORKSPACE_TASK" ]] || exit 75
+        print -rn -- ok
+        """
+        try repo.write(script, "codex")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: repo.root.appendingPathComponent("codex").path)
+        let assignment = WorkspaceAssignment(task.prompt, root: task.root, base: ready.bases[task.root], isolation: task.isolation)
+        let expected = try #require(assignment.isolation).encoded()
+        let prompt = try #require(assignment.take())
+        #expect(assignment.isolation == nil)
+        #expect(assignment.take() == nil)
+        let executable = try #require(Bundle.main.executablePath)
+        let command = try task.tool.command(executable: executable, assigned: true, expectedRoot: task.root, isolated: true)
+        let first = try run(command, in: root, path: repo.root, prompt: prompt, isolation: expected)
+        #expect(first.0 == 0)
+        #expect(first.1 == Data("ok".utf8))
+        let tree = WorkspaceGitChangesTests.Repository(folder: repo.folder, root: root)
+        try tree.git("switch", "-c", "different")
+        let blocked = try run(command, in: root, path: repo.root, prompt: prompt, isolation: expected)
+        #expect(blocked.0 != 0)
+        #expect(blocked.1.isEmpty)
+    }
+
+    private func run(
+        _ command: String, in directory: URL, path: URL, prompt: String?, isolation: String? = nil
+    ) throws -> (Int32, Data) {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // Never run user shell profiles or an installed CLI in this test.
@@ -154,6 +197,12 @@ struct WorkspaceDispatchTests {
             "GHOSTTY_WORKSPACE_DIRECTORY": String(cString: physical),
         ]
         child.environment?["GHOSTTY_WORKSPACE_TASK"] = prompt
+        child.environment?[WorkspaceIsolationCheck.key] = isolation
+        if isolation != nil {
+            // The coverage-instrumented app writes default.profraw on startup.
+            // Keep it in the fixture's temporary parent, outside both checkouts.
+            child.environment?["LLVM_PROFILE_FILE"] = path.deletingLastPathComponent().appendingPathComponent("launch-%p.profraw").path
+        }
         let pipe = Pipe()
         child.standardOutput = pipe
         try child.run()

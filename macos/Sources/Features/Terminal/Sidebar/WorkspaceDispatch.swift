@@ -8,17 +8,23 @@ final class WorkspaceAssignment {
     private var prompt: String?
 
     private(set) var base: Result<WorkspaceReviewBase, Error>?
+    private(set) var isolation: WorkspaceIsolationCheck?
 
-    init(_ prompt: String, root: WorkspaceFilesRoot, base: Result<WorkspaceReviewBase, Error>? = nil) {
+    init(
+        _ prompt: String, root: WorkspaceFilesRoot, base: Result<WorkspaceReviewBase, Error>? = nil,
+        isolation: WorkspaceIsolationCheck? = nil
+    ) {
         self.root = root
         self.prompt = prompt
         self.base = base
+        self.isolation = isolation
     }
 
     func take() -> String? {
         defer {
             prompt = nil
             base = nil
+            isolation = nil
         }
         return prompt
     }
@@ -29,7 +35,14 @@ struct WorkspaceTaskDraft: Identifiable {
     var tool: WorkspaceAgent = .codex
     var name = ""
     var instruction = ""
-    var checkout: URL?
+    var checkout: URL? {
+        didSet {
+            if checkout != oldValue { workingDirectory = nil }
+        }
+    }
+    // A rework draft keeps the exact launch directory until the user
+    // explicitly selects a different checkout.
+    var workingDirectory: WorkspaceFilesRoot?
 }
 
 enum WorkspaceDispatchError: LocalizedError {
@@ -51,11 +64,12 @@ struct WorkspaceDispatch {
         let prompt: String
         let tree: WorkspaceWorktree?
         let root: WorkspaceFilesRoot
+        var isolation: WorkspaceIsolationCheck?
     }
 
     let project: WorkspaceProject
     let groupID: UUID?
-    let recipients: [Recipient]
+    private(set) var recipients: [Recipient]
 
     private(set) var bases: [WorkspaceFilesRoot: Result<WorkspaceReviewBase, Error>] = [:]
 
@@ -98,10 +112,24 @@ struct WorkspaceDispatch {
             }
             let tree = trees.first { $0.directory == draft.checkout }
             guard tree?.directory == draft.checkout else { throw WorkspaceGitError.invalidWorktree }
+            let root = try draft.workingDirectory ?? WorkspaceFilesRoot(tree?.directory ?? project.directory)
             return Recipient(id: draft.id, tool: draft.tool,
                              name: title.isEmpty ? "\(draft.tool.rawValue) \(index + 1)" : title,
-                             prompt: prompt, tree: tree, root: try WorkspaceFilesRoot(tree?.directory ?? project.directory))
+                             prompt: prompt, tree: tree, root: root)
         }
+    }
+
+    func isolated(in trees: [UUID: WorkspaceWorktree], branches: [UUID: String], commit: String) throws -> Self {
+        var result = self
+        result.bases = [:]
+        result.recipients = try recipients.map { task in
+            guard let tree = trees[task.id], let branch = branches[task.id] else { throw WorkspaceGitError.invalidWorktree }
+            let isolation = WorkspaceIsolationCheck(project: project.directory, tree: tree, branch: branch, commit: commit)
+            return Recipient(id: task.id, tool: task.tool, name: task.name, prompt: task.prompt,
+                             tree: tree, root: try WorkspaceFilesRoot(tree.directory), isolation: isolation)
+        }
+        guard !result.sharesDirectory else { throw WorkspaceGitError.invalidWorktree }
+        return result
     }
 
     @MainActor
@@ -109,7 +137,7 @@ struct WorkspaceDispatch {
         guard let current = catalog.projects.first(where: { $0.id == project.id }),
               current.group(groupID)?.id == groupID else { throw WorkspaceGroupError.changed }
         for recipient in recipients {
-            let target = try project.sessionDirectory(nil, in: catalog, worktree: recipient.tree)
+            let target = try project.sessionDirectory(recipient.root.directory, in: catalog, worktree: recipient.tree)
             guard try WorkspaceFilesRoot(target) == recipient.root else { throw WorkspaceLaunchError.directoryChanged }
         }
     }
@@ -134,14 +162,21 @@ extension TerminalSidebarModel {
     func finishDispatch() {
         guard let dispatch = pendingDispatch else { return }
         pendingDispatch = nil
+        Task { await launchDispatch(dispatch) }
+    }
+
+    private func launchDispatch(_ dispatch: WorkspaceDispatch) async {
         var opened = 0
         do {
-            try dispatch.check(in: .shared)
+            try await dispatch.validateLaunch(in: .shared)
             var source = self
             for task in dispatch.recipients {
                 let tab = try source.newSession(
-                    in: dispatch.project, agent: task.tool, name: task.name, groupID: dispatch.groupID,
-                    worktree: task.tree, assignment: WorkspaceAssignment(task.prompt, root: task.root, base: dispatch.bases[task.root])
+                    in: dispatch.project, agent: task.tool, name: task.name, directory: task.root.directory,
+                    groupID: dispatch.groupID, worktree: task.tree,
+                    assignment: WorkspaceAssignment(
+                        task.prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation
+                    )
                 )
                 guard let tab, tab.window != nil else { throw WorkspaceLaunchError.cannotCreateTab }
                 source = tab.sidebar
@@ -150,7 +185,7 @@ extension TerminalSidebarModel {
         } catch {
             guard let window = current.window?.tabGroup?.selectedWindow ?? current.window else { return }
             let count = opened
-            LocalizedAlert(
+            _ = await LocalizedAlert(
                 message: localized("Opened \(count) of \(dispatch.recipients.count) agent tabs."),
                 detail: error.localizedDescription
             ).beginSheetModal(for: window)

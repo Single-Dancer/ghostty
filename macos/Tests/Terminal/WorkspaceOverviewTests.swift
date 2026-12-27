@@ -68,6 +68,21 @@ struct WorkspaceOverviewTests {
         #expect(!WorkspaceOverview.containsEvent(from: parent))
         #expect(!WorkspaceOverview.containsEvent(from: nil))
 
+        let confirmation = Sheet(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        confirmation.owner = sheet
+        let nested = WorkspaceOverview.containsEvent(from: confirmation)
+        #expect(nested)
+        var keys = WorkspaceOverview.Modifiers()
+        let shift = GHOSTTY_MODS_SHIFT.rawValue
+        let control = GHOSTTY_MODS_CTRL.rawValue
+        let forwarded = [
+            keys.forwardedFlags(shift, code: 0x38, modifier: shift, pressed: true, inOverview: false),
+            keys.forwardedFlags(shift | control, code: 0x3B, modifier: control, pressed: true, inOverview: nested),
+            keys.forwardedFlags(control, code: 0x38, modifier: shift, pressed: false, inOverview: nested),
+            keys.forwardedFlags(0, code: 0x3B, modifier: control, pressed: false, inOverview: false),
+        ]
+        #expect(forwarded == [shift, nil, 0, nil])
+
         controller.titleOverride = "original"
         controller.hidesOverviewTitle = true
         controller.titleOverride = "updated"
@@ -76,6 +91,7 @@ struct WorkspaceOverviewTests {
         #expect(parent.title == "updated")
         controller.sidebar.showsAgentOverview = false
         #expect(!WorkspaceOverview.containsEvent(from: sheet))
+        #expect(!WorkspaceOverview.containsEvent(from: confirmation))
 
         let sidebar = controller.sidebar
         sidebar.current.window = parent

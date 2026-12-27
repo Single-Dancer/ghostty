@@ -47,8 +47,15 @@ enum WorkspaceOverview {
     @MainActor
     static func containsEvent(from window: NSWindow?) -> Bool {
         if (window?.windowController as? TerminalController)?.sidebar.gitPreview != nil { return true }
-        guard let sidebar = (window?.sheetParent?.windowController as? TerminalController)?.sidebar else { return false }
-        return sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
+        // Test and merge confirmations can be sheets on top of the overview.
+        var parent = window?.sheetParent
+        while let sheet = parent {
+            if let sidebar = (sheet.windowController as? TerminalController)?.sidebar {
+                return sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
+            }
+            parent = sheet.sheetParent
+        }
+        return false
     }
 
     /// A press and release can straddle the sheet. Match them per surface
@@ -203,7 +210,9 @@ struct WorkspaceOverviewView: View {
         let filtered = agents.filter(matches)
         Group {
             if let handoff, !hidden {
-                WorkspaceDispatchView(model: model, project: handoff.project, context: handoff.context) {
+                WorkspaceDispatchView(
+                    model: model, project: handoff.project, context: handoff.context, initialDraft: handoff.initialDraft
+                ) {
                     self.handoff = nil
                 }
             } else {
