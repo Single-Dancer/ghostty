@@ -12,6 +12,7 @@ struct GitRepositoryMenu: View {
         Menu {
             Button { page = .history } label: { Label("Commit History", systemImage: "clock") }
             Button { page = .branches } label: { Label("Branches & Worktrees", systemImage: "arrow.triangle.branch") }
+            Button { page = .worktrees } label: { Label("Manage Worktrees…", systemImage: "square.stack.3d.up") }
             Divider()
             if let snapshot = review.snapshot, let upstream = snapshot.upstream {
                 Button {
@@ -70,11 +71,12 @@ private struct GitConfirmation: Identifiable {
     let title: String
     let message: String
     let action: WorkspaceGitOperations.Action
+    var removalTarget: WorkspaceGitOperations?
 
     @MainActor func alert(for review: WorkspaceGitPreview, dismiss: (() -> Void)? = nil) -> Alert {
         let run = {
             dismiss?()
-            review.perform(action)
+            review.perform(action, removalTarget: removalTarget)
         }
         let button: Alert.Button
         if case .remove = action {
@@ -88,7 +90,7 @@ private struct GitConfirmation: Identifiable {
 
 struct GitReferenceSheet: View {
     enum Page: String, Identifiable {
-        case history, branches
+        case history, branches, worktrees
         var id: String { rawValue }
     }
 
@@ -101,6 +103,8 @@ struct GitReferenceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [GitHistoryEntry] = []
     @State private var branches: [GitLocalBranch] = []
+    @State private var worktrees: [WorkspaceWorktreeEntry] = []
+    @State private var refresh = UUID()
     @State private var loading = true
     @State private var error: Error?
     @State private var request: GitConfirmation?
@@ -119,9 +123,12 @@ struct GitReferenceSheet: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
-                Label(operations.snapshot.branch, systemImage: "arrow.triangle.branch")
+                Label(displayedBranch, systemImage: "arrow.triangle.branch")
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if page == .worktrees {
+                    Button("Refresh") { refresh = UUID() }.disabled(loading)
+                }
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -129,14 +136,20 @@ struct GitReferenceSheet: View {
         .frame(width: min(520, max(250, availableSize.width - 40)),
                height: min(420, max(230, availableSize.height - 40)))
         .interfaceLanguage()
-        .task(id: page) { await load() }
+        .task(id: page.rawValue + refresh.uuidString) { await load() }
         .alert(item: $request) { $0.alert(for: review) { dismiss() } }
+    }
+
+    private var displayedBranch: String {
+        if page == .worktrees, let target = worktrees.first?.target { return target.snapshot.branch }
+        return operations.snapshot.branch
     }
 
     private var pages: some View {
         Picker("Git Operations", selection: $page) {
             Text("Commit History").tag(Page.history)
-            Text("Branches & Worktrees").tag(Page.branches)
+            Text("Branches").tag(Page.branches)
+            Text("Worktrees").tag(Page.worktrees)
         }
     }
 
@@ -148,6 +161,21 @@ struct GitReferenceSheet: View {
                 Text(verbatim: error.localizedDescription)
                 Button("Retry") { Task { await load() } }
             }.padding()
+        } else if page == .worktrees {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(worktrees) { entry in
+                        WorkspaceWorktreeRow(entry: entry, operations: operations) { branch, identity in
+                            request = .init(
+                                title: localized("Remove Worktree"),
+                                message: localized("Remove the directory \(branch.checkout)? The branch \(branch.id) will be kept."),
+                                action: .remove(branch, expected: identity), removalTarget: entry.target
+                            )
+                        }
+                        Divider()
+                    }
+                }.padding(.horizontal, 16)
+            }.id(refresh)
         } else if page == .history {
             if entries.isEmpty {
                 Text("No commits yet").foregroundStyle(.secondary)
@@ -191,9 +219,7 @@ struct GitReferenceSheet: View {
                         request = .init(title: localized("Merge"), message: localized("Fast-forward \(operations.snapshot.branch) to \(branch.id)?"), action: .merge(branch))
                     }
                     if !branch.checkout.isEmpty && branch.checkout != operations.identity.commonDirectory.deletingLastPathComponent().path {
-                        Button("Remove Worktree…", role: .destructive) {
-                            request = .init(title: localized("Remove Worktree"), message: localized("Remove the directory \(branch.checkout)? The branch \(branch.id) will be kept."), action: .remove(branch))
-                        }
+                        Button("Manage Worktrees…") { page = .worktrees }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -209,6 +235,7 @@ struct GitReferenceSheet: View {
             switch page {
             case .history: entries = try await operations.history()
             case .branches: branches = try await operations.branches()
+            case .worktrees: worktrees = try await operations.worktrees()
             }
         } catch {
             if !Task.isCancelled { self.error = error }

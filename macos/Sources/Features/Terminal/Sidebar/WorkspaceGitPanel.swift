@@ -28,8 +28,16 @@ extension WorkspaceGitPreview {
         perform(.commit(commitMessage))
     }
 
-    func perform(_ action: WorkspaceGitOperations.Action) {
-        guard let operations else { return }
+    func perform(_ action: WorkspaceGitOperations.Action, removalTarget: WorkspaceGitOperations? = nil) {
+        guard var operations else { return }
+        if let removalTarget {
+            guard case .remove = action, removalTarget.identity == operations.identity,
+                  removalTarget.snapshot.root.path == operations.snapshot.root.path else {
+                operationError = WorkspaceGitError.repositoryChanged
+                return
+            }
+            operations = removalTarget
+        }
         let repository = operations.identity.commonDirectory.path
         guard Self.writing.insert(repository).inserted else {
             operationError = WorkspaceGitError.gitMessage("Another Git operation is running in this repository.")

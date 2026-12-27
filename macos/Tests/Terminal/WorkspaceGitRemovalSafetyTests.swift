@@ -24,6 +24,37 @@ struct WorkspaceGitRemovalSafetyTests {
         try await panel.perform(.remove(task))
     }
 
+    @Test(arguments: ["switch", "detach", "commit", "target"])
+    func checkoutChangesDuringRemovalScanAreRejected(change: String) async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        let tree = try linkedTree(in: repo)
+        try tree.git("switch", "-c", "unmerged")
+        try tree.git("commit", "--allow-empty", "-m", "other work")
+        try tree.git("switch", "task")
+        let panel = try await WorkspaceGitOperations(
+            snapshot: WorkspaceGitChanges.snapshot(in: repo.root), identity: WorkspaceCheckoutIdentity(repo.root)
+        )
+        let branches = try await panel.branches()
+        let branch = try #require(branches.first { $0.id == "task" })
+        let original = try WorkspaceCheckoutIdentity(tree.root)
+        var scanned = false
+        await #expect(throws: WorkspaceGitError.self) {
+            try await panel.removalIdentity(branch, confirming: true) { _ in
+                switch change {
+                case "switch": try tree.git("switch", "unmerged")
+                case "detach": try tree.git("switch", "--detach", "HEAD")
+                case "commit": try tree.git("commit", "--allow-empty", "-m", "new tip")
+                default: try repo.git("switch", "-c", "different-target")
+                }
+                scanned = true
+                return false
+            }
+        }
+        #expect(scanned)
+        #expect(try WorkspaceCheckoutIdentity(tree.root) == original)
+    }
+
     @Test(arguments: ["--assume-unchanged", "--skip-worktree"])
     func hiddenChangesSurviveRemovalAttempt(flag: String) async throws {
         let repo = try Repository()

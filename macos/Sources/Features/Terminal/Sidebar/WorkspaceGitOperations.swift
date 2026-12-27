@@ -11,7 +11,7 @@ struct WorkspaceGitOperations: Sendable {
         case hunk(GitChangeFile, WorkspaceDiff, Int)
         case commit(String)
         case pull, push(GitPushTarget)
-        case merge(GitLocalBranch), remove(GitLocalBranch)
+        case merge(GitLocalBranch), remove(GitLocalBranch, expected: WorkspaceCheckoutIdentity? = nil)
     }
 
     func perform(_ action: Action) async throws {
@@ -37,8 +37,8 @@ struct WorkspaceGitOperations: Sendable {
         case .push(let target): try await push(target, current: current)
         case .merge(let branch):
             try await merge(branch, current: current)
-        case .remove(let branch):
-            try await remove(branch)
+        case .remove(let branch, let expected):
+            try await remove(branch, expected: expected)
         }
     }
 

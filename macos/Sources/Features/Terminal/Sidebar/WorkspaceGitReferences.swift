@@ -128,7 +128,15 @@ extension WorkspaceGitOperations {
         }
     }
 
-    func remove(_ branch: GitLocalBranch) async throws {
+    func remove(_ branch: GitLocalBranch, expected: WorkspaceCheckoutIdentity?) async throws {
+        let tree = try await removalIdentity(branch, confirming: true)
+        guard expected == nil || expected == tree else { throw WorkspaceGitError.repositoryChanged }
+        try await write(["worktree", "remove", "--", branch.checkout])
+    }
+
+    func removalIdentity(
+        _ branch: GitLocalBranch, confirming: Bool = false, inUse: (URL) async throws -> Bool = Self.inUse
+    ) async throws -> WorkspaceCheckoutIdentity {
         let directory = URL(fileURLWithPath: branch.checkout, isDirectory: true)
         guard !branch.checkout.isEmpty, branch.checkout != snapshot.root.path, branch.id != snapshot.branch,
               try await branches().contains(branch) else { throw WorkspaceGitError.invalidWorktree }
@@ -140,12 +148,17 @@ extension WorkspaceGitOperations {
         // Git can still associate a branch with a detached checkout during
         // a rebase. Never remove a different tip from the one being reviewed.
         guard let checkout = try await WorkspaceRepository.inspect(directory),
-              checkout.branch == branch.id, checkout.commit == branch.commit else {
+              checkout.branch.utf8.elementsEqual(branch.id.utf8), checkout.commit == branch.commit else {
             throw WorkspaceGitError.repositoryChanged
         }
-        let base = try await WorkspaceGit.read(in: snapshot.root, "merge-base", branch.commit, snapshot.head)
+        let base = try await WorkspaceGit.read(in: snapshot.root, "--no-replace-objects", "merge-base", branch.commit, snapshot.head)
         guard base == branch.commit else {
             throw WorkspaceGitError.gitMessage("Merge this branch into the current branch before removing its worktree.")
+        }
+        if confirming {
+            // Keep expensive status reads ahead of the ignored-file scan.
+            _ = try await validate()
+            guard try await branches().contains(branch) else { throw WorkspaceGitError.repositoryChanged }
         }
         // Both status and worktree remove can overlook files hidden by
         // assume-unchanged or skip-worktree. Never clear the user's flags.
@@ -164,13 +177,27 @@ extension WorkspaceGitOperations {
                 "status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none",
             ], maxBytes: 4 * 1_024 * 1_024, overrides: overrides
         )
-        guard contents.isEmpty, !(await Self.inUse(directory)) else {
+        guard contents.isEmpty, !(try await inUse(directory)) else {
             throw WorkspaceGitError.gitMessage("Close sessions in this worktree and check for changes, untracked or ignored files.")
         }
-        guard try await branches().contains(branch), try WorkspaceCheckoutIdentity(directory) == tree else {
-            throw WorkspaceGitError.repositoryChanged
+        if confirming {
+            // A switch or a commit during either scan leaves directory identities
+            // intact. Check just the two tips immediately before the path-only write.
+            async let target: Void = Self.checkTip(in: snapshot.root, branch: snapshot.branch, commit: snapshot.head)
+            try await Self.checkTip(in: directory, branch: branch.id, commit: branch.commit)
+            try await target
         }
-        try await write(["worktree", "remove", "--", directory.path])
+        guard try WorkspaceCheckoutIdentity(directory) == tree else { throw WorkspaceGitError.repositoryChanged }
+        return tree
+    }
+
+    private static func checkTip(in directory: URL, branch: String, commit: String) async throws {
+        let head = try await WorkspaceGit.preview(
+            in: directory, WorkspaceGit.previewCheckout + ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+            maxBytes: 8192
+        )
+        let reference = branch == "HEAD · \(commit.prefix(7))" ? "HEAD" : "refs/heads/\(branch)"
+        guard head.elementsEqual("\(commit)\n\(reference)\n".utf8) else { throw WorkspaceGitError.repositoryChanged }
     }
 
     // With -v, normal cached entries start with "H ". Split by NUL at
@@ -185,7 +212,7 @@ extension WorkspaceGitOperations {
         return true
     }
 
-    private static func inUse(_ directory: URL) async -> Bool {
+    static func inUse(_ directory: URL) async -> Bool {
         let components = directory.pathComponents
         let paths = await sessionDirectories()
         return paths.contains { path in
@@ -197,11 +224,16 @@ extension WorkspaceGitOperations {
 
     // Resolve aliases off the main actor, including for hidden Quick Terminals.
     @MainActor private static func sessionDirectories() -> Set<String> {
-        var paths = Set<String>()
+        var paths = WorkspaceDependencyQueue.shared.pendingDirectories
+        for run in WorkspaceCommandsStore.shared.runs where run.state.active {
+            paths.insert(run.root.directory.path)
+        }
         for window in NSApp.windows {
             guard let owner = window.windowController as? BaseTerminalController else { continue }
             for surface in owner.surfaceTree {
                 if let path = surface.workspaceCheckout?.worktree.directory.path { paths.insert(path) }
+                if let directory = surface.workspaceAgent?.directory.path { paths.insert(directory) }
+                if let path = surface.pendingWorkspaceLaunch?.workingDirectory { paths.insert(path) }
                 if let pwd = surface.pwd, pwd.hasPrefix("/") { paths.insert(pwd) }
             }
         }
