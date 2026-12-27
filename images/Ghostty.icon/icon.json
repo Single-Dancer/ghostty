@@ -1,163 +1,171 @@
 {
-  "color-space-for-untagged-svg-colors" : "display-p3",
-  "fill" : {
-    "linear-gradient" : [
-      "display-p3:0.87945,0.87945,0.87945,1.00000",
-      "display-p3:0.40000,0.40000,0.40392,1.00000"
-    ]
-  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "srgb:0.02400,0.11370,0.18430,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "srgb:0.00784,0.01961,0.04706,1.00000"
+      }
+    },
+    {
+      "appearance" : "tinted",
+      "value" : {
+        "solid" : "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    }
+  ],
   "groups" : [
     {
-      "blend-mode" : "normal",
       "layers" : [
         {
-          "blend-mode" : "overlay",
-          "fill" : {
-            "linear-gradient" : [
-              "srgb:1.00000,1.00000,1.00000,1.00000",
-              "srgb:0.00000,0.00000,0.00000,1.00000"
+          "glass" : false,
+          "image-name" : "Pipa.png",
+          "name" : "Pipa mono highlight",
+          "position" : {
+            "scale" : 0.82,
+            "translation-in-points" : [
+              15,
+              -19
             ]
           },
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "gloss.png",
-          "name" : "GlossTop",
-          "opacity" : 0.25,
-          "position" : {
-            "scale" : 0.98,
-            "translation-in-points" : [
-              0.90625,
-              -236.4609375
-            ]
-          }
+          "fill" : {
+            "solid" : "srgb:1.00000,1.00000,1.00000,1.00000"
+          },
+          "opacity-specializations" : [
+            {
+              "value" : 0
+            },
+            {
+              "appearance" : "tinted",
+              "value" : 0.49
+            }
+          ]
         },
         {
-          "blend-mode" : "normal",
-          "fill" : "automatic",
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "gloss.png",
-          "name" : "gloss",
+          "glass" : true,
+          "image-name" : "Pipa.png",
+          "name" : "Pipa",
           "position" : {
-            "scale" : 0.98,
+            "scale" : 0.82,
             "translation-in-points" : [
-              0.90625,
-              -236.4609375
+              15,
+              -19
             ]
           }
         }
       ],
       "lighting" : "individual",
-      "name" : "Group 4",
+      "name" : "Pipa",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.5
+        "opacity" : 0.13
       },
       "translucency" : {
         "enabled" : true,
-        "value" : 0.5
-      }
-    },
-    {
-      "blend-mode" : "overlay",
-      "layers" : [
-        {
-          "blend-mode" : "overlay",
-          "fill" : "automatic",
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "Screen Effects.png",
-          "name" : "Screen Effects"
-        },
-        {
-          "blend-mode" : "overlay",
-          "fill" : "automatic",
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "Screen Effects.png",
-          "name" : "Screen Effects"
-        }
-      ],
-      "lighting" : "individual",
-      "name" : "Group 3",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+        "value" : 0.1
       },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
-    },
-    {
-      "blur-material" : null,
-      "layers" : [
+      "specular-specializations" : [
         {
-          "blend-mode" : "normal",
-          "fill" : "automatic",
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "Ghostty.png",
-          "name" : "Ghostty",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              -185.015625,
-              -143.8359375
-            ]
-          }
+          "value" : false
         },
         {
-          "blend-mode" : "normal",
-          "fill" : {
-            "solid" : "extended-srgb:0.00000,0.47843,1.00000,1.00000"
+          "appearance" : "tinted",
+          "value" : true
+        }
+      ]
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "Terminal.png",
+          "name" : "Prompt and window controls",
+          "position" : {
+            "scale" : 0.847,
+            "translation-in-points" : [
+              -5,
+              -9
+            ]
           },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "Ghostty.png",
-          "name" : "GhosttyBlur",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              -186.59375,
-              -143.8359375
-            ]
-          }
+          "fill-specializations" : [
+            {
+              "appearance" : "tinted",
+              "value" : {
+                "solid" : "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
         },
         {
           "glass" : false,
-          "hidden" : false,
-          "image-name" : "Screen.png",
-          "name" : "Screen"
+          "image-name" : "Melody.png",
+          "name" : "Musical notation",
+          "position" : {
+            "scale" : 0.833,
+            "translation-in-points" : [
+              3,
+              -3
+            ]
+          },
+          "fill-specializations" : [
+            {
+              "appearance" : "tinted",
+              "value" : {
+                "solid" : "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
       "lighting" : "individual",
-      "name" : "Group 2",
+      "name" : "Terminal and melody",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.5
+        "opacity" : 0.08
       },
+      "specular" : false,
       "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
+        "enabled" : true,
+        "value" : 0.12
       }
     },
     {
-      "blend-mode" : "normal",
-      "blur-material" : null,
-      "hidden" : false,
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "Inner Bevel 6px.png",
-          "name" : "Inner Bevel 6px"
+          "image-name" : "Landscape.png",
+          "name" : "Moonlit mountains",
+          "position" : {
+            "scale" : 0.87,
+            "translation-in-points" : [
+              0,
+              -5
+            ]
+          },
+          "opacity-specializations" : [
+            {
+              "value" : 1
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0.72
+            },
+            {
+              "appearance" : "tinted",
+              "value" : 0.36
+            }
+          ]
         }
       ],
       "lighting" : "individual",
-      "name" : "Group 1",
+      "name" : "Landscape",
       "shadow" : {
-        "kind" : "layer-color",
-        "opacity" : 0.2
+        "kind" : "none",
+        "opacity" : 0
       },
       "specular" : false,
       "translucency" : {
