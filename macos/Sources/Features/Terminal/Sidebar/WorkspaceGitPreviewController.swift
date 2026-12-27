@@ -12,8 +12,28 @@ extension TerminalController {
 
     func openGitPreview(at expected: WorkspaceSessionLocation? = nil, root: URL? = nil) {
         guard canShowGitChanges, let location = sidebar.current.location, let path = location.directory,
-              expected == nil || expected == location, let container = terminalViewContainer else { return }
-        let review = WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root)
+              expected == nil || expected == location else { return }
+        presentGitPreview(WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root))
+    }
+
+    // The overview refers to the checkout where the agent started, even if
+    // the terminal now reports a different current directory.
+    func openAgentReview(_ request: WorkspaceReviewRequest, source: Ghostty.SurfaceView) {
+        guard sidebar.mode == .workspace, canShowSessionSwitcher,
+              let window, window.firstResponder === source, surfaceTree.contains(source) else { return }
+        let base = request.base
+        guard (try? WorkspaceCheckoutIdentity(base.root)) == base.identity else {
+            LocalizedAlert(message: WorkspaceGitError.invalidWorktree.localizedDescription)
+                .beginSheetModal(for: window)
+            return
+        }
+        presentGitPreview(WorkspaceGitPreview(
+            source: source.id, directory: base.root, root: base.root, comparison: request.comparison, identity: base.identity
+        ))
+    }
+
+    private func presentGitPreview(_ review: WorkspaceGitPreview) {
+        guard let container = terminalViewContainer else { return }
         sidebar.gitPreview = review
         let host = GitPreviewHost(rootView: WorkspaceGitPreviewView(review: review, sidebar: sidebar))
         host.sizingOptions = []
@@ -77,6 +97,8 @@ extension TerminalController {
                 review.focus = .code
             } else if !review.filter.isEmpty && !reading {
                 review.filter = ""
+            } else if review.comparison != nil {
+                review.showWorktree()
             } else {
                 closeGitPreview()
             }

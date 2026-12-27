@@ -42,7 +42,7 @@ struct WorkspaceGitPreviewView: View {
             )
             HStack(spacing: 0) {
                 if layout.filesWidth > 0 {
-                    files(layout)
+                    files(layout, availableSize: geometry.size)
                         .frame(width: layout.filesWidth)
                         .background {
                             if sidebar.usesGlass && !layout.compact {
@@ -111,13 +111,19 @@ struct WorkspaceGitPreviewView: View {
         }
     }
 
+    private var backHint: String {
+        review.comparison == nil ? localized("Esc  Back to Terminal") : localized("Esc  Git Changes")
+    }
+
     private var back: some View {
-        Button {
-            sidebar.current.window?.terminalController?.closeGitPreview()
+        let comparing = review.comparison != nil
+        return Button {
+            if comparing { review.showWorktree() } else { sidebar.current.window?.terminalController?.closeGitPreview() }
         } label: {
             Image(systemName: "chevron.backward").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .accessibilityLabel("Back to Terminal").help("Back to Terminal (Esc)")
+        .accessibilityLabel(comparing ? localized("Git Changes") : localized("Back to Terminal"))
+        .help(backHint)
     }
 
     private var refresh: some View {
@@ -128,22 +134,26 @@ struct WorkspaceGitPreviewView: View {
         .disabled(review.loading || review.busy)
     }
 
-    private func files(_ layout: WorkspaceGitPreviewLayout) -> some View {
+    private func files(_ layout: WorkspaceGitPreviewLayout, availableSize: CGSize) -> some View {
         let compact = layout.compact
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 back
-                Text("Git Changes").font(.headline)
+                Text(review.comparison == nil ? localized("Git Changes") : localized("Review Changes")).font(.headline)
                 Spacer()
                 refresh
-                GitRepositoryMenu(review: review)
+                if review.comparison == nil {
+                    GitRepositoryMenu(review: review, availableSize: availableSize)
+                }
             }
             .padding(.horizontal, 8).frame(height: 44)
             if compact {
                 WorkspaceGitPreviewTitle(review: review, width: layout.filesWidth - 24)
                     .padding(.bottom, 10)
             }
-            if review.showsCommitPanel {
+            if review.comparison != nil {
+                GitReviewHeader(review: review)
+            } else if review.showsCommitPanel {
                 GitCommitPanel(review: review, focused: $focused)
                 Divider().padding(.bottom, 10)
             }
@@ -178,7 +188,7 @@ struct WorkspaceGitPreviewView: View {
                     } else {
                         Text("↩  View Changes")
                         Spacer()
-                        Text("Esc  Back to Terminal")
+                        Text(backHint)
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -206,6 +216,8 @@ struct WorkspaceGitPreviewView: View {
             GitPreviewMessage(icon: "exclamationmark.triangle", title: localized("Cannot view changes"), detail: failure) {
                 Button("Retry") { review.refresh() }
             }
+        } else if review.comparison != nil {
+            GitPreviewMessage(icon: "equal", title: localized("No changes between revisions"))
         } else {
             GitPreviewMessage(icon: "checkmark.circle", title: localized("No uncommitted changes in the main repository"),
                               detail: localized("Only submodule commit IDs are compared. Changes inside submodules are excluded."))
@@ -274,7 +286,7 @@ struct WorkspaceGitPreviewView: View {
                     Text(review.focus == .files ? localized("↑ ↓  Switch File") : localized("Tab  Switch Focus"))
                     Text("⌘R  Refresh")
                 }
-                Text("Esc  Back to Terminal")
+                Text(backHint)
             }
         }
         .font(.caption).foregroundStyle(.secondary)

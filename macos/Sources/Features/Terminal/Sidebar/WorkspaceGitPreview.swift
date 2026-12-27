@@ -65,7 +65,9 @@ final class WorkspaceGitPreview: ObservableObject {
     @Published var ignoringWhitespace = false { didSet { compare() } }
     @Published var granularity = WorkspaceDiffGranularity.word { didSet { compare() } }
 
-    static let order: [GitChangeGroup] = [.conflict, .unstaged, .staged, .untracked]
+    static let order: [GitChangeGroup] = [.conflict, .unstaged, .staged, .untracked, .committed]
+    @Published private(set) var comparison: GitRevisionComparison?
+    @Published private var reviewed: [GitRevisionReview: Set<String>] = [:]
     @Published var commitMessage = ""
     @Published var operationError: Error?
     @Published var result: String.LocalizationValue?
@@ -78,10 +80,51 @@ final class WorkspaceGitPreview: ObservableObject {
     private var watch: WorkspaceGitPreviewWatch?
     private(set) var text: (old: String, new: String)?
 
-    init(source: UUID, directory: URL, root: URL? = nil) {
+    init(
+        source: UUID, directory: URL, root: URL? = nil, comparison: GitRevisionComparison? = nil,
+        identity: WorkspaceCheckoutIdentity? = nil
+    ) {
         self.source = source
         self.directory = directory
         self.root = root
+        self.comparison = comparison
+        self.identity = identity
+    }
+
+    var reviewedFiles: Set<String> {
+        guard let pair = snapshot?.revisions else { return [] }
+        return reviewed[pair] ?? []
+    }
+
+    func toggleReviewed(_ file: GitChangeFile) {
+        guard let snapshot, let pair = snapshot.revisions, !loading, failure == nil, !stopped,
+              snapshot.containsCommittedFile(file) else { return }
+        if reviewedFiles.contains(file.id) {
+            reviewed[pair]?.remove(file.id)
+        } else {
+            reviewed[pair, default: []].insert(file.id)
+        }
+    }
+
+    func showWorktree() {
+        showComparison(nil)
+    }
+
+    func showComparison(_ comparison: GitRevisionComparison?) {
+        guard !busy, !stopped else { return }
+        // Never expose the previous mode's list as writable while reloading.
+        snapshot = nil
+        selected = nil
+        text = nil
+        detail = .loading
+        canApplyHunks = false
+        groups = [:]
+        collapsed.removeAll()
+        filter = ""
+        result = nil
+        showFileList()
+        self.comparison = comparison
+        refresh()
     }
 
     func stop() {
@@ -103,11 +146,11 @@ final class WorkspaceGitPreview: ObservableObject {
         search = nil
         scanError = nil
         let location = identity == nil ? directory : root ?? directory
-        scan = Task { [weak self, identity] in
+        scan = Task { [weak self, identity, comparison] in
             do {
                 // The actual checkout paths are only known after status returns.
                 let since = max(flushed, FSEventsGetCurrentEventId())
-                let (snapshot, checked) = try await Self.inspect(location, expected: identity)
+                let (snapshot, checked) = try await Self.inspect(location, expected: identity, comparison: comparison)
                 guard !Task.isCancelled, let self else { return }
                 if let root, snapshot.root.path != root.path { throw WorkspaceGitError.invalidWorktree }
                 root = snapshot.root
@@ -116,6 +159,7 @@ final class WorkspaceGitPreview: ObservableObject {
                 self.snapshot = snapshot
                 loading = false
                 applyFilter(reload: true)
+                guard comparison == nil else { return }
                 watch = WorkspaceGitPreviewWatch(root: snapshot.root, checkout: checked, since: since) { [weak self] in
                     self?.stale = true
                 }
@@ -129,10 +173,18 @@ final class WorkspaceGitPreview: ObservableObject {
     }
 
     private nonisolated static func inspect(
-        _ location: URL, expected: WorkspaceCheckoutIdentity?
+        _ location: URL, expected: WorkspaceCheckoutIdentity?, comparison: GitRevisionComparison?
     ) async throws -> (GitChangeSnapshot, WorkspaceCheckoutIdentity) {
         if let expected, try WorkspaceCheckoutIdentity(location) != expected {
             throw WorkspaceGitError.invalidWorktree
+        }
+        if let comparison {
+            let root = try await WorkspaceGitChanges.root(in: location)
+            let checkout = try WorkspaceCheckoutIdentity(root)
+            if let expected, expected != checkout { throw WorkspaceGitError.invalidWorktree }
+            let snapshot = try await WorkspaceGitRevisions(root: root).snapshot(comparison)
+            guard try WorkspaceCheckoutIdentity(root) == checkout else { throw WorkspaceGitError.invalidWorktree }
+            return (snapshot, checkout)
         }
         let snapshot = try await WorkspaceGitChanges.snapshot(in: location)
         let checkout = try WorkspaceCheckoutIdentity(snapshot.root)
@@ -174,11 +226,13 @@ final class WorkspaceGitPreview: ObservableObject {
         guard !files.isEmpty else { return }
         let current = files.firstIndex { $0.id == selected?.id } ?? (offset > 0 ? -1 : files.count)
         let index = min(files.count - 1, max(0, current + offset))
-        if files[index] != selected { select(files[index]) }
+        if files[index].id != selected?.id { select(files[index]) }
     }
 
     func select(_ file: GitChangeFile, expanded: Bool = false) {
-        guard let snapshot, let identity, !loading, scanError == nil else { return }
+        guard let snapshot, let identity, !loading, scanError == nil, !stopped,
+              (file.group == .committed) == (comparison != nil) else { return }
+        if comparison != nil, !snapshot.containsCommittedFile(file) { return }
         read?.cancel()
         if focus == .search { focus = .code }
         search = nil

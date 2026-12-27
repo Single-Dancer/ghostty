@@ -19,7 +19,13 @@ struct WorkspaceGitFileList: View {
                             .padding(.trailing, 8)
                             if !review.collapsed.contains(group) {
                                 ForEach(files) { file in
-                                    GitFileRow(file: file, review: review).id(file.id)
+                                    HStack(spacing: 0) {
+                                        if group == .committed {
+                                            GitReviewedButton(review: review, file: file)
+                                        }
+                                        GitFileRow(file: file, review: review)
+                                    }
+                                    .id(file.id)
                                 }
                             }
                         }
@@ -74,9 +80,11 @@ private struct GitFileRow: View {
             review.showDetail = true
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: selected ? "doc.text.fill" : "doc.text")
-                    .foregroundStyle(secondary)
-                    .frame(width: 16).accessibilityHidden(true)
+                if file.group != .committed {
+                    Image(systemName: selected ? "doc.text.fill" : "doc.text")
+                        .foregroundStyle(secondary)
+                        .frame(width: 16).accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: path.lastPathComponent)
                         .fontWeight(selected ? .medium : .regular).truncationMode(.middle)

@@ -5,7 +5,8 @@ extension WorkspaceGitPreview {
     private static var writing = Set<String>()
 
     var operations: WorkspaceGitOperations? {
-        guard let snapshot, let identity, failure == nil, !loading, !busy, !stopped else { return nil }
+        guard comparison == nil, let snapshot, snapshot.revisions == nil, let identity,
+              failure == nil, !loading, !busy, !stopped else { return nil }
         var operations = WorkspaceGitOperations(snapshot: snapshot, identity: identity)
         if let selected, selected.readsWorkingFile, let text {
             operations.reviewedText = (selected, text.new)
@@ -14,7 +15,7 @@ extension WorkspaceGitPreview {
     }
 
     var showsCommitPanel: Bool {
-        guard let snapshot, failure == nil else { return false }
+        guard comparison == nil, let snapshot, failure == nil else { return false }
         return !snapshot.files.isEmpty || !commitMessage.isEmpty
     }
 
@@ -118,7 +119,7 @@ struct GitCommitPanel: View {
 }
 
 extension GitChangeFile {
-    var canChangeIndex: Bool { group != .conflict && !path.hasSuffix("/") }
+    var canChangeIndex: Bool { group != .conflict && group != .committed && !path.hasSuffix("/") }
 }
 
 struct GitIndexButton: View {

@@ -1,7 +1,7 @@
 import Foundation
 
 enum GitChangeGroup: String, CaseIterable, Sendable {
-    case unstaged, staged, untracked, conflict
+    case unstaged, staged, untracked, conflict, committed
 
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum GitChangeGroup: String, CaseIterable, Sendable {
         case .staged: return localized("Staged")
         case .untracked: return localized("Untracked")
         case .conflict: return localized("Conflicts")
+        case .committed: return localized("Changed Files")
         }
     }
 }
@@ -18,7 +19,11 @@ struct GitChangeFile: Identifiable, Hashable, Sendable {
     let path: String
     let oldPath: String?
     let status: String
-    var id: String { "\(group.rawValue)/\(path)" }
+    var id: String {
+        // Both an index and a commit may contain byte-distinct paths that
+        // Swift would otherwise compare equal by Unicode normalization.
+        "\(group.rawValue)/\(Data(path.utf8).base64EncodedString())"
+    }
 
     // Preserve the object IDs from status even if HEAD or the index subsequently moves.
     var oldBlob: String?
@@ -35,6 +40,11 @@ struct GitChangeSnapshot: Sendable {
     let upstream: String?
     let files: [GitChangeFile]
     var settings: [(String, String)] = []
+    var revisions: GitRevisionReview?
+
+    func containsCommittedFile(_ file: GitChangeFile) -> Bool {
+        file.group == .committed && files.contains { $0.path.utf8.elementsEqual(file.path.utf8) && $0 == file }
+    }
 }
 
 enum GitChangeReadError: LocalizedError {
@@ -56,6 +66,12 @@ enum WorkspaceGitChanges {
     static func snapshot(
         in directory: URL, environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws -> GitChangeSnapshot {
+        let root = try await root(in: directory)
+        let settings = try await WorkspaceGit.previewSettings(in: root, environment: environment)
+        return try await status(in: root, settings: settings)
+    }
+
+    static func root(in directory: URL) async throws -> URL {
         guard directory.isFileURL,
               try directory.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == true else {
             throw WorkspaceGitError.gitMessage("Only local worktrees can be previewed.")
@@ -70,14 +86,13 @@ enum WorkspaceGitChanges {
         guard directory.resolvingSymlinksInPath().pathComponents.starts(with: root.pathComponents) else {
             throw WorkspaceGitError.invalidWorktree
         }
-        let settings = try await WorkspaceGit.previewSettings(in: root, environment: environment)
-        return try await status(in: root, settings: settings)
+        return root
     }
 
     // A staged comparison has two immutable objects. A live worktree comparison
     // must still have the same index side, including stage 2 for a conflict.
     static func validateIndex(of file: GitChangeFile, in snapshot: GitChangeSnapshot) async throws {
-        guard file.group != .staged else { return }
+        guard file.group != .staged, file.group != .committed else { return }
         let current = try await status(in: snapshot.root, settings: snapshot.settings, path: file.path)
         guard let entry = current.files.first(where: { $0.id == file.id }),
               entry.oldBlob == file.oldBlob, entry.oldMode == file.oldMode, entry.newMode == file.newMode,
@@ -138,7 +153,8 @@ enum WorkspaceGitChanges {
             } else if record.hasPrefix("# branch.oid ") {
                 head = String(record.dropFirst("# branch.oid ".count))
             } else if record.first == "?" {
-                guard let path = String(bytes: record.utf8.dropFirst(2), encoding: .utf8) else { throw invalidOutput }
+                // The record is already valid UTF-8. A leading U+FEFF belongs to the path.
+                guard let path = String(record.utf8.dropFirst(2)) else { throw invalidOutput }
                 files.append(.init(group: .untracked, path: path, oldPath: nil, status: "?", readsWorkingFile: true))
             } else if record.first != "#" {
                 let original = record.first == "2" ? entries.next() : nil
@@ -161,7 +177,7 @@ enum WorkspaceGitChanges {
         default: throw invalidOutput
         }
         let fields = record.utf8.split(separator: UInt8(ascii: " "), maxSplits: count, omittingEmptySubsequences: false)
-            .compactMap { String(bytes: $0, encoding: .utf8) }
+            .compactMap { String($0) }
         guard fields.count == count + 1, fields[1].count == 2 else { throw invalidOutput }
         let path = fields[count]
         func blob(_ hash: String) -> String? { hash.allSatisfy { $0 == "0" } ? nil : hash }

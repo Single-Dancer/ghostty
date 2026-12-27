@@ -26,6 +26,9 @@ struct WorkspaceGitDetail: View {
         case .staged: return ("HEAD", localized("Index"))
         case .untracked: return (localized("Empty"), localized("Working Directory"))
         case .conflict: return (localized("Ours"), localized("Working Directory (Conflict)"))
+        case .committed:
+            if let pair = review.snapshot?.revisions { return (pair.oldLabel, pair.newLabel) }
+            return (file.oldBlob ?? localized("Empty"), file.newBlob ?? localized("Empty"))
         }
     }
 

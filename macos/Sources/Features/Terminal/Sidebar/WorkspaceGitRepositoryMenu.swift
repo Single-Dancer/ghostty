@@ -2,7 +2,9 @@ import SwiftUI
 
 struct GitRepositoryMenu: View {
     @ObservedObject var review: WorkspaceGitPreview
+    let availableSize: CGSize
     @State private var page: GitReferenceSheet.Page?
+    @State private var pendingReview: GitRevisionComparison?
     @State private var request: GitConfirmation?
     @State private var preparingPush = false
 
@@ -46,11 +48,20 @@ struct GitRepositoryMenu: View {
             }
         }
         .alert(item: $request) { $0.alert(for: review) }
-        .sheet(item: $page) { selected in
+        .sheet(item: $page, onDismiss: openPendingReview) { selected in
             if let operations = review.operations {
-                GitReferenceSheet(review: review, operations: operations, page: selected)
+                GitReferenceSheet(review: review, operations: operations, page: selected, availableSize: availableSize) {
+                    pendingReview = $0
+                    page = nil
+                }
             }
         }
+    }
+
+    private func openPendingReview() {
+        guard let pendingReview else { return }
+        self.pendingReview = nil
+        review.showComparison(pendingReview)
     }
 }
 
@@ -85,6 +96,8 @@ struct GitReferenceSheet: View {
     @ObservedObject var review: WorkspaceGitPreview
     let operations: WorkspaceGitOperations
     @State var page: Page
+    let availableSize: CGSize
+    let open: (GitRevisionComparison) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [GitHistoryEntry] = []
     @State private var branches: [GitLocalBranch] = []
@@ -94,11 +107,14 @@ struct GitReferenceSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Git Operations", selection: $page) {
-                Text("Commit History").tag(Page.history)
-                Text("Branches & Worktrees").tag(Page.branches)
+            Group {
+                if availableSize.width < 390 {
+                    pages.pickerStyle(.menu)
+                } else {
+                    pages.pickerStyle(.segmented)
+                }
             }
-            .pickerStyle(.segmented).labelsHidden().padding(14)
+            .labelsHidden().padding(14)
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -110,10 +126,18 @@ struct GitReferenceSheet: View {
             }
             .padding(14)
         }
-        .frame(width: min(520, max(310, (NSScreen.main?.visibleFrame.width ?? 550) - 48)), height: 420)
+        .frame(width: min(520, max(250, availableSize.width - 40)),
+               height: min(420, max(230, availableSize.height - 40)))
         .interfaceLanguage()
         .task(id: page) { await load() }
         .alert(item: $request) { $0.alert(for: review) { dismiss() } }
+    }
+
+    private var pages: some View {
+        Picker("Git Operations", selection: $page) {
+            Text("Commit History").tag(Page.history)
+            Text("Branches & Worktrees").tag(Page.branches)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -124,32 +148,20 @@ struct GitReferenceSheet: View {
                 Text(verbatim: error.localizedDescription)
                 Button("Retry") { Task { await load() } }
             }.padding()
-        } else if page == .history && entries.isEmpty {
-            Text("No commits yet").foregroundStyle(.secondary)
+        } else if page == .history {
+            if entries.isEmpty {
+                Text("No commits yet").foregroundStyle(.secondary)
+            } else {
+                GitHistoryView(entries: entries, open: open)
+            }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if page == .history {
-                        ForEach(entries) { entry in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: entry.subject).fontWeight(.medium).lineLimit(2).help(entry.subject)
-                                HStack {
-                                    Text(verbatim: String(entry.id.prefix(8))).monospaced()
-                                    Text(verbatim: entry.author).lineLimit(1)
-                                    Spacer()
-                                    Text(verbatim: entry.date)
-                                }.font(.caption).foregroundStyle(.secondary)
-                            }
-                            .textSelection(.enabled)
-                            .padding(.vertical, 10)
-                            Divider()
-                        }
-                    } else {
-                        ForEach(branches) { branch in
-                            branchRow(branch).padding(.vertical, 10)
-                            Divider()
-                        }
+                    ForEach(branches) { branch in
+                        branchRow(branch).padding(.vertical, 10)
+                        Divider()
                     }
+                    GitTrackingBranches(operations: operations, open: open)
                 }.padding(.horizontal, 16)
             }
         }
@@ -171,6 +183,9 @@ struct GitReferenceSheet: View {
             }.lineLimit(1)
             Spacer()
             if !current {
+                Button("Compare") { open(.branch(branch.id)) }
+                    .controlSize(.small)
+                    .disabled(operations.snapshot.head == "(initial)")
                 Menu {
                     Button("Merge into Current Branch…") {
                         request = .init(title: localized("Merge"), message: localized("Fast-forward \(operations.snapshot.branch) to \(branch.id)?"), action: .merge(branch))

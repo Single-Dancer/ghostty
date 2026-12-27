@@ -22,11 +22,15 @@ struct GitLocalBranch: Identifiable, Equatable, Sendable {
 }
 
 extension WorkspaceGitOperations {
-    func history() async throws -> [GitHistoryEntry] {
+    func history(since base: String? = nil) async throws -> [GitHistoryEntry] {
         guard snapshot.head != "(initial)" else { return [] }
+        if let base, ![40, 64].contains(base.utf8.count) || !GitRevisionComparison.isCommitID(base) {
+            throw WorkspaceGitError.invalidWorktree
+        }
+        let range = base.map { "\($0)..\(snapshot.head)" } ?? snapshot.head
         let entries = try await fields([
             "-c", "log.showSignature=false", "log", "-100", "-z", "--no-notes", "--no-decorate",
-            "--format=%H%x00%as%x00%an%x00%s", snapshot.head, "--",
+            "--encoding=UTF-8", "--format=%H%x00%as%x00%an%x00%s", range, "--",
         ], count: 4)
         return entries.map { GitHistoryEntry(id: $0[0], date: $0[1], author: $0[2], subject: $0[3]) }
     }
@@ -42,6 +46,14 @@ extension WorkspaceGitOperations {
             return GitLocalBranch(id: fields[0], commit: fields[1], checkout: path,
                                   remote: fields[3], remoteRef: fields[4], upstream: fields[5])
         }
+    }
+
+    func trackingBranches() async throws -> [String] {
+        let entries = try await fields([
+            "for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=2)%00%(symref)%00", "refs/remotes/",
+        ], count: 2)
+        // origin/HEAD and similar aliases duplicate the underlying branch.
+        return entries.compactMap { $0[1].isEmpty ? $0[0] : nil }
     }
 
     private func fields(_ arguments: [String], count: Int) async throws -> [[String]] {

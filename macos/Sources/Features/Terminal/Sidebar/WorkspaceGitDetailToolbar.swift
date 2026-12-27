@@ -24,8 +24,12 @@ struct WorkspaceGitDetailToolbar: View {
                 .labelsHidden().pickerStyle(.segmented).frame(width: 128)
             }
             comparisonOptions
-            GitIndexButton(files: [file], review: review, placement: .toolbar)
-                .controlSize(narrow ? .small : .regular)
+            if file.group == .committed {
+                GitReviewedButton(review: review, file: file)
+            } else {
+                GitIndexButton(files: [file], review: review, placement: .toolbar)
+                    .controlSize(narrow ? .small : .regular)
+            }
         }
         .padding(.leading, 8).padding(.trailing, narrow ? 8 : 12).frame(height: 44)
         Divider()

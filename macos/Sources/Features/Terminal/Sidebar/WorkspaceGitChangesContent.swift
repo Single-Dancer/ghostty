@@ -43,9 +43,9 @@ extension WorkspaceGitChanges {
         return .text(old: beforeText, new: afterText)
     }
 
-    // Foundation can consume a leading BOM during strict UTF-8 decoding.
+    // Foundation can consume a leading BOM in a blob or a filename during strict UTF-8 decoding.
     // Restore it only when those three bytes are missing from the result.
-    private static func text(_ data: Data) -> String? {
+    static func text(_ data: Data) -> String? {
         guard !data.contains(0), let value = String(data: data, encoding: .utf8) else { return nil }
         if data.count == value.utf8.count { return value }
         let marker = "\u{feff}"

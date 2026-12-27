@@ -43,6 +43,7 @@ struct WorkspaceGitOperations: Sendable {
     }
 
     func validate() async throws -> GitChangeSnapshot {
+        guard snapshot.revisions == nil else { throw GitChangeReadError.indexChanged }
         try checkIdentity()
         try await identity.verifyGit(at: snapshot.root)
         let current = try await WorkspaceGitChanges.snapshot(in: snapshot.root)
