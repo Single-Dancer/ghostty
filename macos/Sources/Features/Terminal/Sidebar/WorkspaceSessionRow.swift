@@ -43,6 +43,7 @@ struct WorkspaceSessionRow: View {
     private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
 
     var body: some View {
+        let isProjectSession = section.project != nil
         Button { model.selectSession(surface) } label: {
             HStack(spacing: model.usesGlass ? 11 : 9) {
                 sessionIcon
@@ -63,8 +64,8 @@ struct WorkspaceSessionRow: View {
                     WorkspaceAgentBadge(status: status, compact: model.usesGlass)
                 }
             }
-            .padding(.leading, model.usesGlass ? 24 : 12)
-            .padding(.trailing, model.usesGlass ? 9 : 12)
+            .padding(.horizontal, model.usesGlass ? 9 : 12)
+            .padding(.leading, isProjectSession && model.usesGlass ? 15 : 0)
             .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 42 : 41, alignment: .leading)
             .contentShape(Rectangle())
             .background {
@@ -77,7 +78,7 @@ struct WorkspaceSessionRow: View {
             }
         }
         .focusable(false)
-        .padding(.leading, model.usesGlass ? 0 : 13)
+        .padding(.leading, isProjectSession && !model.usesGlass ? 13 : 0)
         .onDrag {
             WorkspaceSessionDrag(surface: surface, in: model).itemProvider
         } preview: {
