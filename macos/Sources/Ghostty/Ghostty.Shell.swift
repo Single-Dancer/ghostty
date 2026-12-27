@@ -1,17 +1,16 @@
 extension Ghostty {
     enum Shell {
-        // Characters to escape in the shell.
-        private static let escapeCharacters = "\\ ()[]{}<>\"'`!#$&;|*?\t"
+        // An ASCII metacharacter still has shell meaning inside a combined character or keycap.
+        private static let escapeScalars = Set("\\ ()[]{}<>\"'`!#$&;|*?\t".unicodeScalars)
 
         /// Escape shell-sensitive characters in a string by prefixing each with a
         /// backslash. Suitable for inserting paths/URLs into a live terminal buffer.
         static func escape(_ str: String) -> String {
-            var result = str
-            for char in escapeCharacters {
-                result = result.replacingOccurrences(
-                    of: String(char),
-                    with: "\\\(char)"
-                )
+            var result = ""
+            result.reserveCapacity(str.utf8.count)
+            for scalar in str.unicodeScalars {
+                if escapeScalars.contains(scalar) { result.append("\\") }
+                result.unicodeScalars.append(scalar)
             }
 
             return result
