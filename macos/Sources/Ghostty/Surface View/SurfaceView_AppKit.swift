@@ -861,7 +861,10 @@ extension Ghostty {
 
             // Command keyUp events are never sent to the normal responder chain
             // so we send them here.
-            guard focused, !WorkspaceOverview.containsEvent(from: event.window ?? NSApp.keyWindow) else { return event }
+            let target = event.window ?? NSApp.keyWindow
+            guard focused, !WorkspaceOverview.containsEvent(from: target) else { return event }
+            // Command may have been pressed after Escape closed the popover.
+            if (target as? TerminalWindow)?.consumeDisplayOptionsEscape(event) == true { return nil }
             self.keyUp(with: event)
             return nil
         }

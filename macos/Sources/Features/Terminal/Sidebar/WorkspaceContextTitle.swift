@@ -21,7 +21,7 @@ private struct WorkspaceContextTitle: View {
     var body: some View {
         // Only the selected tab has a populated sidebar. Remove the observer
         // and all path text when entering the privacy-sensitive overview.
-        if model.isVisible, model.mode == .workspace, !model.tabs.isEmpty,
+        if model.isVisible, !model.usesGlass, model.mode == .workspace, !model.tabs.isEmpty,
            !model.showsAgentOverview, let location = tab.location {
             WorkspaceContextFields(location: location, tab: tab, width: availableWidth)
                 .id(location)
@@ -37,7 +37,8 @@ private struct WorkspaceContextTitle: View {
     }
 
     private var availableWidth: CGFloat {
-        let windowWidth = width ?? tab.window?.frame.width ?? 0
+        let reserved = model.isAvailable ? TerminalDisplayOptions.accessoryWidth : 0
+        let windowWidth = max(0, (width ?? tab.window?.frame.width ?? 0) - reserved)
         // Keep room for the window controls, proxy icon and a short task title.
         return min(680, max(0, windowWidth - 164), windowWidth * 0.65)
     }
@@ -48,19 +49,20 @@ private struct WorkspaceContextTitle: View {
     }
 }
 
-private struct WorkspaceContextFields: View {
+struct WorkspaceContextFields: View {
     let location: WorkspaceSessionLocation
     let tab: TerminalSidebarTab
     let width: CGFloat
+    var compactPath = false
     @State private var git: WorkspaceGitContext.State = .plain
     @State private var refresh = 0
 
     var body: some View {
-        HStack(spacing: width < 320 ? 9 : 14) {
+        HStack(spacing: width < 320 ? 9 : compactPath ? 26 : 14) {
             if let directory = location.directory {
                 if case .repository(let context) = git {
                     if width >= 180 {
-                        let path = width < 320 ? (directory as NSString).lastPathComponent : WorkspaceSessionLocation.shortPath(directory)
+                        let path = pathLabel(directory)
                         field("folder", text: path).truncationMode(.head)
                     }
                     field("arrow.triangle.branch", text: context.head.label)
@@ -69,7 +71,7 @@ private struct WorkspaceContextFields: View {
                         field("square.stack.3d.up", text: treeLabel(context))
                     }
                 } else {
-                    field("folder", text: WorkspaceSessionLocation.shortPath(directory))
+                    field("folder", text: compactPath ? pathLabel(directory) : WorkspaceSessionLocation.shortPath(directory))
                         .truncationMode(.head)
                     if git == .unavailable { Text("Git 信息不可用") }
                 }
@@ -77,8 +79,8 @@ private struct WorkspaceContextFields: View {
                 Text(location.pending ? "等待启动" : "未上报目录")
             }
         }
-        .font(.system(size: 12))
-        .foregroundStyle(.secondary)
+        .font(.system(size: compactPath ? 13 : 12))
+        .foregroundStyle(compactPath ? .primary : .secondary)
         .lineLimit(1)
         .truncationMode(.middle)
         .help(details)
@@ -101,6 +103,11 @@ private struct WorkspaceContextFields: View {
         }
     }
 
+    private func pathLabel(_ directory: String) -> String {
+        if compactPath || width < 320 { return (directory as NSString).lastPathComponent }
+        return WorkspaceSessionLocation.shortPath(directory)
+    }
+
     private func treeLabel(_ context: WorkspaceGitContext) -> String {
         guard context.linked else { return "主工作树" }
         let name = context.root.lastPathComponent
@@ -108,7 +115,7 @@ private struct WorkspaceContextFields: View {
     }
 
     private func field(_ symbol: String, text: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: compactPath && width >= 320 ? 9 : 5) {
             Image(systemName: symbol)
             Text(verbatim: text)
         }

@@ -61,6 +61,7 @@ struct CommandPaletteView: View {
     @Binding var isPresented: Bool
     var backgroundColor: Color = Color(nsColor: .windowBackgroundColor)
     var options: [CommandOption]
+    @ObservedObject private var theme = TerminalThemeStore.shared
     @State private var rawQuery = ""
     @State private var selectedIndex: UInt?
     @State private var hoveredOptionID: UUID?
@@ -90,6 +91,7 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
+        let usesGlass = theme.selection == .liquidGlass
         let scheme: ColorScheme = if NSColor(backgroundColor).isLightColor {
             .light
         } else {
@@ -97,7 +99,7 @@ struct CommandPaletteView: View {
         }
 
         VStack(alignment: .leading, spacing: 0) {
-            CommandPaletteQuery(query: $rawQuery) { event in
+            CommandPaletteQuery(query: $rawQuery, usesGlass: usesGlass) { event in
                 switch event {
                 case .exit:
                     isPresented = false
@@ -152,22 +154,30 @@ struct CommandPaletteView: View {
                 }
         }
         .frame(maxWidth: 500)
-        .background(
-            ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                Rectangle()
-                    .fill(backgroundColor)
-                    .blendMode(.color)
-            }
+        .background {
+            if !usesGlass {
+                ZStack {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                    Rectangle()
+                        .fill(backgroundColor)
+                        .blendMode(.color)
+                }
                 .compositingGroup()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: usesGlass ? 16 : 10))
+        .overlay {
+            if !usesGlass {
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color(nsColor: .tertiaryLabelColor).opacity(0.75))
+            }
+        }
+        .shadow(
+            color: usesGlass ? .clear : Color(.sRGBLinear, white: 0, opacity: 0.33),
+            radius: 32, x: 0, y: 12
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color(nsColor: .tertiaryLabelColor).opacity(0.75))
-        )
-        .shadow(radius: 32, x: 0, y: 12)
+        .modifier(TerminalPanelGlass(enabled: usesGlass, cornerRadius: 16))
         .padding()
         .environment(\.colorScheme, scheme)
         .onChange(of: isPresented) { newValue in
@@ -185,11 +195,13 @@ struct CommandPaletteView: View {
 /// The text field for building the query for the command palette.
 private struct CommandPaletteQuery: View {
     @Binding var query: String
+    let usesGlass: Bool
     var onEvent: ((KeyboardEvent) -> Void)?
     @FocusState private var isTextFieldFocused: Bool
 
-    init(query: Binding<String>, onEvent: ((KeyboardEvent) -> Void)? = nil) {
+    init(query: Binding<String>, usesGlass: Bool, onEvent: ((KeyboardEvent) -> Void)? = nil) {
         _query = query
+        self.usesGlass = usesGlass
         self.onEvent = onEvent
     }
 
@@ -221,7 +233,7 @@ private struct CommandPaletteQuery: View {
 
             TextField("Execute a command…", text: $query)
                 .padding()
-                .font(.system(size: 20, weight: .light))
+                .font(usesGlass ? .system(size: 17) : .system(size: 20, weight: .light))
                 .frame(height: 48)
                 .textFieldStyle(.plain)
                 .focused($isTextFieldFocused)

@@ -647,6 +647,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         self.relabelTabs()
     }
 
+    override func fullscreenDidChange() {
+        // Non-native fullscreen restores the saved accessories before this callback.
+        // Apply any theme or sidebar changes made while the titlebar was absent.
+        sidebar.syncWorkspaceToolbar()
+        (window as? TerminalWindow)?.syncSidebarTabBar()
+        super.fullscreenDidChange()
+    }
+
     override func syncAppearance() {
         // When our focus changes, we update our window appearance based on the
         // currently focused surface.
@@ -1338,6 +1346,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         LastWindowPosition.shared.save(window)
 
         if let window = self.window as? TerminalWindow {
+            sidebar.updateWindowWidth(window.frame.width)
             // Expand the title frame to new width.
             // This is needed because when the new window size becomes bigger,
             // window's title will be clipped again.

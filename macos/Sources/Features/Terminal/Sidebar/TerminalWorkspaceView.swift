@@ -3,6 +3,8 @@ import SwiftUI
 struct TerminalWorkspaceView: View {
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject private var catalog = WorkspaceCatalog.shared
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var duplicateShellLabels = Set<WorkspaceShellLabel>()
 
     var body: some View {
         let sections = model.workspaceSections(in: catalog)
@@ -14,34 +16,44 @@ struct TerminalWorkspaceView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.foreground.opacity(0.7))
                 Spacer()
-                Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 24, height: 24)
+                if !model.showsGlassToolbar {
+                    Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
+                        Image(systemName: "magnifyingglass").frame(width: 24, height: 24)
+                    }
+                    .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
+                    .accessibilityLabel("快速切换会话")
+                    WorkspaceLayoutButton(model: model)
                 }
-                .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
-                .accessibilityLabel("快速切换会话")
-                WorkspaceLayoutButton(model: model)
-                Button { model.current.window?.terminalController?.showLightSidebar(nil) } label: {
-                    Image(systemName: "sidebar.left").frame(width: 24, height: 24)
+                if model.usesGlass {
+                    Button { model.chooseDirectory() } label: {
+                        Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .help("添加项目")
+                    .accessibilityLabel("添加项目")
+                    .disabled(catalog.storageError != nil)
                 }
-                .help("切换至轻量侧栏")
-                .accessibilityLabel("切换至轻量侧栏")
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 8)
-            .padding(.vertical, 6)
+            .padding(.leading, model.usesGlass ? 15 : 14)
+            .padding(.trailing, model.usesGlass ? 10 : 8)
+            .padding(.vertical, model.usesGlass ? 4 : 6)
 
             if let error = catalog.storageError {
                 Text(verbatim: error).font(.caption).padding(10)
             }
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: model.usesGlass ? 4 : 8) {
                         ForEach(sections) { section in
                             projectSection(section, selection: selection)
                         }
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.leading, model.usesGlass ? 15 : 7)
+                    .padding(.trailing, model.usesGlass ? 8 : 7)
                     .padding(.bottom, 6)
+                    .onPreferenceChange(WorkspaceShellLabelCounts.self) { counts in
+                        let duplicates = WorkspaceShellLabelCounts.duplicates(in: counts)
+                        if duplicates != duplicateShellLabels { duplicateShellLabels = duplicates }
+                    }
                 }
                 .onAppear { if let selection { proxy.scrollTo(selection) } }
                 .onChange(of: selection) { if let id = $0 { proxy.scrollTo(id) } }
@@ -55,15 +67,15 @@ struct TerminalWorkspaceView: View {
                         Button("将当前目录添加为项目") { model.addDirectory(of: focused) }
                     }
                     Divider()
-                    Button("轻量侧栏") { model.current.window?.terminalController?.showLightSidebar(nil) }
+                    Button("轻量模式") { model.current.window?.terminalController?.showLightSidebar(nil) }
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
             }
             Button { model.chooseDirectory() } label: {
                 Label("添加项目", systemImage: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 48 : 36, alignment: .leading)
+                    .padding(.horizontal, model.usesGlass ? 20 : 14)
                     .contentShape(Rectangle())
             }
             .disabled(catalog.storageError != nil)
@@ -73,14 +85,14 @@ struct TerminalWorkspaceView: View {
     }
 
     private func projectSection(_ section: WorkspaceSection, selection: UUID?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: model.usesGlass ? 0 : 2) {
             if let project = section.project {
                 projectHeader(project, section: section)
             } else {
                 Text("未分组")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(model.foreground.opacity(0.65))
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, model.usesGlass ? 0 : 7)
                     .padding(.vertical, 5)
             }
             if section.project?.isCollapsed != true {
@@ -105,13 +117,19 @@ struct TerminalWorkspaceView: View {
             WorkspaceSessionRow(
                 model: model, entry: entry, section: section,
                 projects: catalog.projects, selected: entry.id == selection,
-                status: entry.surface.workspaceAgent?.status
+                status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels
             )
         }
     }
 
+    private func folderColor(selected: Bool) -> Color {
+        if model.usesGlass { return colorScheme == .dark ? .cyan : .accentColor }
+        return selected ? .accentColor : model.foreground.opacity(0.75)
+    }
+
     private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection) -> some View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
+        let selectedHeader = project.isCollapsed && selected
         return HStack(spacing: 2) {
             Button { catalog.setCollapsed(!project.isCollapsed, for: project.id) } label: {
                 Image(systemName: project.isCollapsed ? "chevron.right" : "chevron.down")
@@ -128,17 +146,20 @@ struct TerminalWorkspaceView: View {
                     model.openSession(in: project)
                 }
             } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(selected ? Color.accentColor : model.foreground.opacity(0.75))
+                HStack(spacing: model.usesGlass ? 11 : 7) {
+                    Image(systemName: model.usesGlass && selectedHeader ? "folder.fill" : "folder")
+                        .frame(width: model.usesGlass ? 18 : nil)
+                        .foregroundStyle(folderColor(selected: selected))
                     Text(verbatim: project.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .font(.system(size: model.usesGlass ? 14 : 13, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 31 : 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
+            .accessibilityLabel(Text(verbatim: project.name))
+            .accessibilityAddTraits(selectedHeader ? .isSelected : [])
             .help(project.directory.path)
             if project.conversations?.isEmpty == false {
                 Button { model.historyProject = project } label: {
@@ -152,12 +173,18 @@ struct TerminalWorkspaceView: View {
             }
             Button { model.newSessionRequest = .init(project: project) } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: model.usesGlass ? 13 : 12, weight: .medium))
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("在 \(project.name) 新建会话")
             .help("新建 Codex、Claude Code 或 Shell 会话")
+        }
+        .padding(.trailing, model.usesGlass ? 2 : 0)
+        .background {
+            if model.usesGlass && selectedHeader {
+                GlassSidebarSelection(selected: true, hovered: false)
+            }
         }
         .contextMenu {
             Button("新建会话…") { model.newSessionRequest = .init(project: project) }

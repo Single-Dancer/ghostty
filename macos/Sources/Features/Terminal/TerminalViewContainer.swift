@@ -8,6 +8,8 @@ class TerminalViewContainer: NSView {
 
     /// Background color applied with glass effect
     private(set) var glassEffectView: NSView?
+    private var glassLeading: NSLayoutConstraint?
+    private var workspaceBackdrop: NSView?
     private var derivedConfig: DerivedConfig?
 
     var windowThemeFrameView: NSView? {
@@ -76,6 +78,43 @@ class TerminalViewContainer: NSView {
     override func layout() {
         super.layout()
         updateGlassEffectTopInsetIfNeeded()
+        updateWorkspaceBackdrop()
+    }
+
+    private var terminalGlassInset: CGFloat {
+        guard let sidebar, sidebar.usesGlass else { return 0 }
+        return sidebar.layoutWidth
+    }
+
+    /// Change the terminal's leading constraint before AppKit lays out the two panes.
+    /// Changing it inside layout() leaves the glass one resize behind the sidebar.
+    func syncSidebarLayout() {
+        glassLeading?.constant = terminalGlassInset
+        needsLayout = true
+    }
+
+    /// The sidebar is next to the terminal, not on top of its optional glass background.
+    private func updateWorkspaceBackdrop() {
+#if compiler(>=6.2)
+        guard #available(macOS 27.0, *), let sidebar, sidebar.usesGlass, let window else {
+            workspaceBackdrop?.removeFromSuperview()
+            workspaceBackdrop = nil
+            return
+        }
+        let backdrop: WorkspaceGlassBackdrop
+        if let installed = workspaceBackdrop as? WorkspaceGlassBackdrop {
+            backdrop = installed
+        } else {
+            backdrop = WorkspaceGlassBackdrop()
+            addSubview(backdrop, positioned: .below, relativeTo: terminalView)
+            workspaceBackdrop = backdrop
+        }
+        let width = sidebar.layoutWidth
+        let inset = windowThemeFrameView?.safeAreaInsets.top ?? 0
+        backdrop.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height + inset)
+        backdrop.update(sidebarWidth: width, titleHeight: inset, background: NSColor(sidebar.background),
+                        scale: window.backingScaleFactor)
+#endif
     }
 
     func ghosttyConfigDidChange(_ config: Ghostty.Config, preferredBackgroundColor: NSColor?) {
@@ -199,10 +238,14 @@ extension TerminalViewContainer {
             return nil
         }
         let effectView = TerminalGlassView(topOffset: -themeFrameView.safeAreaInsets.top)
-        addSubview(effectView, positioned: .below, relativeTo: terminalView)
+        // Reloading background-blur can recreate this view after the workspace
+        // has already installed its title tint and separators.
+        addSubview(effectView, positioned: .below, relativeTo: workspaceBackdrop ?? terminalView)
+        let leading = effectView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: terminalGlassInset)
+        glassLeading = leading
         NSLayoutConstraint.activate([
             effectView.topAnchor.constraint(equalTo: topAnchor),
-            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            leading,
             effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
             effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
@@ -216,6 +259,7 @@ extension TerminalViewContainer {
         guard #available(macOS 26.0, *), let derivedConfig else {
             glassEffectView?.removeFromSuperview()
             glassEffectView = nil
+            glassLeading = nil
             return
         }
         guard let effectView = addGlassEffectViewIfNeeded() else {

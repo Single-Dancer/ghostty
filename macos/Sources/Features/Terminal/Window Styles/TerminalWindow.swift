@@ -38,6 +38,8 @@ class TerminalWindow: NSWindow {
     /// Sets up our tab context menu
     private var tabMenuObserver: NSObjectProtocol?
 
+    private var consumingDisplayOptionsEscape = false
+
     /// Handles inline tab title editing for this host window.
     private(set) lazy var tabTitleEditor = TabTitleEditor(
         hostWindow: self,
@@ -53,6 +55,7 @@ class TerminalWindow: NSWindow {
 
     /// Glass effect view for liquid glass background when transparency is enabled
     private var glassEffectView: NSView?
+    var workspaceControls: WorkspaceGlassToolbar?
 
     /// Gets the terminal controller from the window controller.
     var terminalController: TerminalController? {
@@ -181,6 +184,8 @@ class TerminalWindow: NSWindow {
     override var canBecomeMain: Bool { return true }
 
     override func sendEvent(_ event: NSEvent) {
+        if consumeDisplayOptionsEscape(event) { return }
+
         if tabTitleEditor.handleMouseDown(event) {
             return
         }
@@ -190,6 +195,26 @@ class TerminalWindow: NSWindow {
         }
 
         super.sendEvent(event)
+    }
+
+    // The terminal can remain first responder behind a titlebar popover. Kitty
+    // clients see key releases, so consume the entire press that dismissed it.
+    func consumeDisplayOptionsEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown || event.type == .keyUp,
+              event.keyCode == Ghostty.Input.Key.escape.keyCode else { return false }
+        if event.type == .keyUp {
+            defer { consumingDisplayOptionsEscape = false }
+            return consumingDisplayOptionsEscape
+        }
+        if event.isARepeat { return consumingDisplayOptionsEscape }
+
+        // A fresh press is independent even if AppKit lost the previous key-up.
+        consumingDisplayOptionsEscape = false
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              let sidebar = terminalController?.sidebar, sidebar.showsDisplayOptions else { return false }
+        consumingDisplayOptionsEscape = true
+        sidebar.showsDisplayOptions = false
+        return true
     }
 
     override func close() {
@@ -205,6 +230,7 @@ class TerminalWindow: NSWindow {
 
     override func resignKey() {
         super.resignKey()
+        consumingDisplayOptionsEscape = false
         resetZoomTabButton.contentTintColor = .secondaryLabelColor
         tabTitleEditor.finishEditing(commit: true)
     }
@@ -307,7 +333,7 @@ class TerminalWindow: NSWindow {
     }
 
     func syncSidebarTabBar() {
-        guard let sidebar = terminalController?.sidebar, sidebar.isAvailable else { return }
+        guard styleMask.contains(.titled), let sidebar = terminalController?.sidebar, sidebar.isAvailable else { return }
         for accessory in titlebarAccessoryViewControllers where isTabBar(accessory) {
             accessory.isHidden = sidebar.isVisible
         }
@@ -435,6 +461,11 @@ class TerminalWindow: NSWindow {
     }
 
     weak var workspaceContextView: NSView?
+    weak var displayOptionsView: NSView?
+
+    private var workspaceTitleAccessories: [NSView] {
+        [workspaceContextView, displayOptionsView].compactMap { $0 }
+    }
 
     // Track frame changes of both the title and the workspace accessory.
     private var titlebarTextFieldFrameCancellables = Set<AnyCancellable>()
@@ -486,7 +517,7 @@ class TerminalWindow: NSWindow {
 
         // AppKit moves the container (not the hosting view) when the context
         // or a neighboring accessory such as the zoom button changes size.
-        if let container = workspaceContextView?.superview {
+        for container in workspaceTitleAccessories.compactMap(\.superview) {
             container.postsFrameChangedNotifications = true
             NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: container)
                 .sink { [weak self] _ in self?.syncWindowTitleAppearance() }
@@ -500,7 +531,7 @@ class TerminalWindow: NSWindow {
         //
         // AppKit will relayout the frame when the font changes, that's
         // why we need this hack in the first place.
-        guard needsCustomTitleSize || (workspaceContextView?.frame.width ?? 0) > 0 else {
+        guard needsCustomTitleSize || workspaceTitleAccessories.contains(where: { $0.frame.width > 0 }) else {
             return
         }
 
@@ -542,8 +573,8 @@ class TerminalWindow: NSWindow {
             let fittingSize = textfield.sizeThatFits(superview.bounds.insetBy(dx: 92/2 + 6, dy: 0).size)
             properSize = CGSize(width: fittingSize.width, height: fittingSize.height * 1.1)
         }
-        if let context = workspaceContextView, context.window === superview.window, context.frame.width > 0 {
-            let edge = context.convert(context.bounds, to: superview).minX
+        for accessory in workspaceTitleAccessories where accessory.window === superview.window && accessory.frame.width > 0 {
+            let edge = accessory.convert(accessory.bounds, to: superview).minX
             properSize.width = min(properSize.width, max(0, edge - textfield.frame.minX - 10))
         }
 
@@ -571,7 +602,8 @@ class TerminalWindow: NSWindow {
         let forceOpaque = terminalController?.isBackgroundOpaque ?? false
         if !styleMask.contains(.fullScreen) &&
             !forceOpaque &&
-            (surfaceConfig.backgroundOpacity < 1 || surfaceConfig.backgroundBlur.isGlassStyle) {
+            (surfaceConfig.backgroundOpacity < 1 || surfaceConfig.backgroundBlur.isGlassStyle ||
+             terminalController?.sidebar.usesGlass == true) {
             isOpaque = false
 
             // This is weird, but we don't use ".clear" because this creates a look that

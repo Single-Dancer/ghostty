@@ -1,5 +1,31 @@
 import SwiftUI
 
+struct WorkspaceShellLabel: Hashable {
+    let projectID: UUID?
+    let title: String
+    let directory: String
+
+    func detail(at location: WorkspaceLocation, project: String?, duplicates: Set<Self>) -> String {
+        guard duplicates.contains(self) else { return directory }
+        return location.detail(directory: directory, project: project, title: title)
+    }
+}
+
+/// Task groups contribute to their parent project's visible labels. Count the
+/// original labels even when the row is displaying its tab number.
+struct WorkspaceShellLabelCounts: PreferenceKey {
+    typealias Value = [WorkspaceShellLabel: Int]
+    static let defaultValue: Value = [:]
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        value.merge(nextValue(), uniquingKeysWith: +)
+    }
+
+    static func duplicates(in counts: Value) -> Set<WorkspaceShellLabel> {
+        Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+    }
+}
+
 struct WorkspaceSessionRow: View {
     let model: TerminalSidebarModel
     let entry: WorkspaceSection.Entry
@@ -7,55 +33,61 @@ struct WorkspaceSessionRow: View {
     let projects: [WorkspaceProject]
     let selected: Bool
     let status: WorkspaceAgentStatus?
+    let duplicateShellLabels: Set<WorkspaceShellLabel>
     @State private var hovered = false
     @State private var title = ""
     @State private var directory: String?
 
     private var surface: Ghostty.SurfaceView { entry.surface }
+    private var displayTitle: String { title.isEmpty ? "终端" : title }
 
     var body: some View {
         Button { model.selectSession(surface) } label: {
-            HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 13))
-                    .foregroundStyle(model.foreground.opacity(selected ? 1 : 0.7))
+            HStack(spacing: model.usesGlass ? 11 : 9) {
+                sessionIcon
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title.isEmpty ? "终端" : title)
+                    Text(verbatim: displayTitle)
                         .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     detail
                         .font(.system(size: 11))
-                        .foregroundStyle(model.foreground.opacity(0.65))
+                        .foregroundStyle(model.foreground.opacity(model.usesGlass ? 0.83 : 0.65))
                         .truncationMode(.head)
                 }
+                .accessibilityElement(children: .combine)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .frame(maxWidth: model.usesGlass ? .infinity : nil, alignment: .leading)
                 if let status {
-                    Spacer(minLength: 0)
-                    WorkspaceAgentBadge(status: status)
+                    if !model.usesGlass { Spacer(minLength: 0) }
+                    WorkspaceAgentBadge(status: status, compact: model.usesGlass)
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 41, alignment: .leading)
+            .padding(.leading, model.usesGlass ? 24 : 12)
+            .padding(.trailing, model.usesGlass ? 9 : 12)
+            .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 42 : 41, alignment: .leading)
             .contentShape(Rectangle())
-            .background(
-                selected ? Color.accentColor.opacity(0.23) : model.foreground.opacity(hovered ? 0.07 : 0),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
+            .background {
+                if model.usesGlass {
+                    GlassSidebarSelection(selected: selected, hovered: hovered)
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(selected ? Color.accentColor.opacity(0.23) : model.foreground.opacity(hovered ? 0.07 : 0))
+                }
+            }
         }
         .focusable(false)
-        .padding(.leading, 13)
+        .padding(.leading, model.usesGlass ? 0 : 13)
         .onDrag {
             WorkspaceSessionDrag(surface: surface, in: model).itemProvider
         } preview: {
-            Label(title.isEmpty ? "终端" : title, systemImage: icon)
+            Label(displayTitle, systemImage: icon)
                 .lineLimit(1)
                 .padding(8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
         }
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help([surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.rawValue]
-            .compactMap { $0 }.joined(separator: "\n"))
+        .help(helpText)
         // Avoid invalidating the sidebar for unrelated surface changes such as mouse movement.
         .onReceive(surface.$title) { title = $0 }
         .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
@@ -112,16 +144,52 @@ struct WorkspaceSessionRow: View {
         }
     }
 
+    private var helpText: String {
+        let position = model.usesGlass ? entry.location.detail(directory: nil, project: nil, title: title) : nil
+        return [surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.rawValue, position]
+            .compactMap { $0 }.joined(separator: "\n")
+    }
+
     private var icon: String {
         if surface.workspaceAgent?.worktree != nil { return "arrow.triangle.branch" }
+        if model.usesGlass, let status {
+            return status.receivedStop && status.phase == .idle ? "checkmark.circle" : "sparkles"
+        }
         return surface.workspaceAgent == nil ? "terminal" : "sparkle"
+    }
+
+    @ViewBuilder
+    private var sessionIcon: some View {
+        if model.usesGlass {
+            Group {
+                if surface.workspaceAgent == nil {
+                    Text(verbatim: ">_").font(.system(size: 14, weight: .semibold, design: .monospaced))
+                } else {
+                    Image(systemName: icon).font(.system(size: 14))
+                }
+            }
+            .frame(width: 18)
+            .accessibilityHidden(true)
+        } else {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(model.foreground.opacity(selected ? 1 : 0.7))
+        }
     }
 
     @ViewBuilder
     private var detail: some View {
         if let agent = surface.workspaceAgent, let status {
             let label = "\(agent.tool.rawValue) · \(status.phase.rawValue)"
-            if agent.tool == .claude {
+            if model.usesGlass {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: label).fixedSize()
+                    if agent.tool == .claude {
+                        Text(verbatim: "Claude · \(status.phase.rawValue)").fixedSize().accessibilityLabel(label)
+                    }
+                    Text(verbatim: status.phase.rawValue).accessibilityLabel(label)
+                }
+            } else if agent.tool == .claude {
                 ViewThatFits(in: .horizontal) {
                     Text(verbatim: label).fixedSize()
                     Text(verbatim: "Claude · \(status.phase.rawValue)").accessibilityLabel(label)
@@ -129,6 +197,10 @@ struct WorkspaceSessionRow: View {
             } else {
                 Text(verbatim: label)
             }
+        } else if model.usesGlass, entry.location.split == nil, let directory, directory != title {
+            let label = WorkspaceShellLabel(projectID: section.id, title: displayTitle, directory: directory)
+            Text(verbatim: label.detail(at: entry.location, project: section.project?.name, duplicates: duplicateShellLabels))
+                .preference(key: WorkspaceShellLabelCounts.self, value: [label: 1])
         } else {
             Text(verbatim: entry.location.detail(directory: directory, project: section.project?.name, title: title))
         }

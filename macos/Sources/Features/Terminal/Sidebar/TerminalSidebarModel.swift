@@ -57,6 +57,7 @@ final class TerminalSidebarModel: ObservableObject {
     }
     var isDismissingSessionSwitcher = false
     var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
+    @Published var showsDisplayOptions = false
     @Published var showsAgentOverview = false
     weak var overviewTarget: Ghostty.SurfaceView?
     weak var previousSession: Ghostty.SurfaceView?
@@ -64,33 +65,83 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private(set) var isVisible = true
     @Published private(set) var mode: TerminalSidebarMode = .light
     @Published private(set) var background = Color.clear
-    @Published private(set) var foreground = Color.primary
+    @Published private var configuredForeground = Color.primary
+    @Published private(set) var theme: TerminalInterfaceTheme = .classic
+    @Published private(set) var showsGlassToolbar = false
+    @Published private(set) var windowWidth: CGFloat = 0
+    private var themeObservation: AnyCancellable?
     @Published private(set) var sessionSwitcherShortcut: String?
     private(set) var isAvailable = false
     private weak var observedGroup: NSWindowTabGroup?
     private var windowsObservation: NSKeyValueObservation?
     private var selectionObservation: NSKeyValueObservation?
 
-    var contentWidth: CGFloat { mode == .light ? Self.width : 224 }
-    var layoutWidth: CGFloat { isVisible ? contentWidth + 2 * Self.inset : 0 }
+    var usesGlass: Bool { theme == .liquidGlass && isAvailable && isVisible }
+    var foreground: Color { usesGlass ? .primary : configuredForeground }
+
+    var contentWidth: CGFloat {
+        let width = mode == .light ? Self.width : 224
+        guard usesGlass else { return width }
+        // Use the existing gutter for glass so switching themes preserves terminal columns.
+        let fullWidth = width + 2 * Self.inset
+        guard windowWidth > 0 else { return fullWidth }
+        return min(fullWidth, max(Self.width + 2 * Self.inset, windowWidth - 280))
+    }
+
+    var layoutWidth: CGFloat { isVisible ? contentWidth + (usesGlass ? 0 : 2 * Self.inset) : 0 }
+
+    private var container: TerminalViewContainer? { current.window?.contentView as? TerminalViewContainer }
+
+    func updateWindowWidth(_ width: CGFloat) {
+        guard usesGlass, windowWidth != width else { return }
+        let previous = layoutWidth
+        windowWidth = width
+        if previous != layoutWidth { container?.syncSidebarLayout() }
+    }
+
+    func syncWorkspaceToolbar() {
+        guard let window = current.window, isAvailable else { return }
+        updateWindowWidth(window.frame.width)
+        let shown = window.syncWorkspaceToolbar(self)
+        if showsGlassToolbar != shown { showsGlassToolbar = shown }
+    }
+
+    private func syncInterfaceTheme() {
+        guard let window = current.window, isAvailable else { return }
+        syncWorkspaceToolbar()
+        container?.syncSidebarLayout()
+        window.contentView?.invalidateIntrinsicContentSize()
+        window.terminalController?.syncAppearance()
+    }
 
     func setMode(_ mode: TerminalSidebarMode) {
         guard self.mode != mode else { return }
         self.mode = mode
+        if usesGlass { container?.syncSidebarLayout() }
         current.window?.contentView?.invalidateIntrinsicContentSize()
         current.window?.invalidateRestorableState()
     }
 
-    func attach(to window: TerminalWindow, config: Ghostty.Config) {
+    func attach(to window: TerminalWindow, config: Ghostty.Config, themeStore: TerminalThemeStore? = nil) {
         current.window = window
         current.title = window.title
         syncSessionSwitcherShortcut(config)
         // An explicit titlebar-tabs style owns its own tab strip. Borderless
         // windows and the hidden-titlebar style don't support native tabs.
-        isAvailable = config.windowDecorations && window.tabbingMode != .disallowed &&
+        isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
         isVisible = isAvailable && isVisible
         tabs = [current]
+        guard isAvailable else { return }
+        let store = themeStore ?? .shared
+        // Install first so the button stays at the same edge even when a saved
+        // glass preference adds its titlebar controls immediately on subscription.
+        window.installDisplayOptions(self, store: store)
+        themeObservation = store.$selection.sink { [weak self] selection in
+            guard let self, self.theme != selection else { return }
+            self.theme = selection
+            self.syncInterfaceTheme()
+        }
     }
 
     func syncSessionSwitcherShortcut(_ config: Ghostty.Config) {
@@ -101,7 +152,10 @@ final class TerminalSidebarModel: ObservableObject {
     func syncColors(config: Ghostty.Config, backgroundColor: NSColor?) {
         guard isAvailable, let handle = config.config else { return }
         let newBackground = backgroundColor.map(Color.init(nsColor:)) ?? config.backgroundColor
-        if background != newBackground { background = newBackground }
+        if background != newBackground {
+            background = newBackground
+            if usesGlass { current.window?.contentView?.needsLayout = true }
+        }
         var color = ghostty_config_color_s()
         let key = "foreground"
         guard ghostty_config_get(handle, &color, key, UInt(key.utf8.count)) else { return }
@@ -110,7 +164,7 @@ final class TerminalSidebarModel: ObservableObject {
             green: Double(color.g) / 255,
             blue: Double(color.b) / 255
         )
-        if foreground != newForeground { foreground = newForeground }
+        if configuredForeground != newForeground { configuredForeground = newForeground }
     }
 
     func setVisible(_ visible: Bool) {
@@ -119,6 +173,7 @@ final class TerminalSidebarModel: ObservableObject {
         guard current.window == nil || isAvailable else { return }
         isVisible = visible
         guard let window = current.window else { return }
+        if theme == .liquidGlass { syncInterfaceTheme() }
         window.syncSidebarTabBar()
         window.contentView?.invalidateIntrinsicContentSize()
         window.invalidateRestorableState()

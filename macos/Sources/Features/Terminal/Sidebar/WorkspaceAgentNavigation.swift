@@ -48,9 +48,9 @@ struct WorkspaceAgentShortcuts: View {
                     WorkspaceAgentLink(model: model, sessions: pending)
                 }
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
             .padding(.vertical, 8)
-            Divider().padding(.horizontal, 10)
+            Divider().padding(.horizontal, model.usesGlass ? 15 : 10)
         }
     }
 }
@@ -61,6 +61,7 @@ struct WorkspaceAgentLink: View {
     var all = false
     var compact = false
     @State private var showList = false
+    @State private var hovered = false
 
     var body: some View {
         Button {
@@ -78,23 +79,29 @@ struct WorkspaceAgentLink: View {
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             } else {
-                HStack(spacing: 9) {
+                HStack(spacing: model.usesGlass ? 12 : 9) {
                     Image(systemName: all ? "square.grid.2x2" : "bell")
                         .foregroundStyle(all ? model.foreground : Color.orange)
                         .frame(width: 16)
                     Text(all ? "全部 Agent" : "待处理")
+                        .lineLimit(model.usesGlass ? 1 : nil)
+                        .minimumScaleFactor(model.usesGlass ? 0.85 : 1)
                     Spacer()
                     Text("\(sessions.count)")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: model.usesGlass ? 13 : 11, weight: .semibold))
                         .monospacedDigit()
                         .frame(minWidth: 18, minHeight: 18)
                         .foregroundStyle(all ? model.foreground : Color.orange)
-                        .background((all ? model.foreground : Color.orange).opacity(0.12), in: Capsule())
+                        .background((all ? model.foreground : Color.orange).opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
                 }
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 8)
-                .frame(minHeight: 28)
+                .font(.system(size: model.usesGlass ? 14 : 13, weight: .medium))
+                .padding(.horizontal, model.usesGlass ? 7 : 8)
+                .frame(minHeight: model.usesGlass ? 30 : 28)
                 .contentShape(Rectangle())
+                .background {
+                    if model.usesGlass { GlassSidebarSelection(selected: false, hovered: hovered) }
+                }
+                .onHover { hovered = $0 }
             }
         }
         .buttonStyle(.plain)
@@ -152,16 +159,22 @@ private struct WorkspaceAgentListRow: View {
 
 struct WorkspaceAgentBadge: View {
     let status: WorkspaceAgentStatus
+    var compact = false
 
     var body: some View {
         HStack(spacing: 4) {
             if status.unread {
                 Circle().fill(Color.blue).frame(width: 6, height: 6).accessibilityLabel("新回复")
             }
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(color)
-                .accessibilityHidden(true)
+            if compact && (status.phase.needsResponse || status.phase == .running) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            } else if !compact || status.phase != .idle {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(color)
+                    .accessibilityHidden(true)
+            }
         }
     }
 

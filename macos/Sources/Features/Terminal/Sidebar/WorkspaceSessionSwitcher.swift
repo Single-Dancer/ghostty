@@ -7,7 +7,11 @@ struct WorkspaceSessionSwitcherPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $model.sessionSwitcher, onDismiss: finish) { search in
-            WorkspaceSessionSwitcher(search: search) { target in
+            WorkspaceSessionSwitcher(
+                search: search,
+                usesGlass: model.theme == .liquidGlass,
+                windowWidth: model.current.window?.contentLayoutRect.width
+            ) { target in
                 destination = target
                 model.sessionSwitcher = nil
             }
@@ -50,8 +54,15 @@ extension TerminalSidebarModel {
 
 private struct WorkspaceSessionSwitcher: View {
     @State var search: WorkspaceSessionSearch
+    let usesGlass: Bool
+    let windowWidth: CGFloat?
     let finish: (UUID?) -> Void
     @State private var hovered: UUID?
+
+    private var sheetWidth: CGFloat {
+        guard usesGlass, let windowWidth else { return 520 }
+        return min(520, max(300, windowWidth - 24))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,9 +79,12 @@ private struct WorkspaceSessionSwitcher: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 18)
-            .frame(height: 52)
-            Divider()
+            .padding(.horizontal, usesGlass ? 12 : 18)
+            .frame(height: usesGlass ? 38 : 52)
+            // macOS sheets are opaque. Keep the material on the search control.
+            .modifier(TerminalPanelGlass(enabled: usesGlass, cornerRadius: 12))
+            .padding([.horizontal, .top], usesGlass ? 10 : 0)
+            if !usesGlass { Divider() }
             results
                 .frame(height: CGFloat(max(2, min(search.entries.count, 7))) * 52 + 14)
             Divider()
@@ -87,7 +101,7 @@ private struct WorkspaceSessionSwitcher: View {
             .padding(.horizontal, 18)
             .frame(height: 34)
         }
-        .frame(width: 520)
+        .frame(width: sheetWidth)
     }
 
     @ViewBuilder private var results: some View {

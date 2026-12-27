@@ -329,6 +329,7 @@ class AppDelegate: NSObject,
 
         // Setup our menu
         menuSessionSwitcher = TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
+        TerminalThemeStore.shared.installMenu(after: menuSessionSwitcher)
         setupMenuImages()
 
         // Setup signal handlers

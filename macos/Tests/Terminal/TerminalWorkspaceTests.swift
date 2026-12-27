@@ -136,6 +136,29 @@ struct TerminalWorkspaceTests {
         #expect(another.detail(directory: "site", project: "demo", title: "搜索") == "site · 标签 2")
     }
 
+    @Test func glassShellLabelsOnlyShowPositionsForDuplicatesWithinAProject() {
+        let project = UUID()
+        let shell = WorkspaceShellLabel(projectID: project, title: "zsh", directory: "demo")
+        let renamed = WorkspaceShellLabel(projectID: project, title: "server", directory: "demo")
+        let moved = WorkspaceShellLabel(projectID: project, title: "zsh", directory: "src")
+        let other = WorkspaceShellLabel(projectID: UUID(), title: "zsh", directory: "demo")
+        let first = WorkspaceLocation(tab: 1, split: nil)
+        let second = WorkspaceLocation(tab: 4, split: nil)
+        var counts = [shell: 1, renamed: 1, moved: 1, other: 1]
+        let unique = WorkspaceShellLabelCounts.duplicates(in: counts)
+        #expect(unique.isEmpty)
+        #expect(shell.detail(at: first, project: "demo", duplicates: unique) == "demo")
+
+        // A second task group contributes another visible shell to the same project.
+        WorkspaceShellLabelCounts.reduce(value: &counts) { [shell: 1] }
+        let repeated = WorkspaceShellLabelCounts.duplicates(in: counts)
+        #expect(repeated == [shell])
+        #expect(shell.detail(at: first, project: "demo", duplicates: repeated) == "标签 1")
+        #expect(shell.detail(at: second, project: "demo", duplicates: repeated) == "标签 4")
+        #expect(shell.detail(at: second, project: "app", duplicates: repeated) == "demo · 标签 4")
+        #expect(other.detail(at: second, project: "demo", duplicates: repeated) == "demo")
+    }
+
     @Test func unreadableCatalogIsNeverOverwritten() throws {
         try checkCatalogIsPreserved(Data("broken".utf8))
     }

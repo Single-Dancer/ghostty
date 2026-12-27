@@ -13,12 +13,15 @@ struct WorkspaceContextTitleTests {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let model = TerminalSidebarModel()
-        model.current.window = window
-        model.refresh()
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let store = TerminalThemeStore(defaults: defaults)
+        model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store)
+        let options = try #require(window.displayOptionsView)
+        options.setFrameSize(options.fittingSize)
         model.current.location = .init(id: UUID(), path: nil, pending: true)
         model.setMode(.workspace)
         window.installWorkspaceContext(model)
-        let accessory = try #require(window.titlebarAccessoryViewControllers.last?.view)
+        let accessory = try #require(window.workspaceContextView)
         if customFont { window.titlebarFont = NSFont(name: "Menlo", size: NSFont.systemFontSize) }
         let title = String(repeating: "搜索优化分词与历史排序", count: 4)
         window.title = title
@@ -40,6 +43,11 @@ struct WorkspaceContextTitleTests {
         bar.layoutSubtreeIfNeeded()
         #expect(accessory.bounds.width == 0)
         #expect(field.frame.width > compact.width)
+        #expect(options.bounds.width > 0)
+        #expect(field.convert(field.bounds, to: bar).maxX <= options.convert(options.bounds, to: bar).minX)
+        model.setVisible(false)
+        bar.layoutSubtreeIfNeeded()
+        #expect(field.convert(field.bounds, to: bar).maxX <= options.convert(options.bounds, to: bar).minX)
         #expect(window.title == title)
     }
 }

@@ -24,18 +24,20 @@ struct TerminalSidebarView: View {
                     tabList
                 }
                 if !model.tabs.isEmpty {
-                    SidebarResourceBar()
-                        .foregroundStyle(model.foreground.opacity(0.75))
+                    SidebarResourceBar(expanded: model.usesGlass && model.contentWidth >= 220)
+                        .frame(minHeight: model.usesGlass ? 52 : 25)
+                        .foregroundStyle(model.foreground.opacity(model.usesGlass ? 0.9 : 0.75))
                         .overlay(alignment: .top) {
-                            model.foreground.opacity(0.12).frame(height: 1)
+                            if model.usesGlass {
+                                Divider().padding(.horizontal, 15)
+                            } else {
+                                model.foreground.opacity(0.12).frame(height: 1)
+                            }
                         }
                 }
             }
             .frame(width: model.contentWidth)
-            .background(model.foreground.opacity(model.mode == .light ? 0.12 : 0.065))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(TerminalSidebarModel.inset)
-            .background(model.background)
+            .modifier(SidebarSurface(model: model))
             .foregroundStyle(model.foreground)
             .sheet(item: $model.newSessionRequest) { request in
                 WorkspaceNewSessionView(model: model, request: request)
@@ -97,6 +99,42 @@ struct TerminalSidebarView: View {
     }
 }
 
+private struct SidebarSurface: ViewModifier {
+    @ObservedObject var model: TerminalSidebarModel
+
+    func body(content: Content) -> some View {
+        if model.usesGlass {
+            // The window supplies one continuous material through the titlebar.
+            content.padding(.top, 6)
+        } else {
+            content
+                .background(model.foreground.opacity(model.mode == .light ? 0.12 : 0.065))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(TerminalSidebarModel.inset)
+                .background(model.background)
+        }
+    }
+}
+
+struct GlassSidebarSelection: View {
+    let selected: Bool
+    let hovered: Bool
+    @Environment(\.appearsActive) private var active
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if selected {
+            let tint = Color.accentColor.opacity(active ? 0.36 : 0.2)
+            shape.fill(tint)
+                .overlay(shape.fill(Color.primary.opacity(active ? 0.03 : 0.08)))
+                .overlay(shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.16)))
+        } else if hovered {
+            shape.fill(Color.primary.opacity(0.09))
+        }
+    }
+}
+
 private struct SidebarTabRow: View {
     @ObservedObject var tab: TerminalSidebarTab
     let model: TerminalSidebarModel
@@ -131,10 +169,14 @@ private struct SidebarTabRow: View {
             .padding(.trailing, pending.isEmpty ? 13 : 30)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
-            .background(
-                foreground.opacity(selected ? 0.13 : hovered ? 0.06 : 0),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
+            .background {
+                if model.usesGlass {
+                    GlassSidebarSelection(selected: selected, hovered: hovered)
+                } else {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(foreground.opacity(selected ? 0.13 : hovered ? 0.06 : 0))
+                }
+            }
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -157,32 +199,38 @@ private struct SidebarTabRow: View {
 
 struct SidebarResourceBar: View {
     @StateObject private var monitor = TerminalResourceMonitor.shared()
+    var expanded = false
 
     var body: some View {
         let sample = monitor.sample
-        Self.readings(cpu: sample.cpu, memory: sample.memory, disk: sample.disk)
+        Self.readings(cpu: sample.cpu, memory: sample.memory, disk: sample.disk, expanded: expanded)
     }
 
-    static func readings(cpu: Int?, memory: UInt64?, disk: UInt64?) -> some View {
+    static func readings(cpu: Int?, memory: UInt64?, disk: UInt64?, expanded: Bool = false) -> some View {
         HStack(spacing: 0) {
-            reading("cpu", value: cpu.map { "\($0)%" } ?? "—", label: "CPU usage")
+            reading("cpu", value: cpu.map { "\($0)%" } ?? "—", label: "CPU usage", expanded: expanded)
                 .layoutPriority(1)
             Spacer(minLength: 3)
-            reading("memorychip", value: TerminalResources.capacity(memory), label: "Memory used")
+            reading("memorychip", value: capacity(memory, expanded: expanded), label: "Memory used", expanded: expanded)
             Spacer(minLength: 3)
-            reading("internaldrive", value: TerminalResources.capacity(disk), label: "Disk available")
+            reading("internaldrive", value: capacity(disk, expanded: expanded), label: "Disk available", expanded: expanded)
         }
         .font(.system(size: 11, weight: .medium))
         .monospacedDigit()
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, expanded ? 16 : 7)
         .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
     }
 
-    private static func reading(_ icon: String, value: String, label: String) -> some View {
-        HStack(spacing: 2) {
-            Image(systemName: icon).font(.system(size: 10))
+    private static func capacity(_ bytes: UInt64?, expanded: Bool) -> String {
+        guard expanded, let bytes else { return TerminalResources.capacity(bytes) }
+        return ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .memory)
+    }
+
+    private static func reading(_ icon: String, value: String, label: String, expanded: Bool) -> some View {
+        HStack(spacing: expanded ? 5 : 2) {
+            Image(systemName: icon).font(.system(size: expanded ? 12 : 10))
             Text(verbatim: value)
         }
         .accessibilityElement(children: .ignore)
