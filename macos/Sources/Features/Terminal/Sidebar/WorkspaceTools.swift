@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkspaceToolRequest: Identifiable {
     enum Page {
         case snapshots
+        case templates(WorkspaceProject)
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
         case dispatch(WorkspaceProject)
@@ -16,6 +17,8 @@ struct WorkspaceToolRequest: Identifiable {
         switch page {
         case .snapshots:
             WorkspaceSnapshotsView(model: model)
+        case .templates(let project):
+            WorkspaceTemplatesView(model: model, project: project)
         case .dispatch(let project):
             WorkspaceDispatchView(model: model, project: project)
         case .files(let project, let tree), .commands(let project, let tree):
@@ -90,6 +93,9 @@ struct WorkspaceToolMenu: View {
             Label("Project Commands…", systemImage: "terminal")
         }
         if tree == nil {
+            Button { model.toolRequest = .init(page: .templates(project)) } label: {
+                Label("Launch Templates…", systemImage: "play.rectangle")
+            }
             Button { model.toolRequest = .init(page: .dispatch(project)) } label: {
                 Label("Assign Agent Tasks…", systemImage: "person.2")
             }

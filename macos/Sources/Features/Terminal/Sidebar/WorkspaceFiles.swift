@@ -10,9 +10,21 @@ struct WorkspaceFilesRoot: Hashable, Sendable {
     private let birthSeconds: Int
     private let birthNanoseconds: Int
 
+    private var fileIdentity: String {
+        "\(inode):\(birthSeconds)." + String(format: "%09ld", birthNanoseconds)
+    }
+
     /// Match Darwin stat(1)'s device, inode and exact birth timestamp in the child.
-    var statIdentity: String {
-        "\(volume):\(inode):\(birthSeconds)." + String(format: "%09ld", birthNanoseconds)
+    var statIdentity: String { "\(volume):\(fileIdentity)" }
+
+    /// Device numbers can change across mounts. A saved directory must also
+    /// distinguish different volumes mounted at the same path.
+    var persistentIdentity: String {
+        get throws {
+            guard let uuid = try directory.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+                  !uuid.isEmpty else { throw WorkspaceLaunchError.directoryChanged }
+            return "\(uuid):\(fileIdentity)"
+        }
     }
 
     var isCurrent: Bool { (try? Self(directory)) == self }

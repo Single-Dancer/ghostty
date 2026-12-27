@@ -1059,3 +1059,26 @@
 
 "Partial summary. See Git for the full list." = "摘要已截断，可在 Git 面板中查看完整列表。";
 "The launch revision is unknown. Only local changes are shown." = "未能记录启动时的提交，仅显示本地改动。";
+
+"%lld tabs · %lld services" = "%lld 个标签页 · %lld 个服务";
+"Add Start commands in Project Commands to launch services." = "在「项目命令」中添加「启动」类型的命令，即可选择要启动的服务。";
+"Agents open new conversations without sending a prompt." = "Agent 将打开新对话，不会自动发送提示词。";
+"Cannot read launch templates. The original data was preserved." = "无法读取启动模板。原始数据已保留。";
+"Check the template name, project and task groups." = "请检查模板名称、项目和任务组。";
+"Choose a different template name." = "请使用其他模板名称。";
+"Launch Templates" = "启动模板";
+"Launch Templates…" = "启动模板…";
+"Launch in New Window" = "在新窗口中启动";
+"Layout" = "布局";
+"New Template" = "新建模板";
+"Open sessions and saved commands will be kept." = "已打开的会话和保存的命令将保留。";
+"Preview…" = "预览…";
+"Remove Template" = "移除模板";
+"Remove template “%@”?" = "移除模板“%@”？";
+"Save Template" = "保存模板";
+"Save a terminal layout, agents and services for this project." = "为此项目保存终端布局、Agent 和启动服务。";
+"Save a workspace snapshot to reuse this project’s tabs and splits." = "保存工作区快照后，可在这里复用此项目的标签页和分屏。";
+"Template Name" = "模板名称";
+"The launch plan is no longer valid. Review the template again." = "启动计划已失效，请重新预览模板。";
+"View service output in Project Commands." = "在「项目命令」中查看服务输出。";
+"Window opened. Started %lld services before “%@” failed. Check Project Commands." = "窗口已打开，已启动 %lld 个服务。“%@”启动失败，请查看「项目命令」。";

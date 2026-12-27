@@ -107,7 +107,7 @@ extension WorkspaceSnapshot {
         try validate()
         let actual = try await Self.inspect(panes)
         try Task.checkCancellation()
-        guard let origin = model.current.window?.terminalController, let app = origin.ghostty.app,
+        guard let origin = model.current.window?.terminalController, origin.ghostty.app != nil,
               WorkspaceSnapshotStore.shared.snapshots.contains(where: { $0.id == id }) else {
             throw WorkspaceSnapshotError.windowUnavailable
         }
@@ -119,6 +119,13 @@ extension WorkspaceSnapshot {
         if confirmation.required && confirmation != confirmed { return confirmation }
         let configs = try configurations(resuming: ids, in: catalog)
         try catalog.restoreGroups(from: self)
+        try openWindow(from: origin, configurations: configs)
+        return nil
+    }
+
+    @MainActor
+    func openWindow(from origin: TerminalController, configurations configs: [UUID: Ghostty.SurfaceConfiguration]) throws {
+        guard let app = origin.ghostty.app else { throw WorkspaceSnapshotError.windowUnavailable }
         var previous: TerminalWindow?
         var selected: (controller: TerminalController, surface: Ghostty.SurfaceView)?
         for (index, tab) in tabs.enumerated() {
@@ -142,7 +149,6 @@ extension WorkspaceSnapshot {
             selected.controller.relabelTabs()
             selected.controller.sidebar.selectSession(selected.surface)
         }
-        return nil
     }
 }
 
