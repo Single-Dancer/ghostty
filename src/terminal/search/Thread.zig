@@ -72,6 +72,10 @@ refresh_active: bool = false,
 /// started (a needle is given).
 search: ?TerminalSearch = null,
 
+/// An explicit "open latest result" request belongs to the current query
+/// and active screen. A subsequent edit or manual navigation supersedes it.
+pending_latest: ?struct { key: ScreenSet.Key, generation: usize } = null,
+
 /// The last-notified values used to diff search state into events.
 notify_state: NotifyState = .{},
 
@@ -198,6 +202,10 @@ fn threadMain_(self: *Thread) !void {
             continue;
         };
 
+        self.selectLatestIfReady(s) catch |err| {
+            log.warn("error selecting latest search result err={}", .{err});
+        };
+
         // If we have an active search, we always send any pending
         // notifications. Even if the search is complete, there may be
         // notifications to send.
@@ -257,14 +265,47 @@ fn feedLocked(self: *Thread, s: *TerminalSearch) void {
 fn drainMailbox(self: *Thread) !void {
     while (self.mailbox.pop(global.io())) |message| {
         log.debug("mailbox message={}", .{message});
+        self.pending_latest = null;
         switch (message) {
             .change_needle => |v| {
                 defer v.deinit();
                 try self.changeNeedle(v.slice());
             },
             .select => |v| try self.select(v),
+            .select_latest => {
+                const s = if (self.search) |*s| s else continue;
+                // An identical needle reuses the previous search. The output
+                // picker may already have seen text newer than its last feed.
+                self.opts.mutex.lockUncancelable(global.io());
+                defer self.opts.mutex.unlock(global.io());
+                if (self.opts.terminal.flags.password_input) continue;
+                s.feed(self.opts.terminal, true);
+                self.pending_latest = .{
+                    .key = s.active_key,
+                    .generation = s.screen_generations.get(s.active_key) orelse continue,
+                };
+                // A new find bar may be opening on the same query.
+                self.notify_state.total = null;
+            },
         }
     }
+}
+
+fn selectLatestIfReady(self: *Thread, s: *TerminalSearch) !void {
+    const pending = self.pending_latest orelse return;
+    const screen = s.activeScreenSearch() orelse return;
+    // The active area is searched first and history is searched newest
+    // first. The first nonempty batch already contains the latest result.
+    if (screen.matchesLen() == 0 and !s.isComplete()) return;
+    self.pending_latest = null;
+    if (screen.matchesLen() == 0) return;
+
+    self.opts.mutex.lockUncancelable(global.io());
+    defer self.opts.mutex.unlock(global.io());
+    const t = self.opts.terminal;
+    if (t.flags.password_input or t.screens.active_key != pending.key or
+        t.screens.generation(pending.key) != pending.generation) return;
+    if (try s.select(t, .latest, .if_needed)) self.notify_state.selected = null;
 }
 
 fn select(self: *Thread, sel: ScreenSearch.Select) !void {
@@ -536,6 +577,9 @@ pub const Message = union(enum) {
 
     /// Select a search result.
     select: ScreenSearch.Select,
+
+    /// Wait for the current query's first result batch and select index zero.
+    select_latest,
 };
 
 /// Events that can be emitted from the search thread. The caller
@@ -666,6 +710,7 @@ test {
 
     // 1 total matches
     try testing.expectEqual(1, ud.total);
+    try testing.expect(ud.selected == null);
     try testing.expectEqual(1, ud.viewport.len);
     {
         const sel = ud.viewport[0].untracked();
@@ -678,4 +723,98 @@ test {
             .y = 0,
         } }, t.screens.active.pages.pointFromPin(.screen, sel.end).?);
     }
+}
+
+test "pending latest search follows only its query and restarts at the newest history match" {
+    const alloc = testing.allocator;
+    var mutex: std.Io.Mutex = .init;
+    var t: Terminal = try .init(testing.io, alloc, .{
+        .cols = 80,
+        .rows = 2,
+        .max_scrollback_bytes = std.math.maxInt(usize),
+    });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("one needle\r\ntwo needle\r\n");
+    // An active search scans the entire containing page synchronously.
+    // Put both matches several pages back, regardless of page capacity.
+    while (t.screens.active.pages.totalPages() < 4) stream.nextSlice("filler\r\n");
+
+    var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+    defer thread.deinit();
+    _ = thread.mailbox.push(testing.io, .{ .change_needle = try .init(alloc, @as([]const u8, "needle")) }, .forever);
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    const s = &thread.search.?;
+    try thread.selectLatestIfReady(s);
+    try testing.expect(s.activeScreenSearch().?.selected == null);
+    try s.activeScreenSearch().?.searchAll();
+    try thread.selectLatestIfReady(s);
+    try testing.expectEqual(0, s.activeScreenSearch().?.selected.?.idx);
+    const screen = t.screens.active;
+    try testing.expect(screen.pages.pointFromPin(.viewport, s.activeScreenSearch().?.selectedMatch().?.startPin()) != null);
+
+    try thread.select(.next);
+    try testing.expectEqual(1, s.activeScreenSearch().?.selected.?.idx);
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    try thread.selectLatestIfReady(s);
+    try testing.expectEqual(0, s.activeScreenSearch().?.selected.?.idx);
+
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    _ = thread.mailbox.push(testing.io, .{ .change_needle = try .init(alloc, @as([]const u8, "filler")) }, .forever);
+    try thread.drainMailbox();
+    try s.activeScreenSearch().?.searchAll();
+    try thread.selectLatestIfReady(s);
+    try testing.expect(s.activeScreenSearch().?.selected == null);
+}
+
+test "pending latest search rechecks a completed query before the next refresh" {
+    const alloc = testing.allocator;
+    var mutex: std.Io.Mutex = .init;
+    var t: Terminal = try .init(testing.io, alloc, .{ .cols = 40, .rows = 3 });
+    defer t.deinit(alloc);
+    var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+    defer thread.deinit();
+
+    const needle: []const u8 = "target";
+    try thread.changeNeedle(needle);
+    const search = &thread.search.?;
+    try search.activeScreenSearch().?.searchAll();
+    try testing.expect(search.isComplete());
+    try testing.expectEqual(0, search.activeScreenSearch().?.matchesLen());
+
+    var stream = t.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("new target");
+    _ = thread.mailbox.push(testing.io, .{ .change_needle = try .init(alloc, needle) }, .forever);
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    try thread.selectLatestIfReady(search);
+    try testing.expect(search.activeScreenSearch().?.selected != null);
+}
+
+test "pending latest search can select the first cell without scrollback" {
+    const alloc = testing.allocator;
+    var mutex: std.Io.Mutex = .init;
+    var t: Terminal = try .init(testing.io, alloc, .{
+        .cols = 10,
+        .rows = 2,
+        .max_scrollback_bytes = 0,
+    });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("x");
+
+    var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+    defer thread.deinit();
+    try thread.changeNeedle("x");
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    const search = &thread.search.?;
+    try search.activeScreenSearch().?.searchAll();
+    try thread.selectLatestIfReady(search);
+    try testing.expect(search.activeScreenSearch().?.selected != null);
 }

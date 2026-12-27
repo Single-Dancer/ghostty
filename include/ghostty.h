@@ -61,6 +61,7 @@ typedef SSIZE_T ssize_t;
 typedef void* ghostty_app_t;
 typedef void* ghostty_config_t;
 typedef void* ghostty_surface_t;
+typedef void* ghostty_output_reader_t;
 typedef void* ghostty_inspector_t;
 
 // All the types below are fully defined and must be kept in sync with
@@ -1237,6 +1238,14 @@ GHOSTTY_API void ghostty_surface_complete_clipboard_request(
 GHOSTTY_API void ghostty_surface_deny_clipboard_request(ghostty_surface_t,
                                                            void*);
 GHOSTTY_API bool ghostty_surface_has_selection(ghostty_surface_t);
+// Iterate active screen pages newest to oldest. Keep the surface alive
+// through reader_free. A successful next with a null string marks EOF,
+// otherwise release each returned page with ghostty_string_free.
+GHOSTTY_API ghostty_output_reader_t ghostty_surface_output_reader_new(ghostty_surface_t);
+GHOSTTY_API bool ghostty_output_reader_next(ghostty_output_reader_t, ghostty_string_s*);
+GHOSTTY_API void ghostty_output_reader_free(ghostty_output_reader_t);
+// Search and reveal the newest result once it is available.
+GHOSTTY_API bool ghostty_surface_search_latest(ghostty_surface_t, const char*, uintptr_t);
 GHOSTTY_API bool ghostty_surface_read_selection(ghostty_surface_t, ghostty_text_s*);
 GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                               ghostty_selection_s,

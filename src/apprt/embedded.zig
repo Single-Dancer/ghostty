@@ -1650,7 +1650,10 @@ pub const CAPI = struct {
 
             // Clamp our point to the screen bounds.
             const clamped_x = @min(self.x, screen.pages.cols -| 1);
-            const clamped_y = @min(self.y, screen.pages.rows -| 1);
+            // Exact screen points address the entire scrollback. Clamping to
+            // the active height repeats the first page for later reads.
+            const rows = if (self.tag == .screen) screen.pages.total_rows else screen.pages.rows;
+            const clamped_y: u32 = @intCast(@min(self.y, rows -| 1));
 
             return switch (self.coord_tag) {
                 // Exact coordinates require a specific pin.
@@ -1908,6 +1911,119 @@ pub const CAPI = struct {
     /// Returns true if the surface has a selection.
     export fn ghostty_surface_has_selection(surface: *Surface) bool {
         return surface.core_surface.hasSelection();
+    }
+
+    /// Read each page once without retaining its contents, restoring compressed
+    /// scrollback, or traversing the list from the top to find each row range.
+    const OutputReader = struct {
+        surface: *Surface,
+        key: terminal.ScreenSet.Key,
+        generation: usize,
+        pin: *terminal.Pin,
+        serial: u64,
+        done: bool = false,
+
+        fn nextLocked(self: *OutputReader) !String {
+            const t = self.surface.core_surface.renderer_state.terminal;
+            const screens = &t.screens;
+            if (self.done) return .empty;
+            // A removed screen also frees its pin pool. Check generation
+            // before touching the tracked pin, including on cancellation.
+            if (t.flags.password_input or screens.active_key != self.key or
+                screens.generation(self.key) != self.generation or
+                self.pin.garbage or self.pin.node.serial != self.serial) return error.OutputChanged;
+
+            const node = self.pin.node;
+            var preserved = try node.pagePreservingState(global.alloc());
+            defer preserved.deinit();
+            const page = preserved.page();
+            var text: std.Io.Writer.Allocating = .init(global.alloc());
+            defer text.deinit();
+            // Match SlidingWindow.appendPage's soft-wrap and trim rules.
+            var formatter: terminal.formatter.PageFormatter = .init(page, .{
+                .emit = .plain,
+                .unwrap = true,
+            });
+            var previous = node.prev;
+            // ED 22 can retain cleared rows in the first active page even
+            // on screens where scrollback is disabled. Native search ignores them.
+            if (screens.active.no_scrollback) {
+                const top = screens.active.pages.getTopLeft(.active);
+                if (node == top.node) {
+                    formatter.start_y = top.y;
+                    previous = null;
+                } else if (self.pin.before(top)) return error.OutputChanged;
+            }
+            try formatter.format(&text.writer);
+            if (!page.getRow(page.size.rows - 1).wrap) try text.writer.writeByte('\n');
+            const result = try text.toOwnedSliceSentinel(0);
+
+            if (previous) |prev| {
+                self.pin.* = .{ .node = prev };
+                self.serial = prev.serial;
+            } else self.done = true;
+            return .fromSlice(result);
+        }
+    };
+
+    export fn ghostty_surface_output_reader_new(surface: *Surface) ?*OutputReader {
+        const state = &surface.core_surface.renderer_state;
+        state.mutex.lockUncancelable(global.io());
+        defer state.mutex.unlock(global.io());
+        const screens = &state.terminal.screens;
+        const pages = &screens.active.pages;
+        const node = pages.pages.last orelse return null;
+        if (state.terminal.flags.password_input) return null;
+        const reader = global.alloc().create(OutputReader) catch return null;
+        reader.* = .{
+            .surface = surface,
+            .key = screens.active_key,
+            .generation = screens.generation(screens.active_key),
+            .pin = pages.trackPin(.{ .node = node }) catch {
+                global.alloc().destroy(reader);
+                return null;
+            },
+            .serial = node.serial,
+        };
+        return reader;
+    }
+
+    export fn ghostty_output_reader_next(reader: *OutputReader, result: *String) bool {
+        const state = &reader.surface.core_surface.renderer_state;
+        state.mutex.lockUncancelable(global.io());
+        defer state.mutex.unlock(global.io());
+        result.* = reader.nextLocked() catch |err| {
+            if (err != error.OutputChanged) log.warn("error reading output page err={}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    export fn ghostty_output_reader_free(reader: *OutputReader) void {
+        defer global.alloc().destroy(reader);
+        const state = &reader.surface.core_surface.renderer_state;
+        state.mutex.lockUncancelable(global.io());
+        defer state.mutex.unlock(global.io());
+        const screens = &state.terminal.screens;
+        if (screens.generation(reader.key) != reader.generation) return;
+        if (screens.get(reader.key)) |screen| screen.pages.untrackPin(reader.pin);
+    }
+
+    export fn ghostty_surface_search_latest(surface: *Surface, ptr: [*]const u8, len: usize) bool {
+        if (len == 0) return false;
+        const core = &surface.core_surface;
+        const started = core.performBindingAction(.{ .search = ptr[0..len] }) catch |err| {
+            log.warn("error starting search err={}", .{err});
+            return false;
+        };
+        if (!started) return false;
+        const search = if (core.search) |*s| &s.state else return false;
+        _ = search.mailbox.push(global.io(), .select_latest, .forever);
+        search.wakeup.notify() catch |err| {
+            log.warn("error requesting search selection err={}", .{err});
+            return false;
+        };
+        return true;
     }
 
     /// Same as ghostty_surface_read_text but reads from the user selection,
