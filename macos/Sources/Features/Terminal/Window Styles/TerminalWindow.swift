@@ -183,9 +183,53 @@ class TerminalWindow: NSWindow {
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return true }
 
-    override func sendEvent(_ event: NSEvent) {
-        if consumeDisplayOptionsEscape(event) { return }
+    // A pending tab or split focus restoration must not route keystrokes into
+    // the covered terminal while the user is reviewing a file.
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if responder is Ghostty.SurfaceView, terminalController?.sidebar.gitPreview != nil { return false }
+        // SwiftUI can remove the focused field or diff when changing panes.
+        // Keep the preview's shortcuts available while the next pane loads.
+        if responder == nil || responder === self,
+           let host = terminalController?.terminalViewContainer?.focusedGitPreviewHost, firstResponder !== host {
+            return super.makeFirstResponder(host)
+        }
+        let accepted = super.makeFirstResponder(responder)
+        if accepted, responder is WorkspaceDiffDocument,
+           let review = terminalController?.sidebar.gitPreview, review.focus != .code {
+            review.focus = .code
+        }
+        return accepted
+    }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if consumePreviewKeyContinuation(event) { return true }
+        if terminalController?.handlePreviewShortcut(event) == true {
+            consumedPreviewKeys.insert(event.keyCode)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private var consumedPreviewKeys: Set<UInt16> = []
+
+    // A shortcut can restore terminal focus before its repeats or release.
+    // Command releases arrive through SurfaceView's monitor instead of sendEvent.
+    func consumePreviewKeyContinuation(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown || event.type == .keyUp,
+              consumedPreviewKeys.contains(event.keyCode) else { return false }
+        if event.type == .keyDown && event.isARepeat { return true }
+        // A fresh press supersedes a lost key-up, even if modifiers changed.
+        consumedPreviewKeys.remove(event.keyCode)
+        return event.type == .keyUp
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if consumeDisplayOptionsEscape(event) || consumePreviewKeyContinuation(event) { return }
+        if event.type == .keyDown, terminalController?.handlePreviewKey(event) == true {
+            if event.keyCode == Ghostty.Input.Key.escape.keyCode { consumedPreviewKeys.insert(event.keyCode) }
+            return
+        }
         if tabTitleEditor.handleMouseDown(event) {
             return
         }
@@ -956,6 +1000,10 @@ extension TerminalWindow: TabTitleEditorDelegate {
     }
 
     func tabTitleEditor(_ editor: TabTitleEditor, didFinishEditing targetWindow: NSWindow) {
+        if let host = terminalController?.terminalViewContainer?.gitPreviewHost {
+            makeFirstResponder(host)
+            return
+        }
         // After inline editing, the first responder is the window itself.
         // Restore focus to the terminal surface so keyboard input works.
         guard let controller = windowController as? BaseTerminalController,

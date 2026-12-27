@@ -1,0 +1,232 @@
+import AppKit
+import Combine
+import CoreServices
+
+/// One presentation belongs to a particular split and checkout. A shell's
+/// subsequent cd or an unrelated tab becoming key must never retarget a review.
+@MainActor
+final class WorkspaceGitPreview: ObservableObject {
+    enum Detail {
+        case loading, diff(WorkspaceDiff), image(Data?, Data?), binary(Int, Int), large(Int, Int), indexChanged, failed(String)
+    }
+
+    enum Focus { case files, search, code }
+
+    let source: UUID
+    let directory: URL
+    let navigation = WorkspaceDiffNavigation()
+    @Published private(set) var snapshot: GitChangeSnapshot?
+    @Published private(set) var isLinked = false
+    @Published private(set) var loading = false
+    @Published private(set) var failure: String?
+    @Published private(set) var stale = false
+    @Published private(set) var watchFailed = false
+    @Published private(set) var selected: GitChangeFile?
+    @Published private(set) var detail: Detail = .loading
+    @Published private(set) var revision = 0
+    @Published var showDetail = false
+    @Published var hideFiles = false
+    @Published var focus: Focus = .files
+    @Published var search: String? {
+        didSet { navigation.find(search ?? "", direction: 0) }
+    }
+    // The field editor can write an empty value while being removed by Esc.
+    // Only an explicit Find command can reopen the bar.
+    var searchText: String {
+        get { search ?? "" }
+        set { if search != nil { search = newValue } }
+    }
+    var canFind: Bool {
+        guard !loading, failure == nil, case .diff(let diff) = detail else { return false }
+        return diff.hunkCount > 0
+    }
+    var canCompare: Bool { text != nil }
+    var byteOrderMarkChange: String? {
+        guard let text else { return nil }
+        let before = text.old.unicodeScalars.first == "\u{feff}"
+        let after = text.new.unicodeScalars.first == "\u{feff}"
+        guard before != after else { return nil }
+        return after ? "已添加 UTF-8 BOM" : "已移除 UTF-8 BOM"
+    }
+    @Published var filter = "" {
+        didSet { applyFilter() }
+    }
+    @Published private(set) var groups: [GitChangeGroup: [GitChangeFile]] = [:]
+    @Published var collapsed: Set<GitChangeGroup> = []
+    @Published var ignoringWhitespace = false { didSet { compare() } }
+    @Published var granularity = WorkspaceDiffGranularity.word { didSet { compare() } }
+
+    static let order: [GitChangeGroup] = [.conflict, .unstaged, .staged, .untracked]
+    private var identity: WorkspaceCheckoutIdentity?
+    private var root: URL?
+    private var scan: Task<Void, Never>?
+    private var read: Task<Void, Never>?
+    private var watch: WorkspaceGitPreviewWatch?
+    private var text: (old: String, new: String)?
+
+    init(source: UUID, directory: URL, root: URL? = nil) {
+        self.source = source
+        self.directory = directory
+        self.root = root
+    }
+
+    func stop() {
+        scan?.cancel()
+        read?.cancel()
+        watch = nil
+    }
+
+    func refresh() {
+        stop()
+        loading = true
+        stale = false
+        watchFailed = false
+        if focus == .search { focus = .code }
+        search = nil
+        failure = nil
+        let location = identity == nil ? directory : root ?? directory
+        scan = Task { [weak self, identity] in
+            do {
+                // The actual checkout paths are only known after status returns.
+                let since = FSEventsGetCurrentEventId()
+                let (snapshot, checked) = try await Self.inspect(location, expected: identity)
+                guard !Task.isCancelled, let self else { return }
+                if let root, snapshot.root.path != root.path { throw WorkspaceGitError.invalidWorktree }
+                root = snapshot.root
+                self.identity = checked
+                self.isLinked = checked.gitDirectory != checked.commonDirectory
+                self.snapshot = snapshot
+                loading = false
+                applyFilter(reload: true)
+                watch = WorkspaceGitPreviewWatch(root: snapshot.root, checkout: checked, since: since) { [weak self] in
+                    self?.stale = true
+                }
+                watchFailed = watch == nil
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                loading = false
+                if case WorkspaceGitError.git(let message) = error,
+                   message.hasPrefix("fatal: not a git repository (or any ") {
+                    failure = "当前目录不在 Git 工作树中。"
+                } else {
+                    failure = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private nonisolated static func inspect(
+        _ location: URL, expected: WorkspaceCheckoutIdentity?
+    ) async throws -> (GitChangeSnapshot, WorkspaceCheckoutIdentity) {
+        if let expected, try WorkspaceCheckoutIdentity(location) != expected {
+            throw WorkspaceGitError.invalidWorktree
+        }
+        let snapshot = try await WorkspaceGitChanges.snapshot(in: location)
+        let checkout = try WorkspaceCheckoutIdentity(snapshot.root)
+        if let expected, expected != checkout { throw WorkspaceGitError.invalidWorktree }
+        return (snapshot, checkout)
+    }
+
+    private func applyFilter(reload: Bool = false) {
+        guard let snapshot else { return }
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = query.isEmpty ? snapshot.files : snapshot.files.filter {
+            $0.path.localizedStandardContains(query) || $0.oldPath?.localizedStandardContains(query) == true
+        }
+        groups = Dictionary(grouping: matches, by: \.group)
+        if !query.isEmpty { collapsed.removeAll() }
+        let kept = matches.first { $0.id == selected?.id }
+        if !reload, kept != nil { return }
+        // An untracked file may contain private material. Read its bytes only
+        // after an explicit selection, never just because the list was opened.
+        let next = kept ?? Self.order.lazy.filter { $0 != .untracked }
+            .compactMap { self.groups[$0]?.first }.first
+        if let next {
+            select(next)
+        } else {
+            read?.cancel()
+            search = nil
+            text = nil
+            selected = nil
+            detail = .loading
+            showDetail = false
+            hideFiles = false
+        }
+    }
+
+    func move(_ offset: Int) {
+        let files = Self.order.filter { !collapsed.contains($0) }.flatMap { groups[$0] ?? [] }
+        guard !files.isEmpty else { return }
+        let current = files.firstIndex { $0.id == selected?.id } ?? (offset > 0 ? -1 : files.count)
+        let index = min(files.count - 1, max(0, current + offset))
+        if files[index] != selected { select(files[index]) }
+    }
+
+    func select(_ file: GitChangeFile, expanded: Bool = false) {
+        guard let snapshot, let identity, !loading, failure == nil else { return }
+        read?.cancel()
+        if focus == .search { focus = .code }
+        search = nil
+        selected = file
+        text = nil
+        detail = .loading
+        read = Task { [weak self] in
+            do {
+                let value = try await Self.load(file, snapshot: snapshot, identity: identity, expanded: expanded)
+                guard !Task.isCancelled, let self else { return }
+                switch value {
+                case .text(let old, let new):
+                    text = (old, new)
+                    compare()
+                case .image(let old, let new): detail = .image(old, new)
+                case .large(let old, let new): detail = .large(old, new)
+                case .binary(let old, let new): detail = .binary(old, new)
+                }
+            } catch GitChangeReadError.indexChanged {
+                guard !Task.isCancelled, let self else { return }
+                stale = true
+                detail = .indexChanged
+            } catch {
+                if !Task.isCancelled { self?.detail = .failed(error.localizedDescription) }
+            }
+        }
+    }
+
+    private nonisolated static func load(
+        _ file: GitChangeFile, snapshot: GitChangeSnapshot, identity: WorkspaceCheckoutIdentity, expanded: Bool
+    ) async throws -> GitChangeContent {
+        guard try WorkspaceCheckoutIdentity(snapshot.root) == identity else { throw WorkspaceGitError.invalidWorktree }
+        let value = try await WorkspaceGitChanges.content(of: file, in: snapshot, expanded: expanded)
+        // A save and git add can both finish before FSEvents delivers a notice.
+        // Check after reading so an index update during the read is caught too.
+        try await WorkspaceGitChanges.validateIndex(of: file, in: snapshot)
+        guard try WorkspaceCheckoutIdentity(snapshot.root) == identity else { throw WorkspaceGitError.invalidWorktree }
+        return value
+    }
+
+    private func compare() {
+        guard let text else { return }
+        read?.cancel()
+        detail = .loading
+        read = Task { [weak self, ignoringWhitespace, granularity] in
+            do {
+                let result = try await Self.diff(text, ignoringWhitespace: ignoringWhitespace, granularity: granularity)
+                guard !Task.isCancelled, let self else { return }
+                revision += 1
+                detail = .diff(result)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.detail = .failed(error.localizedDescription)
+            }
+            guard let self, !canFind, search != nil else { return }
+            search = nil
+            if focus == .search { focus = .code }
+        }
+    }
+
+    private nonisolated static func diff(
+        _ text: (old: String, new: String), ignoringWhitespace: Bool, granularity: WorkspaceDiffGranularity
+    ) async throws -> WorkspaceDiff {
+        try WorkspaceDiff.make(old: text.old, new: text.new, ignoringWhitespace: ignoringWhitespace, granularity: granularity)
+    }
+}

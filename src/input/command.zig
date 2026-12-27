@@ -741,6 +741,7 @@ fn actionCommands(action: Action.Key) []const Command {
         // palette context.
         .toggle_command_palette,
         .show_session_switcher,
+        .show_git_changes,
         .toggle_quick_terminal,
         .toggle_visibility,
         .previous_tab,

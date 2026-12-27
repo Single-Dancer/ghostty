@@ -1,0 +1,110 @@
+import SwiftUI
+
+extension TerminalController {
+    var canShowGitChanges: Bool {
+        sidebar.mode == .workspace && canShowSessionSwitcher && !sidebar.showsDisplayOptions &&
+            sidebar.current.location?.directory != nil && sidebar.current.location?.id == focusedSurface?.id
+    }
+
+    @IBAction func showGitChanges(_ sender: Any?) {
+        openGitPreview()
+    }
+
+    func openGitPreview(at expected: WorkspaceSessionLocation? = nil, root: URL? = nil) {
+        guard canShowGitChanges, let location = sidebar.current.location, let path = location.directory,
+              expected == nil || expected == location, let container = terminalViewContainer else { return }
+        let review = WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root)
+        sidebar.gitPreview = review
+        let host = GitPreviewHost(rootView: WorkspaceGitPreviewView(review: review, sidebar: sidebar))
+        host.sizingOptions = []
+        container.showGitPreview(host)
+        review.refresh()
+    }
+
+    func closeGitPreview(restoreFocus: Bool = true) {
+        guard let preview = sidebar.gitPreview else { return }
+        preview.stop()
+        terminalViewContainer?.showGitPreview(nil)
+        sidebar.gitPreview = nil
+        guard restoreFocus, let target = surfaceTree.first(where: { $0.id == preview.source }),
+              target.window === window else { return }
+        window?.makeFirstResponder(target)
+        target.markWorkspaceReplyReadIfVisible()
+    }
+
+    func handlePreviewShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let review = sidebar.gitPreview, terminalViewContainer?.focusedGitPreviewHost != nil,
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "f":
+            if review.canFind {
+                review.showDetail = true
+                review.search = review.search ?? ""
+                review.focus = .search
+            }
+        case "r": if !event.isARepeat { review.refresh() }
+        case "w": closeGitPreview()
+        default: return false
+        }
+        return true
+    }
+
+    func handlePreviewKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let review = sidebar.gitPreview, terminalViewContainer?.focusedGitPreviewHost != nil,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        let reading = window?.firstResponder is WorkspaceDiffDocument
+        switch event.keyCode {
+        case Ghostty.Input.Key.escape.keyCode:
+            if review.search != nil {
+                review.search = nil
+                review.focus = .code
+            } else if !review.filter.isEmpty && !reading {
+                review.filter = ""
+            } else {
+                closeGitPreview()
+            }
+        case Ghostty.Input.Key.tab.keyCode:
+            if reading || !review.canFind {
+                review.showFileList()
+            } else {
+                review.showDetail = true
+                review.focus = .code
+                review.navigation.focus()
+            }
+        case Ghostty.Input.Key.arrowUp.keyCode, Ghostty.Input.Key.arrowDown.keyCode:
+            guard !reading, review.focus != .search else { return false }
+            review.move(event.keyCode == Ghostty.Input.Key.arrowUp.keyCode ? -1 : 1)
+        case Ghostty.Input.Key.enter.keyCode:
+            guard !reading, review.focus != .search else { return false }
+            if review.selected == nil { review.move(1) }
+            guard review.selected != nil else { return true }
+            review.showDetail = true
+            review.focus = .code
+            review.navigation.focus()
+        default: return false
+        }
+        return true
+    }
+}
+
+extension TerminalSidebarModel {
+    // A delayed document load must not take the shared field editor away
+    // from a native tab title that the user has started editing meanwhile.
+    var gitPreviewWantsCodeFocus: Bool {
+        gitPreview?.focus == .code && current.window?.terminalController?.terminalViewContainer?.focusedGitPreviewHost != nil
+    }
+}
+
+extension WorkspaceGitPreview {
+    func showFileList() {
+        search = nil
+        showDetail = false
+        hideFiles = false
+        focus = .files
+    }
+}
+
+private final class GitPreviewHost: NSHostingView<WorkspaceGitPreviewView> {
+    override var acceptsFirstResponder: Bool { true }
+}

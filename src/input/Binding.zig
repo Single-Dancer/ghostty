@@ -815,6 +815,10 @@ pub const Action = union(enum) {
     /// Search the tabs and splits in the current macOS workspace window.
     show_session_switcher,
 
+    /// Preview local Git changes in a macOS project workspace. Use the
+    /// performable prefix to pass the key through in light mode.
+    show_git_changes,
+
     /// Toggle the quick terminal.
     ///
     /// The quick terminal, also known as the "Quake-style" or drop-down
@@ -1432,6 +1436,7 @@ pub const Action = union(enum) {
             .toggle_mouse_reporting,
             .toggle_command_palette,
             .show_session_switcher,
+            .show_git_changes,
             .toggle_background_opacity,
             .show_on_screen_keyboard,
             .reset_window_size,
@@ -3366,6 +3371,9 @@ test "parse: action no parameters" {
         try parseSingle("a=ignore"),
     );
     try testing.expectError(Error.InvalidFormat, parseSingle("a=ignore:A"));
+    const preview = try parseSingle("performable:super+shift+g=show_git_changes");
+    try testing.expect(preview.flags.performable);
+    try testing.expect(preview.action == .show_git_changes);
 }
 
 test "parse: action with string" {

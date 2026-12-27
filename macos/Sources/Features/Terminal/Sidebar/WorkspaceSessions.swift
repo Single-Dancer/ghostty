@@ -8,7 +8,7 @@ extension Ghostty.SurfaceView {
               window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
               let scrollbar, scrollbar.len > 0, scrollbar.offset <= scrollbar.total else { return false }
         if let owner = window.windowController as? TerminalController {
-            guard !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
+            guard owner.sidebar.gitPreview == nil, !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
                   !owner.sidebar.isSessionSwitcherActive,
                   owner.workspaceFocus.accepts(id) else { return false }
         }
@@ -157,6 +157,8 @@ extension TerminalSidebarModel {
               windowTabs.contains(where: { $0.window === window }) else { return }
         owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
         owner.workspaceFocus.select(surface.id) {
+            // Explicit selection takes precedence over the covered split's old focus.
+            owner.closeGitPreview(restoreFocus: false)
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
                 owner.updateZoomForNavigation(to: surface)

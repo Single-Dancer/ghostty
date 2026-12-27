@@ -55,6 +55,7 @@ final class TerminalSidebarModel: ObservableObject {
     @Published var newSessionRequest: WorkspaceSessionRequest?
     @Published var groupRequest: WorkspaceGroupRequest?
     @Published var historyProject: WorkspaceProject?
+    @Published var gitPreview: WorkspaceGitPreview?
     @Published var sessionSwitcher: WorkspaceSessionSearch? {
         willSet {
             // SwiftUI clears the item before AppKit detaches the sheet and
@@ -143,6 +144,7 @@ final class TerminalSidebarModel: ObservableObject {
 
     func setMode(_ mode: TerminalSidebarMode) {
         guard self.mode != mode else { return }
+        if mode == .light { current.window?.terminalController?.closeGitPreview() }
         self.mode = mode
         if usesGlass { container?.syncSidebarLayout() }
         current.window?.contentView?.invalidateIntrinsicContentSize()
@@ -276,7 +278,8 @@ extension TerminalController {
 
     var canShowSessionSwitcher: Bool {
         sidebar.isAvailable && window?.isKeyWindow == true && window?.attachedSheet == nil &&
-            !commandPaletteIsShowing && !sidebar.showsAgentOverview && !sidebar.isSessionSwitcherActive
+            !commandPaletteIsShowing && !sidebar.showsAgentOverview && !sidebar.isSessionSwitcherActive &&
+            sidebar.gitPreview == nil
     }
 
     @IBAction func showSessionSwitcher(_ sender: Any?) {

@@ -5,6 +5,33 @@ import SwiftUI
 /// Modifying `NSThemeFrame` can sometimes be unpredictable.
 class TerminalViewContainer: NSView {
     private let terminalView: NSView
+    private(set) weak var gitPreviewHost: NSView?
+
+    var focusedGitPreviewHost: NSView? {
+        guard let host = gitPreviewHost, let window else { return nil }
+        // Replacing a scroll view can leave the window itself as first responder
+        // until the new document is installed. No other control has claimed focus.
+        if window.firstResponder === window { return host }
+        guard let responder = window.firstResponder as? NSView else { return nil }
+        // AppKit shares the field editor between the native tab title and preview fields.
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView {
+            return field.isDescendant(of: host) ? host : nil
+        }
+        return responder.isDescendant(of: host) ? host : nil
+    }
+
+    /// Cover the existing split tree without detaching or resizing live terminals.
+    func showGitPreview(_ preview: NSView?) {
+        let previous = gitPreviewHost
+        gitPreviewHost = preview
+        previous?.removeFromSuperview()
+        terminalView.isHidden = preview != nil
+        guard let preview else { return }
+        preview.frame = bounds
+        preview.autoresizingMask = [.width, .height]
+        addSubview(preview, positioned: .above, relativeTo: terminalView)
+        window?.makeFirstResponder(preview)
+    }
 
     /// Background color applied with glass effect
     private(set) var glassEffectView: NSView?

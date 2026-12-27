@@ -5626,6 +5626,12 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
             {},
         ),
 
+        .show_git_changes => return try self.rt_app.performAction(
+            .{ .surface = self },
+            .show_git_changes,
+            {},
+        ),
+
         .toggle_background_opacity => return try self.rt_app.performAction(
             .{ .surface = self },
             .toggle_background_opacity,

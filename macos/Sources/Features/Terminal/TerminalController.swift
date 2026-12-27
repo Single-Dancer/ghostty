@@ -161,6 +161,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
         super.surfaceTreeDidChange(from: from, to: to)
+        if let preview = sidebar.gitPreview, !to.contains(where: { $0.id == preview.source }) {
+            closeGitPreview()
+        }
 
         syncRestoration()
         // Whenever our surface tree changes in any way (new split, close split, etc.)
@@ -1295,6 +1298,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     override func windowWillClose(_ notification: Notification) {
+        closeGitPreview(restoreFocus: false)
         super.windowWillClose(notification)
         if !trackedSurfaces(surfaceTree).isEmpty {
             // A whole window closes without replacing its surface tree.
@@ -1838,7 +1842,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
 extension TerminalController {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if sidebar.gitPreview != nil, item.action != #selector(showLightSidebar),
+           item.action != #selector(showProjectWorkspace) { return false }
         switch item.action {
+        case #selector(showGitChanges):
+            return canShowGitChanges
+
         case #selector(toggleTerminalSidebar):
             item.title = sidebar.isVisible ? "Hide Sidebar" : "Show Sidebar"
             return sidebar.isAvailable

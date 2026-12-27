@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UserNotifications
 import OSLog
@@ -76,6 +77,8 @@ class AppDelegate: NSObject,
     @IBOutlet private var menuTerminalInspector: NSMenuItem?
     @IBOutlet private var menuCommandPalette: NSMenuItem?
     private weak var menuSessionSwitcher: NSMenuItem?
+    private weak var menuGitChanges: NSMenuItem?
+    private var workspaceModeObservation: AnyCancellable?
 
     @IBOutlet private var menuEqualizeSplits: NSMenuItem?
     @IBOutlet private var menuMoveSplitDividerUp: NSMenuItem?
@@ -330,6 +333,13 @@ class AppDelegate: NSObject,
         // Setup our menu
         menuSessionSwitcher = TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
         TerminalThemeStore.shared.installMenu(after: menuSessionSwitcher)
+        if let menu = menuSessionSwitcher?.menu, let switcher = menuSessionSwitcher {
+            menuGitChanges = menu.insertItem(
+                withTitle: "查看 Git 变更", action: #selector(TerminalController.showGitChanges(_:)),
+                keyEquivalent: "", at: menu.index(of: switcher) + 1
+            )
+            syncGitChangesMenu(NSApp.keyWindow)
+        }
         setupMenuImages()
 
         // Setup signal handlers
@@ -683,8 +693,18 @@ class AppDelegate: NSObject,
         return event
     }
 
-    @objc private func windowDidBecomeKey(_ notification: Notification) {
-        syncFloatOnTopMenu(notification.object as? NSWindow)
+    @MainActor @objc private func windowDidBecomeKey(_ notification: Notification) {
+        let window = notification.object as? NSWindow
+        syncFloatOnTopMenu(window)
+        syncGitChangesMenu(window)
+    }
+
+    @MainActor private func syncGitChangesMenu(_ window: NSWindow?) {
+        let sidebar = (window?.windowController as? TerminalController)?.sidebar
+        menuGitChanges?.isHidden = sidebar == nil
+        workspaceModeObservation = sidebar?.$mode.sink { [weak self] mode in
+            self?.menuGitChanges?.isHidden = mode != .workspace
+        }
     }
 
     @objc private func quickTerminalDidChangeVisibility(_ notification: Notification) {
@@ -1263,6 +1283,7 @@ extension AppDelegate {
         syncMenuShortcut(config, action: "inspector:toggle", menuItem: self.menuTerminalInspector)
         syncMenuShortcut(config, action: "toggle_command_palette", menuItem: self.menuCommandPalette)
         syncMenuShortcut(config, action: TerminalController.sessionSwitcherAction, menuItem: menuSessionSwitcher)
+        syncMenuShortcut(config, action: "show_git_changes", menuItem: menuGitChanges)
         TerminalController.all.forEach { $0.sidebar.syncSessionSwitcherShortcut(config) }
 
         syncMenuShortcut(config, action: "toggle_secure_input", menuItem: self.menuSecureInput)

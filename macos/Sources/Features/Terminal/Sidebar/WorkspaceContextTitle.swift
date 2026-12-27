@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension TerminalWindow {
@@ -21,7 +22,10 @@ private struct WorkspaceContextTitle: View {
     var body: some View {
         // Only the selected tab has a populated sidebar. Remove the observer
         // and all path text when entering the privacy-sensitive overview.
-        if model.isVisible, !model.usesGlass, model.mode == .workspace, !model.tabs.isEmpty,
+        if let review = model.gitPreview, !model.usesGlass {
+            WorkspaceGitPreviewTitle(review: review, width: availableWidth)
+                .onReceive(windowResizes) { width = $0 }
+        } else if model.isVisible, !model.usesGlass, model.mode == .workspace, !model.tabs.isEmpty,
            !model.showsAgentOverview, let location = tab.location {
             WorkspaceContextFields(location: location, tab: tab, width: availableWidth)
                 .id(location)
@@ -29,11 +33,13 @@ private struct WorkspaceContextTitle: View {
                 .frame(maxWidth: availableWidth, alignment: .trailing)
                 .frame(height: titleHeight)
                 .onAppear { width = tab.window?.frame.width }
-                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
-                    guard let window = note.object as? NSWindow, window === tab.window else { return }
-                    width = window.frame.width
-                }
+                .onReceive(windowResizes) { width = $0 }
         }
+    }
+
+    private var windowResizes: some Publisher<CGFloat, Never> {
+        NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: tab.window)
+            .compactMap { ($0.object as? NSWindow)?.frame.width }
     }
 
     private var availableWidth: CGFloat {
@@ -65,8 +71,10 @@ struct WorkspaceContextFields: View {
                         let path = pathLabel(directory)
                         field("folder", text: path).truncationMode(.head)
                     }
-                    field("arrow.triangle.branch", text: context.head.label)
-                        .foregroundStyle(.primary)
+                    WorkspaceBranchButton(name: context.head.label, compact: compactPath) {
+                        tab.window?.terminalController?.openGitPreview(at: location, root: context.root)
+                    }
+                    .layoutPriority(1)
                     if width >= 245 {
                         field("square.stack.3d.up", text: treeLabel(context))
                     }
@@ -84,7 +92,7 @@ struct WorkspaceContextFields: View {
         .lineLimit(1)
         .truncationMode(.middle)
         .help(details)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: details))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard let window = note.object as? NSWindow, window === tab.window else { return }
@@ -133,5 +141,41 @@ struct WorkspaceContextFields: View {
             lines.append("无法读取当前目录的 Git 信息")
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// Give only the branch a non-draggable titlebar hit area. The folder, worktree
+/// and spaces between them remain available for dragging the window.
+private struct WorkspaceBranchButton: NSViewRepresentable {
+    let name: String
+    let compact: Bool
+    let open: () -> Void
+
+    func makeNSView(context: Context) -> BranchButton {
+        let button = BranchButton()
+        button.target = button
+        button.action = #selector(BranchButton.showChanges)
+        button.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.lineBreakMode = .byTruncatingMiddle
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: BranchButton, context: Context) {
+        button.open = open
+        button.title = name
+        button.font = .systemFont(ofSize: compact ? 13 : 12)
+        button.toolTip = "查看 Git 变更（\(name)）"
+        button.setAccessibilityLabel(button.toolTip)
+    }
+
+    final class BranchButton: NSButton {
+        var open: (() -> Void)?
+        override var mouseDownCanMoveWindow: Bool { false }
+        @objc func showChanges() { open?() }
     }
 }

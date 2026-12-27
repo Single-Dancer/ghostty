@@ -868,17 +868,16 @@ class BaseTerminalController: NSWindowController,
         }
     }
 
+    // AppKit normally sends flagsChanged directly to the focused surface.
+    // During a preview the host gets it instead. The covered surface still
+    // needs to pair a modifier press with a release after the preview closes.
+    func modifierEventTargets(isMainWindow: Bool) -> [Ghostty.SurfaceView] {
+        let direct = isMainWindow && !WorkspaceOverview.containsEvent(from: window) ? focusedSurface : nil
+        return surfaceTree.filter { $0 !== direct }
+    }
+
     private func localEventFlagsChanged(_ event: NSEvent) -> NSEvent? {
-        var surfaces: [Ghostty.SurfaceView] = surfaceTree.map { $0 }
-
-        // If we're the main window receiving key input, then we want to avoid
-        // calling this on our focused surface because that'll trigger a double
-        // flagsChanged call.
-        if NSApp.mainWindow == window {
-            surfaces = surfaces.filter { $0 != focusedSurface }
-        }
-
-        for surface in surfaces {
+        for surface in modifierEventTargets(isMainWindow: NSApp.mainWindow == window) {
             surface.flagsChanged(with: event)
         }
 

@@ -4,6 +4,8 @@ import Foundation
 /// worktree add may use an arbitrary i18n.logOutputEncoding.
 enum WorkspaceGit {
     private static let runner = WorkspaceGitRunner(limit: 4, timeout: .seconds(10))
+    // Never discover an ancestor if this checkout disappears during preview.
+    static let previewCheckout = ["--git-dir=.git", "--work-tree=."]
 
     /// Resolve the effective checkout even when the caller is inside a subdirectory.
     static func worktreePaths(in directory: URL) async throws -> (root: URL, git: URL, common: URL) {
@@ -26,6 +28,51 @@ enum WorkspaceGit {
         }
         if text.last == "\n" { text.removeLast() }
         return text
+    }
+
+    /// A preview can contain arbitrary bytes. Do not refresh the index or honor
+    /// replacement objects, and pass config keys separately from their values.
+    static func preview(
+        in directory: URL, _ arguments: [String], maxBytes: Int, overrides: [(String, String)] = []
+    ) async throws -> Data {
+        let process = command(in: directory, ["--no-optional-locks", "--no-replace-objects"] + arguments)
+        var environment = process.environment ?? [:]
+        // Even rev-parse needs HOME to expand a repository's ~/... config paths.
+        environment["HOME"] = ProcessInfo.processInfo.environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_COUNT"] = String(overrides.count)
+        for (index, pair) in overrides.enumerated() {
+            environment["GIT_CONFIG_KEY_\(index)"] = pair.0
+            environment["GIT_CONFIG_VALUE_\(index)"] = pair.1
+        }
+        process.environment = environment
+        return try await runner.read(process, maxBytes: maxBytes)
+    }
+
+    /// Only the config reader sees global config. Resolve includes and tilde paths
+    /// in Git, then pass the three declarative settings to isolated preview commands.
+    static func previewSettings(in root: URL, environment: [String: String]) async throws -> [(String, String)] {
+        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let configHome = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(home)/.config"
+        @Sendable func setting(_ key: String, type: String, fallback: String) async throws -> (String, String) {
+            let process = command(in: root, previewCheckout + [
+                "config", "--includes", "--null", "--type=\(type)", "--default", fallback, "--get", key,
+            ])
+            process.environment?["HOME"] = home
+            process.environment?["XDG_CONFIG_HOME"] = configHome
+            process.environment?["GIT_CONFIG_NOSYSTEM"] = "1"
+            process.environment?["GIT_CONFIG_GLOBAL"] = environment["GIT_CONFIG_GLOBAL"]
+            let data = try await runner.read(process, maxBytes: 8192)
+            guard data.last == 0, let value = String(data: data.dropLast(), encoding: .utf8) else {
+                throw WorkspaceGitError.git("无法解析 Git 配置。")
+            }
+            return (key, value)
+        }
+        async let excludes = setting("core.excludesFile", type: "path", fallback: "\(configHome)/git/ignore")
+        async let attributes = setting("core.attributesFile", type: "path", fallback: "\(configHome)/git/attributes")
+        async let autoCRLF = setting("core.autocrlf", type: "bool-or-str", fallback: "false")
+        return try await [excludes, attributes, autoCRLF]
     }
 
     static func write(in directory: URL, _ arguments: String...) async throws {
@@ -56,7 +103,7 @@ actor WorkspaceGitRunner {
         self.timeout = timeout
     }
 
-    func read(_ process: Process) async throws -> Data {
+    func read(_ process: Process, maxBytes: Int? = nil) async throws -> Data {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             if slots > 0 {
@@ -68,7 +115,7 @@ actor WorkspaceGitRunner {
                 if waiting.isEmpty { slots += 1 } else { waiting.removeFirst().ready.resume() }
             }
             try Task.checkCancellation()
-            return try await run(process, output: Pipe())
+            return try await run(process, output: Pipe(), maxBytes: maxBytes)
         } onCancel: {
             Task { await self.cancel(process) }
         }
@@ -99,14 +146,14 @@ actor WorkspaceGitRunner {
         return true
     }
 
-    private func run(_ process: Process, output: Pipe?) async throws -> Data {
+    private func run(_ process: Process, output: Pipe?, maxBytes: Int? = nil) async throws -> Data {
         process.standardOutput = output ?? FileHandle.nullDevice
         let errors = Pipe()
         process.standardError = errors
         // A full pipe blocks Git. Drain both concurrently, retaining only
         // the tail of diagnostics regardless of the amount of progress text.
-        async let response = Self.drain(output)
-        async let messages = Self.drain(errors, limit: 4096)
+        async let response = Self.drain(output, maxBytes: maxBytes)
+        async let messages = Self.drain(errors, tailBytes: 4096)
         let timer = output.map { _ in
             Task {
                 do { try await Task.sleep(for: timeout) } catch { return false }
@@ -139,10 +186,13 @@ actor WorkspaceGitRunner {
             }
             throw WorkspaceGitError.git(String(text.suffix(320)))
         }
+        if let maxBytes, data.count > maxBytes {
+            throw WorkspaceGitError.git("输出过大，无法完整预览。")
+        }
         return data
     }
 
-    private static func drain(_ pipe: Pipe?, limit: Int? = nil) async -> Data {
+    private static func drain(_ pipe: Pipe?, tailBytes: Int? = nil, maxBytes: Int? = nil) async -> Data {
         guard let pipe else { return Data() }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -150,8 +200,11 @@ actor WorkspaceGitRunner {
                 while true {
                     let chunk = pipe.fileHandleForReading.availableData
                     if chunk.isEmpty { break }
+                    // Keep the first overflowing chunk as a signal, then discard
+                    // additional bytes while still draining the pipe to EOF.
+                    if let maxBytes, data.count > maxBytes { continue }
                     data.append(chunk)
-                    if let limit, data.count > limit { data = data.suffix(limit) }
+                    if let tailBytes, data.count > tailBytes { data = data.suffix(tailBytes) }
                 }
                 continuation.resume(returning: data)
             }

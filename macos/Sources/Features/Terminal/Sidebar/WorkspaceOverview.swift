@@ -46,6 +46,7 @@ enum WorkspaceOverview {
 
     @MainActor
     static func containsEvent(from window: NSWindow?) -> Bool {
+        if (window?.windowController as? TerminalController)?.sidebar.gitPreview != nil { return true }
         guard let sidebar = (window?.sheetParent?.windowController as? TerminalController)?.sidebar else { return false }
         return sidebar.showsAgentOverview || sidebar.isSessionSwitcherActive
     }

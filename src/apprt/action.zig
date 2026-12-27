@@ -367,6 +367,9 @@ pub const Action = union(Key) {
     /// Show the session switcher in the target surface's window.
     show_session_switcher,
 
+    /// Preview local changes for the target surface's working directory.
+    show_git_changes,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -440,6 +443,7 @@ pub const Action = union(Key) {
         move_tab_to_new_window,
         resize_window,
         show_session_switcher,
+        show_git_changes,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");

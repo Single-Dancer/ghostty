@@ -107,6 +107,8 @@ private struct WorkspaceSearchButton: View {
         .help(model.sessionSwitcherShortcut.map { "快速切换会话 (\($0))" } ?? "快速切换会话")
         .accessibilityLabel("快速切换会话")
         .workspaceControlGroup()
+        .disabled(model.gitPreview != nil)
+        .opacity(model.gitPreview == nil ? 1 : 0)
     }
 }
 
@@ -125,6 +127,8 @@ private struct WorkspaceToolbarActions: View {
             .help("新建标签页")
         }
         .workspaceControlGroup()
+        .disabled(model.gitPreview != nil)
+        .opacity(model.gitPreview == nil ? 1 : 0)
     }
 }
 
@@ -149,7 +153,9 @@ private struct WorkspaceToolbarTitle: View {
         let titleWidth = min(260, remaining * 0.48)
         if context {
             let width = min(540, remaining - titleWidth)
-            if width >= 100, model.mode == .workspace, !model.tabs.isEmpty,
+            if let review = model.gitPreview, width >= 100 {
+                WorkspaceGitPreviewTitle(review: review, width: width)
+            } else if width >= 100, model.mode == .workspace, !model.tabs.isEmpty,
                !model.showsAgentOverview, let location = tab.location {
                 WorkspaceContextFields(location: location, tab: tab, width: width, compactPath: true)
                     .id(location)
@@ -162,7 +168,8 @@ private struct WorkspaceToolbarTitle: View {
                 Text("Ghostty").fontWeight(.semibold)
                 if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
                     Divider().frame(height: 14)
-                    Text(verbatim: tab.title).truncationMode(.middle).help(tab.title)
+                    let title = model.gitPreview == nil ? tab.title : "Git 变更"
+                    Text(verbatim: title).truncationMode(.middle).help(title)
                 }
             }
             .font(.system(size: 13))

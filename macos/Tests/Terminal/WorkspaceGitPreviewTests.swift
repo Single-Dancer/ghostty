@@ -1,0 +1,248 @@
+import AppKit
+import CoreServices
+import Testing
+@testable import Ghostty
+
+@MainActor
+struct WorkspaceGitPreviewTests {
+    private typealias Repository = WorkspaceGitChangesTests.Repository
+
+    @Test func narrowWindowsNavigateWithoutShrinkingTheFileListOrEditor() {
+        for width: CGFloat in [320, 390, 679] {
+            let files = WorkspaceGitPreviewLayout(width: width, detail: false, hideFiles: false)
+            #expect(files.filesWidth == width && files.contentWidth == 0)
+            let detail = WorkspaceGitPreviewLayout(width: width, detail: true, hideFiles: false)
+            #expect(detail.contentWidth == width && detail.filesWidth == 0)
+        }
+        for width: CGFloat in [680, 768, 1440] {
+            let layout = WorkspaceGitPreviewLayout(width: width, detail: true, hideFiles: false)
+            #expect(layout.filesWidth >= 220 && layout.contentWidth >= 420)
+            #expect(layout.filesWidth + layout.contentWidth == width)
+            let full = WorkspaceGitPreviewLayout(width: width, detail: true, hideFiles: true)
+            #expect(full.filesWidth == 0 && full.contentWidth == width)
+        }
+    }
+
+    @Test func closingSearchDiscardsFinalFieldWrite() {
+        let review = WorkspaceGitPreview(source: UUID(), directory: FileManager.default.temporaryDirectory)
+        review.search = "pending"
+        review.search = nil
+        review.searchText = ""
+        #expect(review.search == nil)
+    }
+
+    @Test func watchReplaysSavesDuringScanAndIgnoresHistoryCompletion() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        let checkout = try WorkspaceCheckoutIdentity(fixture.root)
+        let since = FSEventsGetCurrentEventId()
+        let snapshot = try await WorkspaceGitChanges.snapshot(in: fixture.root)
+        try #require(snapshot.files.isEmpty)
+        try fixture.write("new\n", "during-scan")
+        // Allow the save to enter event history before the stream exists.
+        try await Task.sleep(for: .milliseconds(900))
+        var changed = false
+        let watch = try #require(WorkspaceGitPreviewWatch(root: fixture.root, checkout: checkout, since: since) {
+            changed = true
+        })
+        defer { withExtendedLifetime(watch) {} }
+        try await wait { changed }
+
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        try #require(!review.watchFailed && review.snapshot?.files.count == 1)
+        try await Task.sleep(for: .milliseconds(650))
+        #expect(!review.stale)
+        try fixture.write("next\n", "after-scan")
+        try await wait { review.stale }
+    }
+
+    @Test func openingAnotherFileNeverCombinesAnOldIndexWithNewWork() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        for path in ["a", "b"] { try fixture.write("base\n", path) }
+        try fixture.git("add", ".")
+        try fixture.git("commit", "-m", "base")
+        for path in ["a", "b"] { try fixture.write("working\n", path) }
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.canFind }
+        let second = try #require(review.groups[.unstaged]?.first { $0.path == "b" })
+        let revision = review.revision
+        try fixture.write("staged\n", "b")
+        try fixture.git("add", "b")
+        try fixture.write("edited again\n", "b")
+        // Selection can race the first filesystem notification.
+        review.select(second)
+        try await wait {
+            if case .loading = review.detail { return false }
+            return true
+        }
+        #expect(review.revision == revision)
+        #expect(review.stale)
+        guard case .indexChanged = review.detail else {
+            Issue.record("Expected a refresh action instead of a mixed comparison")
+            return
+        }
+        review.refresh()
+        try await wait { review.revision > revision }
+        #expect(review.selected?.id == second.id)
+        guard case .diff(let diff) = review.detail else {
+            Issue.record("Expected the refreshed worktree comparison")
+            return
+        }
+        #expect(diff.rows.compactMap { $0.old?.text } == ["staged"])
+        #expect(diff.rows.compactMap { $0.new?.text } == ["edited again"])
+    }
+
+    @Test(arguments: [true, false])
+    func byteOrderMarkOnlyEditsHaveAVisibleExplanation(adding: Bool) async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        let plain = "abc\n"
+        let marked = "\u{feff}" + plain
+        try fixture.write(adding ? plain : marked, "notes")
+        try fixture.git("add", "notes")
+        try fixture.write(adding ? marked : plain, "notes")
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.revision > 0 }
+        #expect(review.canFind)
+        #expect(review.byteOrderMarkChange == (adding ? "已添加 UTF-8 BOM" : "已移除 UTF-8 BOM"))
+        review.move(1)
+        #expect(review.byteOrderMarkChange == nil)
+    }
+
+    @Test func onlyChangedModesHavePermissionLabels() {
+        var file = GitChangeFile(group: .unstaged, path: "run.sh", oldPath: nil, status: "M")
+        file.newMode = "100755"
+        #expect(file.modeChange == nil)
+        file.oldMode = "100755"
+        #expect(file.modeChange == nil)
+        file.oldMode = "100644"
+        #expect(file.modeChange?.title == "已添加执行权限")
+        #expect(file.modeChange?.detail == "100644 → 100755")
+        file.oldMode = "100755"
+        file.newMode = "100644"
+        #expect(file.modeChange?.title == "已移除执行权限")
+    }
+
+    @Test func hidingAllChangesClosesTheSearchAndReleasesKeyboardFocus() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        try fixture.write("hello world\n", "a")
+        try fixture.git("add", ".")
+        try fixture.write("hello  world\n", "a")
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.canFind }
+        let revision = review.revision
+        review.search = "hello"
+        review.focus = .search
+        review.ignoringWhitespace = true
+        try await wait { review.revision > revision }
+        #expect(!review.canFind && review.canCompare)
+        #expect(review.search == nil && review.focus != .search)
+    }
+
+    @Test func switchingFilesAndFiltersKeepsOnlyCurrentSelection() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        try fixture.write("before\n", "one")
+        try fixture.git("add", ".")
+        try fixture.write("after\n", "one")
+        try fixture.write("private\n", "other")
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        #expect(review.failure == nil)
+        #expect(review.selected?.group == .unstaged)
+        review.move(1)
+        #expect(review.selected?.group == .staged)
+        review.filter = "other"
+        #expect(review.selected == nil)
+        review.move(1)
+        #expect(review.selected?.group == .untracked)
+        review.filter = "one"
+        try await wait { review.revision > 0 }
+        #expect(review.selected?.group == .unstaged)
+        guard case .diff(let diff) = review.detail else {
+            Issue.record("Expected selected file diff")
+            return
+        }
+        #expect(diff.rows.compactMap { $0.old?.text } == ["before"])
+        #expect(diff.rows.compactMap { $0.new?.text } == ["after"])
+        review.collapsed.insert(.unstaged)
+        review.move(1)
+        #expect(review.selected?.group == .staged)
+        review.refresh()
+        try await wait { !review.loading }
+        #expect(review.selected?.group == .staged)
+    }
+
+    @Test func refreshCannotFollowAReplacedWorktreeOrAncestor() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        try #require(review.failure == nil)
+        try FileManager.default.moveItem(at: fixture.root, to: fixture.folder.appendingPathComponent("previous"))
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: false)
+        try fixture.git("init", "-b", "another")
+        review.refresh()
+        try await wait { !review.loading }
+        #expect(review.failure != nil)
+        #expect(review.snapshot?.branch != "another")
+    }
+
+    @Test func openingABranchRechecksTheActiveDirectory() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        let nested = fixture.root.appendingPathComponent("nested")
+        try fixture.git("init", "-b", "inner", "nested")
+        let review = WorkspaceGitPreview(source: UUID(), directory: nested, root: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        #expect(review.failure != nil)
+        #expect(review.snapshot == nil)
+    }
+
+    @Test func openingAnUntrackedOnlyRepositoryRequiresExplicitFileSelection() async throws {
+        let fixture = try Repository()
+        defer { fixture.cleanUp() }
+        try fixture.write("one\n", "notes")
+        let review = WorkspaceGitPreview(source: UUID(), directory: fixture.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { !review.loading }
+        #expect(review.groups[.untracked]?.count == 1)
+        #expect(review.selected == nil)
+        #expect(!review.canFind)
+        review.move(1)
+        try await wait { review.canFind }
+        review.search = "one"
+        review.focus = .search
+        review.refresh()
+        try await wait { !review.loading && review.revision == 2 }
+        #expect(review.selected?.path == "notes")
+        #expect(review.search == nil)
+        #expect(review.focus == .code)
+    }
+
+    private func wait(until ready: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(ready())
+    }
+}

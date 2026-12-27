@@ -708,6 +708,14 @@ extension Ghostty {
                       controller.canShowSessionSwitcher else { return false }
                 controller.showSessionSwitcher(nil)
 
+            case GHOSTTY_ACTION_SHOW_GIT_CHANGES:
+                guard target.tag == GHOSTTY_TARGET_SURFACE,
+                      let surface = target.target.surface,
+                      let view = surfaceView(from: surface),
+                      let controller = view.window?.windowController as? TerminalController,
+                      controller.focusedSurface === view, controller.canShowGitChanges else { return false }
+                controller.showGitChanges(nil)
+
             case GHOSTTY_ACTION_TOGGLE_MAXIMIZE:
                 toggleMaximize(app, target: target)
 
