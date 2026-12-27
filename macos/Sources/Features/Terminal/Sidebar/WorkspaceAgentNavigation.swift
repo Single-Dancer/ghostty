@@ -35,6 +35,7 @@ extension TerminalSidebarModel {
 
 struct WorkspaceAgentShortcuts: View {
     @ObservedObject var model: TerminalSidebarModel
+    @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
 
     var body: some View {
         let agents = model.tabs.flatMap(\.agents)
@@ -42,6 +43,14 @@ struct WorkspaceAgentShortcuts: View {
         if !agents.isEmpty {
             VStack(spacing: 2) {
                 WorkspaceAgentLink(model: model, sessions: agents, all: true)
+                    .contextMenu {
+                        ForEach(WorkspaceOverview.Section.allCases.filter { $0.available(hidden: hidden) }, id: \.self) { section in
+                            Button(section.title) {
+                                model.overviewStart = section
+                                model.showsAgentOverview = true
+                            }
+                        }
+                    }
                 if !pending.isEmpty {
                     WorkspaceAgentLink(model: model, sessions: pending)
                 }
@@ -65,6 +74,7 @@ struct WorkspaceAgentLink: View {
     var body: some View {
         Button {
             if all {
+                model.overviewStart = .sessions
                 model.showsAgentOverview = true
             } else if sessions.count == 1, let only = sessions.first {
                 model.visitAgent(only)

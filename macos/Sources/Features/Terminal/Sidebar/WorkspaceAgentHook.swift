@@ -16,8 +16,15 @@ enum WorkspaceAgentHook {
             guard let code = UInt8(arguments[2]) else { return true }
             message = .exit(code)
         case "+workspace-event" where arguments.count == 2:
-            guard ProcessInfo.processInfo.environment[route] != nil, let event = readEvent() else { return true }
+            guard ProcessInfo.processInfo.environment[route] != nil, let data = readPayload(),
+                  let event = WorkspaceAgentEvent.parse(data) else { return true }
             message = .event(event)
+        case "+workspace-usage" where arguments.count == 3:
+            guard ProcessInfo.processInfo.environment[route] != nil,
+                  let tool = WorkspaceAgent(rawValue: arguments[2]), let data = readPayload(),
+                  let sample = WorkspaceUsageSample.parse(data, tool: tool) else { return true }
+            if tool == .claude { print(sample.statusLine) }
+            message = .usage(sample)
         default:
             return false
         }
@@ -30,7 +37,7 @@ enum WorkspaceAgentHook {
         return true
     }
 
-    private static func readEvent() -> WorkspaceAgentEvent? {
+    private static func readPayload() -> Data? {
         // Drain large tool results without retaining unbounded terminal data.
         var payload = Data()
         let limit = 1_048_576
@@ -47,7 +54,7 @@ enum WorkspaceAgentHook {
             Ghostty.logger.warning("Workspace agent event exceeded the input limit")
             return nil
         }
-        return WorkspaceAgentEvent.parse(payload)
+        return payload
     }
 }
 
@@ -71,7 +78,9 @@ final class WorkspaceAgentSession: ObservableObject {
     private(set) var reviewRevision = 0
     private var recoveredBase: WorkspaceReviewBase?
     private weak var surface: Ghostty.SurfaceView?
-    @Published private(set) var status = WorkspaceAgentStatus()
+    @Published private(set) var status: WorkspaceAgentStatus
+    @Published private(set) var usage = WorkspaceAgentUsage()
+    private(set) var activity = WorkspaceAgentActivity()
     private var history: WorkspaceAgentHistory
     var sessionID: UUID? { history.sessionID }
     var resumableID: UUID? { history.resumableID }
@@ -83,6 +92,7 @@ final class WorkspaceAgentSession: ObservableObject {
         self.tool = tool
         self.surface = surface
         history = WorkspaceAgentHistory(resuming: config.workspaceResumeID)
+        status = WorkspaceAgentStatus(resuming: config.workspaceResumeID)
         launchProjectID = config.workspaceSession.projectID
         launchGroupID = surface.workspaceSession.projectID == launchProjectID
             ? surface.workspaceSession.groupID : config.workspaceSession.groupID
@@ -182,6 +192,9 @@ final class WorkspaceAgentSession: ObservableObject {
         lastGroup = group
 
         switch message {
+        case .usage(let sample):
+            guard !finished, sample.matches(tool: tool, sessionID: sessionID, turnID: status.turnID) else { return false }
+            usage.record(sample)
         case .exit(let code):
             // An exit report is advisory until the underlying PTY actually exits.
             wrapperFailure = code != 0
@@ -211,7 +224,10 @@ final class WorkspaceAgentSession: ObservableObject {
     private func track(_ event: WorkspaceAgentEvent) {
         let previous = sessionID
         let saved = history.observe(event, receivedStop: status.receivedStop)
-        if previous != sessionID { WorkspaceConversationRegistry.shared.changed() }
+        if previous != sessionID {
+            usage = WorkspaceAgentUsage()
+            WorkspaceConversationRegistry.shared.changed()
+        }
         guard let id = saved, let surface, let launchProjectID else { return }
         guard WorkspaceConversationRegistry.shared.surface(for: tool, sessionID: id, excluding: surface) == nil else {
             return
@@ -229,6 +245,17 @@ final class WorkspaceAgentSession: ObservableObject {
         update { $0.markRead() }
     }
 
+    func markNotificationsRead(_ id: UUID? = nil) {
+        guard activity.recent.contains(where: { $0.unread && (id == nil || $0.id == id) }) else { return }
+        objectWillChange.send()
+        activity.markRead(id)
+        if status.unread, activity.recent.first?.unread == false {
+            markRead()
+        } else {
+            notifySidebar()
+        }
+    }
+
     func exit(failed: Bool) {
         update { $0.exit(failed: wrapperFailure ?? failed, authoritative: wrapperFailure != nil) }
     }
@@ -238,11 +265,18 @@ final class WorkspaceAgentSession: ObservableObject {
         body(&next)
         guard status != next else { return }
         let changedLiveness = status.phase.finished != next.phase.finished
-        let changedBadge = status.phase != next.phase || status.unread != next.unread
-        if status.phase != next.phase || status.turnID != next.turnID { reviewRevision += 1 }
+        let changedTurn = next.changedConversation(from: status) || status.phase != next.phase ||
+            status.turnID != next.turnID || status.receivedStop != next.receivedStop
+        let changedBadge = changedTurn || status.unread != next.unread
+        if changedTurn { reviewRevision += 1 }
+        activity.update(from: status, to: next)
         status = next
         if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
-        guard changedBadge, let surface,
+        if changedBadge { notifySidebar() }
+    }
+
+    private func notifySidebar() {
+        guard let surface,
               let owner = TerminalController.controller(owning: surface) as? TerminalController else { return }
         owner.sidebar.workspaceTreeDidChange()
     }

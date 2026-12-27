@@ -55,10 +55,12 @@ struct WorkspaceAgentEvent: Equatable, Codable {
     private var isValid: Bool {
         guard !hasHistory || (kind.checksHistory && sessionID != nil) else { return false }
         guard toolName == nil || turnID != nil else { return false }
-        return [request, turnID, toolName].compactMap { $0 }.allSatisfy { value in
-            (1...128).contains(value.utf8.count) && value.allSatisfy {
-                $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:".contains($0))
-            }
+        return [request, turnID, toolName].compactMap { $0 }.allSatisfy(Self.isIdentifier)
+    }
+
+    static func isIdentifier(_ value: String) -> Bool {
+        (1...128).contains(value.utf8.count) && value.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:".contains($0))
         }
     }
 

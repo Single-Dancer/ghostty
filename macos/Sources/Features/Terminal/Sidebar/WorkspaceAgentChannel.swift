@@ -6,6 +6,7 @@ import os
 final class WorkspaceAgentChannel {
     enum Message: Codable, Equatable {
         case event(WorkspaceAgentEvent)
+        case usage(WorkspaceUsageSample)
         case exit(UInt8)
     }
 

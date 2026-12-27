@@ -22,6 +22,7 @@ struct WorkspaceAgentStatus: Equatable {
     }
 
     private var work = Phase.unknown
+    private var sessionID: UUID?
     private(set) var unread = false
     private(set) var receivedStop = false
     private(set) var turnID: String?
@@ -31,10 +32,18 @@ struct WorkspaceAgentStatus: Equatable {
     private var elicitations = Set<String?>()
     private var hasDialog = false
 
+    init(resuming id: UUID? = nil) {
+        sessionID = id
+    }
+
     var phase: Phase {
         if approvals.pending { return .approval }
         if hasDialog || !elicitations.isEmpty { return .reply }
         return work
+    }
+
+    func changedConversation(from previous: Self) -> Bool {
+        previous.sessionID != nil && previous.sessionID != sessionID
     }
 
     /// The history recorder also needs to reject a delayed submission.
@@ -49,6 +58,17 @@ struct WorkspaceAgentStatus: Equatable {
 
     mutating func apply(_ event: WorkspaceAgentEvent, focused: Bool = false) {
         guard !work.finished, acceptsTurn(event) else { return }
+        // An interactive resume reuses the PTY. The first ID may arrive in
+        // the middle of a turn and must not discard its pending work.
+        if let id = event.sessionID {
+            if let sessionID, sessionID != id {
+                guard event.kind == .started, event.source != .compact else { return }
+                self = Self()
+            }
+            sessionID = id
+        }
+        // Only a new prompt or a different conversation supersedes StopFailure.
+        guard work != .turnFailed || event.kind == .submitted else { return }
         // Even a matching late tool result must not reopen a closed turn.
         if let id = event.turnID, event.kind != .started, event.kind != .submitted {
             guard turnID == nil || work == .running || event.kind == .ended else { return }
@@ -123,8 +143,10 @@ struct WorkspaceAgentStatus: Equatable {
         // login(1) can exit successfully after the CLI failed. Only the
         // first direct CLI result may supersede the native exit status.
         guard !work.finished || (authoritative && !authoritativeExit) else { return }
-        authoritativeExit = authoritative
-        reset(failed ? .failed : .exited)
+        // A successful wrapper exit cannot turn a failed task into a result to approve.
+        let failedTurn = work == .turnFailed
+        authoritativeExit = authoritative || failedTurn
+        reset(failed || failedTurn ? .failed : .exited)
         unread = false
     }
 }

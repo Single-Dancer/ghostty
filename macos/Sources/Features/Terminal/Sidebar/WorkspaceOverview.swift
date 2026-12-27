@@ -178,7 +178,8 @@ struct WorkspaceOverviewView: View {
     @State private var initialLayout: WorkspaceOverview.Layout
     @State private var numbers = WorkspaceOverview.Numbers()
     @State private var page = 0
-    @State private var showingResults = false
+    @State private var section = WorkspaceOverview.Section.sessions
+    @State private var reviewTarget: UUID?
     @State private var handoff: WorkspaceHandoff?
     @State private var search = ""
     @State private var projectID: UUID?
@@ -187,6 +188,7 @@ struct WorkspaceOverviewView: View {
 
     init(model: TerminalSidebarModel) {
         self.model = model
+        _section = State(initialValue: model.overviewStart)
         // SwiftUI may rebuild the sheet as agents exit. Keep its original
         // default so a live count change doesn't destroy the focused list.
         _initialLayout = State(initialValue: .init(sessionCount: model.tabs.flatMap(\.agents).count))
@@ -220,14 +222,16 @@ struct WorkspaceOverviewView: View {
             }
         }
         .onChange(of: hidden) { _ in
-            showingResults = false
+            if !section.available(hidden: hidden) { section = .sessions }
+            reviewTarget = nil
             handoff = nil
         }
     }
 
     private func overview(agents: [WorkspaceOverview.Session], filtered: [WorkspaceOverview.Session]) -> some View {
-        VStack(spacing: 0) {
-            header(count: agents.count)
+        let inbox = WorkspaceAgentInbox(sessions: filtered, hidden: hidden, open: open)
+        return VStack(spacing: 0) {
+            header(count: agents.count, unread: inbox.unreadCount)
             Divider()
             filters(agents)
             Divider()
@@ -235,8 +239,17 @@ struct WorkspaceOverviewView: View {
                 Text(agents.isEmpty ? localized("No agents running in this window") : localized("No matching sessions"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if showingResults && !hidden {
-                WorkspaceAgentResultsView(sessions: filtered) { surface, review in
+            } else if section == .board {
+                WorkspaceTaskBoard(sessions: filtered, width: size.width, hidden: hidden, open: open) { id in
+                    reviewTarget = id
+                    section = .results
+                }
+            } else if section == .inbox {
+                inbox
+            } else if section == .usage && !hidden {
+                WorkspaceAgentUsageView(sessions: filtered, open: open)
+            } else if section == .results && !hidden {
+                WorkspaceAgentResultsView(sessions: results(filtered)) { surface, review in
                     model.overviewReview = review
                     open(surface)
                 } handoff: { handoff = $0 }
@@ -250,39 +263,35 @@ struct WorkspaceOverviewView: View {
         .background(model.background)
         .foregroundStyle(model.foreground)
         .environment(\.colorScheme, NSColor(model.background).isLightColor ? .light : .dark)
+        .onChange(of: section) { if $0 != .results { reviewTarget = nil } }
         .onChange(of: search) { _ in page = 0 }
         .onChange(of: projectID) { _ in page = 0 }
         .onChange(of: filter) { _ in page = 0 }
         .onChange(of: filtered.count) { page = min(page, max(0, $0 - 1) / 4) }
     }
 
-    private func header(count: Int) -> some View {
-        HStack(spacing: size.width < 340 ? 5 : 10) {
-            Text("All Agents").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-            Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-            Spacer()
-            if size.width >= 720 && !showingResults {
-                Picker("Display", selection: Binding(
-                    get: { grid ? "grid" : "list" },
-                    set: { layout = $0 }
-                )) {
-                    Label("Grid", systemImage: "square.grid.2x2").tag("grid")
-                    Label("List", systemImage: "list.bullet").tag("list")
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 150)
-                Spacer()
+    private func results(_ sessions: [WorkspaceOverview.Session]) -> [WorkspaceOverview.Session] {
+        guard let reviewTarget, let selected = sessions.first(where: { $0.id == reviewTarget }) else { return sessions }
+        return [selected] + sessions.filter { $0.id != reviewTarget }
+    }
+
+    private func header(count: Int, unread: Int) -> some View {
+        HStack(spacing: size.width < 420 ? 5 : 10) {
+            if size.width >= 540 {
+                Text("All Agents").font(.headline)
+                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer(minLength: 2)
             }
-            if !hidden {
-                Button { showingResults.toggle() } label: {
-                    let title = showingResults ? localized("Sessions") : localized("Task Results")
-                    let icon = showingResults ? "terminal" : "checklist"
-                    if size.width < 480 {
-                        Label(title, systemImage: icon).labelStyle(.iconOnly).frame(width: 24, height: 24)
-                    } else {
-                        Label(title, systemImage: icon)
-                    }
+            WorkspaceOverviewSections(section: $section, hidden: hidden, unread: unread, width: size.width)
+            Spacer(minLength: 0)
+            if size.width >= 720 && section == .sessions {
+                Button {
+                    layout = grid ? "list" : "grid"
+                } label: {
+                    let title = grid ? localized("List") : localized("Grid")
+                    Label(title, systemImage: grid ? "list.bullet" : "square.grid.2x2")
+                        .labelStyle(.iconOnly).frame(width: 26, height: 26).help(title)
                 }
-                .help(showingResults ? localized("Sessions") : localized("Task Results"))
             }
             Button { hidden.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 28, height: 26)

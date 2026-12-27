@@ -110,6 +110,32 @@ struct WorkspaceOverviewTests {
 
     @MainActor
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func unreadCountAndMarkAllFollowTheSameFilteredSessions() throws {
+        let app = try #require((NSApp.delegate as? AppDelegate)?.ghostty.app)
+        func session(_ number: Int) throws -> WorkspaceOverview.Session {
+            var config = Ghostty.SurfaceConfiguration()
+            config.workspaceSession.projectID = UUID()
+            config.workingDirectory = "/dev/null"
+            let surface = AgentSurface(app, baseConfig: config)
+            config.workingDirectory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+            let agent = try WorkspaceAgentSession(.codex, surface: surface, config: &config)
+            surface.agent = agent
+            agent.exit(failed: number == 1)
+            return .init(surface: surface, number: number)
+        }
+        let sessions = try [session(1), session(2)]
+        let all = WorkspaceAgentInbox(sessions: sessions, hidden: false, open: { _ in })
+        let failed = sessions.filter { $0.surface.workspaceAgent?.status.phase == .failed }
+        let filtered = WorkspaceAgentInbox(sessions: failed, hidden: false, open: { _ in })
+        #expect(all.unreadCount == 2)
+        #expect(filtered.unreadCount == 1)
+        filtered.markAllRead()
+        #expect(filtered.unreadCount == 0)
+        #expect(all.unreadCount == 1)
+    }
+
+    @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
     func focusedSurfaceNeedsVisibleLastRowAndNoSessionSheet() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
@@ -153,6 +179,11 @@ struct WorkspaceOverviewTests {
         #expect(!surface.workspaceReplyVisible)
         window.reading = true
         #expect(surface.workspaceReplyVisible)
+    }
+
+    private final class AgentSurface: Ghostty.SurfaceView {
+        var agent: WorkspaceAgentSession?
+        override var workspaceAgent: WorkspaceAgentSession? { agent }
     }
 
     private final class Sheet: NSWindow {

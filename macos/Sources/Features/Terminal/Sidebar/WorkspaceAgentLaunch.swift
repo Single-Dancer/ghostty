@@ -67,12 +67,14 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
 
     func command(
         executable: String, resumeID: UUID? = nil, assigned: Bool = false, expectedRoot: WorkspaceFilesRoot? = nil,
-        isolated: Bool = false
+        isolated: Bool = false,
+        claudeStatusLine: Bool = UserDefaults.standard.bool(forKey: WorkspaceUsageSample.claudeStatusKey)
     ) throws -> String {
         guard !isolated || assigned, !assigned || expectedRoot != nil, resumeID == nil || expectedRoot == nil else {
             throw WorkspaceLaunchError.invalidConfiguration
         }
         let observer = "\(Self.quote(executable)) +workspace-event"
+        let usage = "\(Self.quote(executable)) +workspace-usage \(Self.quote(rawValue))"
         var arguments: [String]
         switch self {
         case .codex:
@@ -80,16 +82,23 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
             // launch. Keep the per-surface routing ID out of the hook definition.
             let encoder = JSONEncoder()
             encoder.outputFormatting = .withoutEscapingSlashes
-            guard let command = String(data: try encoder.encode(observer), encoding: .utf8) else {
-                throw WorkspaceLaunchError.invalidConfiguration
+            func group(_ handler: String) throws -> String {
+                guard let command = String(data: try encoder.encode(handler), encoding: .utf8) else {
+                    throw WorkspaceLaunchError.invalidConfiguration
+                }
+                return #"[{hooks=[{type="command",command=\#(command),timeout=3}]}]"#
             }
-            let group = #"[{hooks=[{type="command",command=\#(command),timeout=3}]}]"#
-            let hooks = events.map { "\($0)=\(group)" }.joined(separator: ",")
-            arguments = ["codex", "--no-daemon", "-c", "hooks={\(hooks)}"]
+            let eventGroup = try group(observer)
+            var hooks = events.map { "\($0)=\(eventGroup)" }
+            hooks.append("PostModelRequest=\(try group(usage))")
+            arguments = ["codex", "--no-daemon", "-c", "hooks={\(hooks.joined(separator: ","))}"]
         case .claude:
             let handler: [String: Any] = ["type": "command", "command": observer, "timeout": 3]
             let hooks = Dictionary(uniqueKeysWithValues: events.map { ($0, [["hooks": [handler]]]) })
-            let json = try JSONSerialization.data(withJSONObject: ["hooks": hooks], options: [.sortedKeys])
+            var overrides: [String: Any] = ["hooks": hooks]
+            // Never shadow the user's own status line without their opt-in.
+            if claudeStatusLine { overrides["statusLine"] = ["type": "command", "command": usage] }
+            let json = try JSONSerialization.data(withJSONObject: overrides, options: [.sortedKeys])
             guard let settings = String(data: json, encoding: .utf8) else {
                 throw WorkspaceLaunchError.invalidConfiguration
             }
