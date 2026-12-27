@@ -48,7 +48,7 @@ enum WorkspaceOverview {
     static func containsEvent(from window: NSWindow?) -> Bool {
         if (window?.windowController as? TerminalController)?.sidebar.gitPreview != nil { return true }
         guard let sidebar = (window?.sheetParent?.windowController as? TerminalController)?.sidebar else { return false }
-        return sidebar.showsAgentOverview || sidebar.isSessionSwitcherActive
+        return sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
     }
 
     /// A press and release can straddle the sheet. Match them per surface
@@ -141,7 +141,7 @@ enum WorkspaceOverview {
             case .unread: return status.unread
             case .running: return status.phase == .running
             case .idle: return status.phase == .idle
-            case .failed: return status.phase == .turnFailed
+            case .failed: return status.phase == .turnFailed || status.phase == .failed
             case .unknown: return status.phase == .unknown
             }
         }
@@ -171,6 +171,8 @@ struct WorkspaceOverviewView: View {
     @State private var initialLayout: WorkspaceOverview.Layout
     @State private var numbers = WorkspaceOverview.Numbers()
     @State private var page = 0
+    @State private var showingResults = false
+    @State private var handoff: WorkspaceHandoff?
     @State private var search = ""
     @State private var projectID: UUID?
     @State private var filter = WorkspaceOverview.Filter.all
@@ -185,7 +187,7 @@ struct WorkspaceOverviewView: View {
 
     private var size: CGSize {
         let frame = model.current.window?.contentView?.bounds.size ?? CGSize(width: 900, height: 600)
-        return CGSize(width: max(360, min(900, frame.width - 36)), height: max(310, min(540, frame.height - 72)))
+        return CGSize(width: max(288, min(900, frame.width - 36)), height: max(310, min(540, frame.height - 72)))
     }
 
     private var sessions: [WorkspaceOverview.Session] {
@@ -199,6 +201,22 @@ struct WorkspaceOverviewView: View {
     var body: some View {
         let agents = sessions
         let filtered = agents.filter(matches)
+        Group {
+            if let handoff, !hidden {
+                WorkspaceDispatchView(model: model, project: handoff.project, context: handoff.context) {
+                    self.handoff = nil
+                }
+            } else {
+                overview(agents: agents, filtered: filtered)
+            }
+        }
+        .onChange(of: hidden) { _ in
+            showingResults = false
+            handoff = nil
+        }
+    }
+
+    private func overview(agents: [WorkspaceOverview.Session], filtered: [WorkspaceOverview.Session]) -> some View {
         VStack(spacing: 0) {
             header(count: agents.count)
             Divider()
@@ -208,6 +226,11 @@ struct WorkspaceOverviewView: View {
                 Text(agents.isEmpty ? localized("No agents running in this window") : localized("No matching sessions"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if showingResults && !hidden {
+                WorkspaceAgentResultsView(sessions: filtered) { surface, review in
+                    model.overviewReview = review
+                    open(surface)
+                } handoff: { handoff = $0 }
             } else if grid {
                 tiles(filtered)
             } else {
@@ -225,11 +248,11 @@ struct WorkspaceOverviewView: View {
     }
 
     private func header(count: Int) -> some View {
-        HStack(spacing: 10) {
-            Text("All Agents").font(.headline)
+        HStack(spacing: size.width < 340 ? 5 : 10) {
+            Text("All Agents").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
             Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
             Spacer()
-            if size.width >= 720 {
+            if size.width >= 720 && !showingResults {
                 Picker("Display", selection: Binding(
                     get: { grid ? "grid" : "list" },
                     set: { layout = $0 }
@@ -240,6 +263,18 @@ struct WorkspaceOverviewView: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 150)
                 Spacer()
             }
+            if !hidden {
+                Button { showingResults.toggle() } label: {
+                    let title = showingResults ? localized("Sessions") : localized("Task Results")
+                    let icon = showingResults ? "terminal" : "checklist"
+                    if size.width < 480 {
+                        Label(title, systemImage: icon).labelStyle(.iconOnly).frame(width: 24, height: 24)
+                    } else {
+                        Label(title, systemImage: icon)
+                    }
+                }
+                .help(showingResults ? localized("Sessions") : localized("Task Results"))
+            }
             Button { hidden.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 28, height: 26)
             }
@@ -247,32 +282,35 @@ struct WorkspaceOverviewView: View {
             .accessibilityLabel(hidden ? localized("Show Terminal Output") : localized("Hide Terminal Output"))
             Button("Back") { dismiss() }.keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 16).frame(height: 50)
+        .padding(.horizontal, size.width < 340 ? 8 : 16).frame(height: 50)
     }
 
     private func filters(_ agents: [WorkspaceOverview.Session]) -> some View {
-        HStack(spacing: 10) {
-            Picker("Projects", selection: $projectID) {
-                Text("All Projects").tag(nil as UUID?)
-                ForEach(catalog.projects.filter { project in
-                    agents.contains { $0.surface.workspaceSession.projectID == project.id } || project.id == projectID
-                }) { project in
-                    Text(verbatim: project.name).tag(Optional(project.id))
+        let layout = size.width < 420 ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            HStack(spacing: 8) {
+                Picker("Projects", selection: $projectID) {
+                    Text("All Projects").tag(nil as UUID?)
+                    ForEach(catalog.projects.filter { project in
+                        agents.contains { $0.surface.workspaceSession.projectID == project.id } || project.id == projectID
+                    }) { project in
+                        Text(verbatim: project.name).tag(Optional(project.id))
+                    }
                 }
-            }
-            .frame(maxWidth: 146)
-            Picker("Status", selection: $filter) {
-                ForEach(WorkspaceOverview.Filter.allCases, id: \.self) {
-                    Text(verbatim: $0.title).tag($0)
+                .frame(maxWidth: 146)
+                Picker("Status", selection: $filter) {
+                    ForEach(WorkspaceOverview.Filter.allCases, id: \.self) {
+                        Text(verbatim: $0.title).tag($0)
+                    }
                 }
+                .frame(maxWidth: 110)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: 110)
-            Spacer(minLength: 0)
             TextField("Search sessions", text: $search)
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 96, maxWidth: 200)
         }
-        .labelsHidden().padding(.horizontal, 14).frame(height: 44)
+        .labelsHidden().padding(.horizontal, 14).frame(height: size.width < 420 ? 66 : 44)
     }
 
     private func matches(_ session: WorkspaceOverview.Session) -> Bool {

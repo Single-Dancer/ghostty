@@ -582,6 +582,7 @@ extension Ghostty {
         /// Native-only metadata needed before libghostty starts the PTY.
         var workspaceSession = WorkspaceSession()
         var workspaceAgent: WorkspaceAgent?
+        var workspaceAssignment: WorkspaceAssignment?
         var workspaceProjectDirectory: URL?
         var workspaceWorktree: WorkspaceWorktree?
         var inheritedWorkspaceProjectID: UUID?

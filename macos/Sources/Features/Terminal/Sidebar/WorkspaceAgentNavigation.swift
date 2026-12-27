@@ -3,10 +3,8 @@ import SwiftUI
 extension TerminalSidebarTab {
     var agents: [Ghostty.SurfaceView] {
         guard let tree = window?.terminalController?.surfaceTree else { return [] }
-        return tree.filter { surface in
-            guard let session = surface.workspaceAgent else { return false }
-            return !session.status.phase.finished
-        }
+        // A finished CLI can still have reviewable changes while its tab exists.
+        return tree.filter { $0.workspaceAgent != nil }
     }
 }
 
@@ -18,14 +16,14 @@ extension TerminalSidebarModel {
         return previousSession
     }
 
-    func visitAgent(_ surface: Ghostty.SurfaceView) {
+    func visitAgent(_ surface: Ghostty.SurfaceView, review: WorkspaceReviewRequest? = nil) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               tabs.contains(where: { $0.window === owner.window }) else { return }
         if let current = focusedSession, current !== surface {
             owner.sidebar.previousSession = current
             owner.sidebar.objectWillChange.send()
         }
-        selectSession(surface)
+        selectSession(surface, review: review)
     }
 
     func returnToSession(_ surface: Ghostty.SurfaceView) {

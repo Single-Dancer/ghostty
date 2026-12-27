@@ -5,6 +5,7 @@ struct WorkspaceToolRequest: Identifiable {
         case snapshots
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
+        case dispatch(WorkspaceProject)
     }
 
     let id = UUID()
@@ -15,6 +16,8 @@ struct WorkspaceToolRequest: Identifiable {
         switch page {
         case .snapshots:
             WorkspaceSnapshotsView(model: model)
+        case .dispatch(let project):
+            WorkspaceDispatchView(model: model, project: project)
         case .files(let project, let tree), .commands(let project, let tree):
             WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
         }
@@ -85,6 +88,11 @@ struct WorkspaceToolMenu: View {
         }
         Button { model.toolRequest = .init(page: .commands(project, tree)) } label: {
             Label("Project Commands…", systemImage: "terminal")
+        }
+        if tree == nil {
+            Button { model.toolRequest = .init(page: .dispatch(project)) } label: {
+                Label("Assign Agent Tasks…", systemImage: "person.2")
+            }
         }
     }
 }

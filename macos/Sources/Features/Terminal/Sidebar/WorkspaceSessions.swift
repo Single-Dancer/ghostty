@@ -9,7 +9,7 @@ extension Ghostty.SurfaceView {
               let scrollbar, scrollbar.len > 0, scrollbar.offset <= scrollbar.total else { return false }
         if let owner = window.windowController as? TerminalController {
             guard owner.sidebar.gitPreview == nil, !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
-                  !owner.sidebar.isSessionSwitcherActive,
+                  !owner.sidebar.isSessionSwitcherActive, !owner.workspaceFocus.openingReview,
                   owner.workspaceFocus.accepts(id) else { return false }
         }
         return scrollbar.total - scrollbar.offset == scrollbar.len
@@ -27,7 +27,9 @@ extension Ghostty.SurfaceView {
 final class WorkspaceFocus {
     enum Attempt { case waitingForView, finished }
 
-    private var pending: (target: UUID, task: Task<Void, Never>)?
+    private var pending: (target: UUID, review: Bool, task: Task<Void, Never>)?
+
+    var openingReview: Bool { isSelecting && pending?.review == true }
 
     var isSelecting: Bool { pending?.task.isCancelled == false }
 
@@ -37,7 +39,7 @@ final class WorkspaceFocus {
     }
 
     @discardableResult
-    func select(_ id: UUID, activate: () -> Void, focus: @escaping () -> Attempt) -> Task<Void, Never> {
+    func select(_ id: UUID, review: Bool = false, activate: () -> Void, focus: @escaping () -> Attempt) -> Task<Void, Never> {
         pending?.task.cancel()
         let task = Task { [weak self] in
             // Match Ghostty.moveFocus's bounded wait for attachment, but
@@ -53,7 +55,7 @@ final class WorkspaceFocus {
             }
             if !Task.isCancelled { self?.pending = nil }
         }
-        pending = (id, task)
+        pending = (id, review, task)
         activate()
         return task
     }
@@ -155,12 +157,12 @@ extension TerminalSidebarModel {
         if let groupID = session.groupID { catalog.setGroupCollapsed(false, in: project.id, groupID: groupID) }
     }
 
-    func selectSession(_ surface: Ghostty.SurfaceView) {
+    func selectSession(_ surface: Ghostty.SurfaceView, review: WorkspaceReviewRequest? = nil) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               let window = owner.window,
               windowTabs.contains(where: { $0.window === window }) else { return }
         owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
-        owner.workspaceFocus.select(surface.id) {
+        owner.workspaceFocus.select(surface.id, review: review != nil) {
             // Explicit selection takes precedence over the covered split's old focus.
             owner.closeGitPreview(restoreFocus: false)
             window.makeKeyAndOrderFront(nil)
@@ -178,6 +180,10 @@ extension TerminalSidebarModel {
             guard surface.window === window else { return .waitingForView }
             if window.makeFirstResponder(surface), window.firstResponder === surface {
                 // Selecting the existing first responder won't fire onChange.
+                if let review {
+                    guard window.isKeyWindow, window.attachedSheet == nil else { return .waitingForView }
+                    owner.openAgentReview(review, source: surface)
+                }
                 owner.sidebar.recordWorkspaceFocus(surface)
             }
             return .finished

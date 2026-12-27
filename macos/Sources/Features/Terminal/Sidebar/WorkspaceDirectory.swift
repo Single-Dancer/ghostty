@@ -90,7 +90,11 @@ extension Ghostty.SurfaceConfiguration {
             }
             var tree = workspaceWorktree
             if let selection { tree = try tree?.reselect(selection, in: project.directory) }
-            workingDirectory = try project.sessionDirectory(target, worktree: tree).path
+            let directory = try project.sessionDirectory(target, worktree: tree)
+            if let assignment = workspaceAssignment, try WorkspaceFilesRoot(directory) != assignment.root {
+                throw WorkspaceLaunchError.directoryChanged
+            }
+            workingDirectory = directory.path
             workspaceWorktree = tree
             workspaceProjectDirectory = project.directory
             return

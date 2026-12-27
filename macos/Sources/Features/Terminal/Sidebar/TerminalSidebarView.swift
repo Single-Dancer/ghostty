@@ -39,7 +39,7 @@ struct TerminalSidebarView: View {
             .frame(width: model.contentWidth)
             .modifier(SidebarSurface(model: model))
             .foregroundStyle(model.foreground)
-            .sheet(item: $model.toolRequest) { request in
+            .sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
                 request.content(model: model).interfaceLanguage()
             }
             .sheet(item: $model.newSessionRequest) { request in
@@ -62,13 +62,17 @@ struct TerminalSidebarView: View {
     }
 
     private func restoreOverviewFocus() {
+        model.finishDispatch()
         guard let target = model.overviewTarget else {
+            model.overviewReview = nil
             // The parent can become key before the sheet finishes dismissing.
             (model.current.window?.firstResponder as? Ghostty.SurfaceView)?.markWorkspaceReplyReadIfVisible()
             return
         }
         model.overviewTarget = nil
-        model.visitAgent(target)
+        let review = model.overviewReview
+        model.overviewReview = nil
+        model.visitAgent(target, review: review)
     }
 
     private var tabList: some View {

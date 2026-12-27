@@ -55,9 +55,15 @@ final class WorkspaceAgentSession: ObservableObject {
     let tool: WorkspaceAgent
     let launchProjectID: UUID?
     fileprivate(set) var launchGroupID: UUID?
-    private let projectDirectory: URL?
+    let projectDirectory: URL?
     let worktree: WorkspaceWorktree?
-    private let directory: URL
+    let directory: URL
+    let launchRoot: WorkspaceFilesRoot
+    private let linkedProjectRoot: WorkspaceFilesRoot?
+    var hasOriginalRoot: Bool { launchRoot.isCurrent && (linkedProjectRoot?.isCurrent ?? true) }
+    let reviewBase: Task<WorkspaceReviewBase, Error>
+    private(set) var reviewRevision = 0
+    private var recoveredBase: WorkspaceReviewBase?
     private weak var surface: Ghostty.SurfaceView?
     @Published private(set) var status = WorkspaceAgentStatus()
     private var history: WorkspaceAgentHistory
@@ -85,12 +91,60 @@ final class WorkspaceAgentSession: ObservableObject {
         guard directory.resolvingSymlinksInPath().path == path else {
             throw WorkspaceCatalog.DirectoryError.unavailable
         }
+        // A linked checkout can survive replacement of the main project that
+        // receives handoffs. Pin both directories before starting the CLI.
+        launchRoot = try WorkspaceFilesRoot(worktree?.directory ?? projectDirectory ?? directory)
+        linkedProjectRoot = worktree == nil ? nil : try projectDirectory.map(WorkspaceFilesRoot.init)
+        if let assignment = config.workspaceAssignment, launchRoot != assignment.root {
+            throw WorkspaceLaunchError.directoryChanged
+        }
+        let recorded = config.workspaceAssignment?.base
+        reviewBase = Task { [directory] in
+            if let recorded { return try recorded.get() }
+            return try await WorkspaceReviewBase.capture(in: directory)
+        }
         let listener = try WorkspaceAgentChannel { [weak self] message, groups in
             self?.receive(message, groups: groups) ?? false
+        }
+        if let assignment = config.workspaceAssignment {
+            guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
+            let prompt = assignment.take()
+            config.command = try tool.command(
+                executable: executable, resumeID: sessionID, assigned: prompt != nil, expectedRoot: assignment.root
+            )
+            config.environmentVariables["GHOSTTY_WORKSPACE_TASK"] = prompt
         }
         channel = listener
         config.environmentVariables[WorkspaceAgentHook.route] = listener.token.uuidString
         config.environmentVariables["GHOSTTY_WORKSPACE_DIRECTORY"] = resolved
+    }
+
+    deinit {
+        reviewBase.cancel()
+    }
+
+    func readReview() async throws -> WorkspaceAgentReview {
+        guard hasOriginalRoot else { throw WorkspaceLaunchError.directoryChanged }
+        let base: WorkspaceReviewBase
+        switch await reviewBase.result {
+        case .success(let original):
+            base = original
+        case .failure:
+            // The CLI may have initialized Git since launch. Pin the first
+            // verified checkout, but never claim its history as agent work.
+            if let recoveredBase {
+                base = recoveredBase
+            } else {
+                try Task.checkCancellation()
+                base = try await WorkspaceReviewBase.capture(in: directory, atLaunch: false)
+                try Task.checkCancellation()
+                recoveredBase = base
+            }
+        }
+        try Task.checkCancellation()
+        let report = try await WorkspaceAgentReview.read(from: base)
+        guard hasOriginalRoot else { throw WorkspaceLaunchError.directoryChanged }
+        return report
     }
 
     private func receive(_ message: WorkspaceAgentChannel.Message, groups: Set<pid_t>) -> Bool {
@@ -158,6 +212,7 @@ final class WorkspaceAgentSession: ObservableObject {
         guard status != next else { return }
         let changedLiveness = status.phase.finished != next.phase.finished
         let changedBadge = status.phase != next.phase || status.unread != next.unread
+        if status.phase != next.phase || status.turnID != next.turnID { reviewRevision += 1 }
         status = next
         if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
         guard changedBadge, let surface,

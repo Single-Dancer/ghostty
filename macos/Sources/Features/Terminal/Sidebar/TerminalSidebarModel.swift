@@ -68,6 +68,8 @@ final class TerminalSidebarModel: ObservableObject {
     var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
     @Published var showsDisplayOptions = false
     @Published var showsAgentOverview = false
+    var pendingDispatch: WorkspaceDispatch?
+    var overviewReview: WorkspaceReviewRequest?
     weak var overviewTarget: Ghostty.SurfaceView?
     weak var previousSession: Ghostty.SurfaceView?
     @Published private(set) var tabs: [TerminalSidebarTab] = []

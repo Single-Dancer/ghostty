@@ -65,7 +65,12 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    func command(executable: String, resumeID: UUID? = nil) throws -> String {
+    func command(
+        executable: String, resumeID: UUID? = nil, assigned: Bool = false, expectedRoot: WorkspaceFilesRoot? = nil
+    ) throws -> String {
+        guard !assigned || expectedRoot != nil, resumeID == nil || expectedRoot == nil else {
+            throw WorkspaceLaunchError.invalidConfiguration
+        }
         let observer = "\(Self.quote(executable)) +workspace-event"
         var arguments: [String]
         switch self {
@@ -101,10 +106,23 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
         // macOS login(1) loses the child's exit code. Report it before the
         // wrapper exits, including failures to resolve the directory or CLI.
         let missingTool = localized("Cannot find \(arguments[0]). Check the terminal PATH and installation directory.")
+        // A directory can be replaced under the same path while login files run.
+        // Check the physical cwd even when a redo has already consumed the prompt.
+        let changedRoot = expectedRoot.map {
+            " || [[ $(LC_ALL=C /usr/bin/stat -f '%d:%i:%.9FB' .) != '\($0.statIdentity)' ]]"
+        } ?? ""
+        // Keep arbitrary text out of the shell source and its history. The CLI
+        // receives one positional argument. Drop the variable before running helpers.
+        let task = assigned ? #"""
+          [[ -n "$GHOSTTY_WORKSPACE_TASK" ]] || return 1
+          set -- "$@" -- "$GHOSTTY_WORKSPACE_TASK"
+          unset GHOSTTY_WORKSPACE_TASK
+        """# : ""
         let script = #"""
         function ghostty_start_workspace_agent() {
+        \#(task)
           builtin cd -P -- "$GHOSTTY_WORKSPACE_DIRECTORY" || return 1
-          if [[ "$PWD" != "$GHOSTTY_WORKSPACE_DIRECTORY" ]]; then
+          if [[ "$PWD" != "$GHOSTTY_WORKSPACE_DIRECTORY" ]]\#(changedRoot); then
             print -u2 -- \#(Self.quote(localized("Project directory changed. Locate it again.")))
             return 1
           fi
@@ -136,8 +154,10 @@ extension TerminalSidebarModel {
         splitRight: Bool = false,
         resumeID: UUID? = nil,
         groupID: UUID? = nil,
-        worktree: WorkspaceWorktree? = nil
+        worktree: WorkspaceWorktree? = nil,
+        assignment: WorkspaceAssignment? = nil
     ) throws -> TerminalController? {
+        guard assignment == nil || (agent != nil && resumeID == nil) else { throw WorkspaceLaunchError.invalidConfiguration }
         let directory = try project.sessionDirectory(selection, in: .shared, worktree: worktree)
         let catalog = WorkspaceCatalog.shared
         if let groupID, catalog.projects.first(where: { $0.id == project.id })?.group(groupID) == nil {
@@ -157,6 +177,7 @@ extension TerminalSidebarModel {
             guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
             config.command = try agent.command(executable: executable, resumeID: resumeID)
             config.workspaceAgent = agent
+            config.workspaceAssignment = assignment
             config.workspaceResumeID = resumeID
         }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)

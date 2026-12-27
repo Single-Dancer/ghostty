@@ -39,6 +39,18 @@ struct WorkspaceFocusTests {
         #expect(focus.accepts(UUID()))
     }
 
+    @Test func readingGitDefersAcknowledgementDuringNativeTabSelection() async {
+        let focus = WorkspaceFocus()
+        let task = focus.select(UUID(), review: true) {
+            #expect(focus.openingReview)
+        } focus: {
+            #expect(focus.openingReview)
+            return .finished
+        }
+        await task.value
+        #expect(!focus.openingReview)
+    }
+
     @Test func aNewerSelectionCancelsTheOldFocusRequest() async {
         let focus = WorkspaceFocus()
         let first = UUID(), second = UUID()

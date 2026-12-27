@@ -93,22 +93,38 @@ private struct WorkspaceOverviewHeading: View {
 
     var body: some View {
         let project = WorkspaceCatalog.shared.projects.first { $0.id == session.surface.workspaceSession.projectID }
-        HStack(spacing: 8) {
-            Text(verbatim: agent.tool.rawValue)
-                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            Text(verbatim: project?.name ?? localized("Ungrouped")).foregroundStyle(.secondary)
-            Text("/").foregroundStyle(.tertiary)
-            Text(verbatim: session.title(hidden: hidden, liveTitle: title)).fontWeight(.semibold)
-            Spacer(minLength: 2)
-            let unread = agent.status.unread && agent.status.phase == .idle
-            WorkspaceAgentBadge(status: agent.status).accessibilityHidden(unread)
-            Text(verbatim: unread ? localized("New Reply") : agent.status.phase.title)
-                .foregroundStyle(unread ? Color.blue : agent.status.phase.needsResponse ? .orange : .secondary)
-                .font(.callout)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                origin(project)
+                Text("/").foregroundStyle(.tertiary)
+                titleAndStatus
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) { origin(project) }
+                HStack(spacing: 8) { titleAndStatus }
+            }
         }
         .lineLimit(1)
         .truncationMode(.middle)
         .onReceive(session.surface.$title) { title = $0 }
+    }
+
+    @ViewBuilder
+    private func origin(_ project: WorkspaceProject?) -> some View {
+        Text(verbatim: agent.tool.rawValue)
+            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        Text(verbatim: project?.name ?? localized("Ungrouped")).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var titleAndStatus: some View {
+        Text(verbatim: session.title(hidden: hidden, liveTitle: title)).fontWeight(.semibold)
+        Spacer(minLength: 2)
+        let unread = agent.status.unread && agent.status.phase == .idle
+        WorkspaceAgentBadge(status: agent.status).accessibilityHidden(unread)
+        Text(verbatim: unread ? localized("New Reply") : agent.status.phase.title)
+            .foregroundStyle(unread ? Color.blue : agent.status.phase.needsResponse ? .orange : .secondary)
+            .font(.callout)
     }
 }
 
