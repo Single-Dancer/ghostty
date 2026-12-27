@@ -2,7 +2,7 @@ import Combine
 import Darwin
 import Foundation
 
-enum WorkspaceAcceptanceDecision {
+enum WorkspaceAcceptanceDecision: String, Codable {
     case accepted, changesRequested
 
     var title: String {
@@ -77,6 +77,8 @@ extension WorkspaceAgentReview {
 /// turn, a different checkout or a refreshed Git report invalidates approval.
 @MainActor
 final class WorkspaceAcceptanceStore: ObservableObject {
+    typealias ReadResult = @MainActor (WorkspaceAgentSession, Int) async throws -> WorkspaceHandoff.Item
+
     static let shared = WorkspaceAcceptanceStore()
 
     private final class Record {
@@ -94,11 +96,23 @@ final class WorkspaceAcceptanceStore: ObservableObject {
     private let records = NSMapTable<WorkspaceAgentSession, Record>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
     )
+    private let history: WorkspaceTaskHistory
+    private let readResult: ReadResult
+
+    init(history: WorkspaceTaskHistory? = nil, readResult: @escaping ReadResult = { try await $0.result(for: $1) }) {
+        self.history = history ?? .shared
+        self.readResult = readResult
+    }
 
     func decision(for agent: WorkspaceAgentSession) -> WorkspaceAcceptanceDecision? {
         guard let record = records.object(forKey: agent),
               record.revision == agent.reviewRevision, agent.hasOriginalRoot else { return nil }
         return record.decision
+    }
+
+    func approved(_ item: WorkspaceHandoff.Item, for agent: WorkspaceAgentSession) -> Bool {
+        guard decision(for: agent) == .accepted, let record = records.object(forKey: agent) else { return false }
+        return record.revision == item.revision && record.version == item.review?.version
     }
 
     func accepted(for agent: WorkspaceAgentSession, head: String, branch: String) -> Bool {
@@ -113,16 +127,42 @@ final class WorkspaceAcceptanceStore: ObservableObject {
         guard agent.hasOriginalRoot, agent.reviewRevision == item.revision else { return }
         objectWillChange.send()
         records.setObject(Record(decision, item: item), forKey: agent)
+        history.record(agent, review: item.review, decision: decision)
     }
 
-    func reconcile(_ item: WorkspaceHandoff.Item, for agent: WorkspaceAgentSession) {
-        guard item.revision == agent.reviewRevision, let record = records.object(forKey: agent) else { return }
-        if record.revision != item.revision || (record.decision == .accepted && record.version != item.review?.version) {
-            undo(for: agent)
+    func read(for agent: WorkspaceAgentSession, revision: Int) async throws -> WorkspaceHandoff.Item {
+        do {
+            let item = try await readResult(agent, revision)
+            reconcile(item, for: agent)
+            return item
+        } catch {
+            if !Task.isCancelled { suspendApproval(for: agent, revision: revision) }
+            throw error
         }
     }
 
+    /// Losing access to the reviewed version cannot erase a user's decision.
+    func suspendApproval(for agent: WorkspaceAgentSession, revision: Int) {
+        guard revision == agent.reviewRevision, let record = records.object(forKey: agent),
+              record.revision == revision, record.decision == .accepted else { return }
+        remove(for: agent)
+    }
+
+    func reconcile(_ item: WorkspaceHandoff.Item, for agent: WorkspaceAgentSession) {
+        guard item.revision == agent.reviewRevision else { return }
+        if let record = records.object(forKey: agent),
+           record.revision != item.revision || (record.decision == .accepted && record.version != item.review?.version) {
+            remove(for: agent)
+        }
+        if agent.status.hasTaskResult { history.record(agent, review: item.review) }
+    }
+
     func undo(for agent: WorkspaceAgentSession) {
+        history.record(agent, undo: true)
+        remove(for: agent)
+    }
+
+    private func remove(for agent: WorkspaceAgentSession) {
         objectWillChange.send()
         records.removeObject(forKey: agent)
     }

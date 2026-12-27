@@ -51,6 +51,42 @@ struct WorkspaceAcceptanceTests {
         override var workspaceAgent: WorkspaceAgentSession? { agent }
     }
 
+    @Test func aReadErrorSuspendsApprovalButOnlyUndoClearsTheHistoricalDecision() async throws {
+        let repo = try WorkspaceGitChangesTests.Repository()
+        defer { repo.cleanUp() }
+        try repo.git("commit", "--allow-empty", "-m", "base")
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let history = WorkspaceTaskHistory(defaults: defaults, catalog: catalog)
+        let decisions = WorkspaceAcceptanceStore(history: history)
+        let (session, agent) = try makeSession(catalog.add(repo.root))
+        defer { withExtendedLifetime(session) {} }
+        agent.exit(failed: false)
+        let item = try await decisions.read(for: agent, revision: agent.reviewRevision)
+        let snapshot = try #require(history.records.first?.changes)
+        #expect(history.records.first?.decision == nil)
+        decisions.set(.accepted, for: agent, item: item)
+        let git = repo.root.appendingPathComponent(".git")
+        let moved = repo.folder.appendingPathComponent("backup")
+        try FileManager.default.moveItem(at: git, to: moved)
+        await #expect(throws: (any Error).self) {
+            try await decisions.read(for: agent, revision: agent.reviewRevision)
+        }
+        #expect(decisions.decision(for: agent) == nil)
+        #expect(history.records.first?.decision == .accepted)
+        #expect(history.records.first?.changes == snapshot)
+        try FileManager.default.moveItem(at: moved, to: git)
+        try repo.write("new", "newer")
+        let refreshed = try await decisions.read(for: agent, revision: agent.reviewRevision)
+        #expect(history.records.first?.changes == snapshot)
+        decisions.set(.accepted, for: agent, item: refreshed)
+        decisions.undo(for: agent)
+        #expect(history.records.first?.decision == nil)
+        #expect(history.records.first?.changes?.paths == ["newer"])
+    }
+
     @Test func failedReviewCannotAuthorizeActionsInAReplacementRepository() async throws {
         let repo = try WorkspaceGitChangesTests.Repository()
         defer { repo.cleanUp() }

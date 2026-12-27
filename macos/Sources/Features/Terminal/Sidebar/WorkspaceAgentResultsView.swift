@@ -150,19 +150,12 @@ private struct WorkspaceResultRow: View {
             loaded = nil
             failure = nil
             do {
-                let result = try await agent.reviewIfRepository()
-                try Task.checkCancellation()
-                loaded = .init(review: result, revision: request.revision)
-                if result == nil { failure = localized("The current directory is not in a Git worktree.") }
+                loaded = try await WorkspaceAcceptanceStore.shared.read(for: agent, revision: request.revision)
+                if loaded?.review == nil { failure = localized("The current directory is not in a Git worktree.") }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, request.revision == agent.reviewRevision else { return }
                 failure = error.localizedDescription
-                let decisions = WorkspaceAcceptanceStore.shared
-                if request.revision == agent.reviewRevision, decisions.decision(for: agent) == .accepted {
-                    decisions.undo(for: agent)
-                }
             }
-            if let loaded { WorkspaceAcceptanceStore.shared.reconcile(loaded, for: agent) }
         }
     }
 

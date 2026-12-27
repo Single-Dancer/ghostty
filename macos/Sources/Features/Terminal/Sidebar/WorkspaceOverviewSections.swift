@@ -2,9 +2,9 @@ import SwiftUI
 
 extension WorkspaceOverview {
     enum Section: CaseIterable {
-        case sessions, board, inbox, results, usage
+        case sessions, board, inbox, results, usage, history
 
-        func available(hidden: Bool) -> Bool { !hidden || (self != .results && self != .usage) }
+        func available(hidden: Bool) -> Bool { !hidden || (self != .results && self != .usage && self != .history) }
 
         var title: String {
             switch self {
@@ -13,6 +13,7 @@ extension WorkspaceOverview {
             case .inbox: return localized("Notifications")
             case .results: return localized("Task Results")
             case .usage: return localized("Usage")
+            case .history: return localized("Task History")
             }
         }
     }

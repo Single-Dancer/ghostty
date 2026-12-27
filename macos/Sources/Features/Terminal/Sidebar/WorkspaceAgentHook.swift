@@ -76,6 +76,10 @@ final class WorkspaceAgentSession: ObservableObject {
     }
     let reviewBase: Task<WorkspaceReviewBase, Error>
     private(set) var reviewRevision = 0
+    private var taskIdentity = WorkspaceTaskIdentity()
+    var taskID: UUID { taskIdentity.id }
+    var taskTitle: String { surface?.titleOverride ?? tool.rawValue }
+    private var historyReview: Task<Void, Never>?
     private var recoveredBase: WorkspaceReviewBase?
     private weak var surface: Ghostty.SurfaceView?
     @Published private(set) var status: WorkspaceAgentStatus
@@ -137,10 +141,13 @@ final class WorkspaceAgentSession: ObservableObject {
         channel = listener
         config.environmentVariables[WorkspaceAgentHook.route] = listener.token.uuidString
         config.environmentVariables["GHOSTTY_WORKSPACE_DIRECTORY"] = resolved
+        // The controller attaches the new surface after this initializer returns.
+        Task { @MainActor [weak self] in self?.saveTask() }
     }
 
     deinit {
         reviewBase.cancel()
+        historyReview?.cancel()
     }
 
     /// Only a directory consistently outside Git can be reviewed without a
@@ -158,6 +165,17 @@ final class WorkspaceAgentSession: ObservableObject {
                   !WorkspaceGitWatch(directory: directory).hasRegistration else { throw error }
             return nil
         }
+    }
+
+    /// Only completed turns have a stable result to persist. A submit or
+    /// conversation switch during a Git read invalidates the entire observation.
+    func result(for revision: Int) async throws -> WorkspaceHandoff.Item {
+        guard revision == reviewRevision else { throw CancellationError() }
+        let review = try await reviewIfRepository()
+        if status.hasTaskResult { try await review?.validate() }
+        try Task.checkCancellation()
+        guard revision == reviewRevision else { throw CancellationError() }
+        return .init(review: review, revision: revision)
     }
 
     func readReview() async throws -> WorkspaceAgentReview {
@@ -202,7 +220,7 @@ final class WorkspaceAgentSession: ObservableObject {
         case .event(let event):
             guard accepts(event, finished: finished) else { return false }
             track(event)
-            if !finished { update { $0.apply(event, focused: surface.workspaceReplyVisible) } }
+            if !finished { update(event) { $0.apply(event, focused: surface.workspaceReplyVisible) } }
         }
         return true
     }
@@ -260,12 +278,13 @@ final class WorkspaceAgentSession: ObservableObject {
         update { $0.exit(failed: wrapperFailure ?? failed, authoritative: wrapperFailure != nil) }
     }
 
-    private func update(_ body: (inout WorkspaceAgentStatus) -> Void) {
+    private func update(_ event: WorkspaceAgentEvent? = nil, _ body: (inout WorkspaceAgentStatus) -> Void) {
         var next = status
         body(&next)
-        guard status != next else { return }
+        let changedTask = taskIdentity.observe(event, from: status, to: next)
+        guard status != next || changedTask else { return }
         let changedLiveness = status.phase.finished != next.phase.finished
-        let changedTurn = next.changedConversation(from: status) || status.phase != next.phase ||
+        let changedTurn = changedTask || status.phase != next.phase ||
             status.turnID != next.turnID || status.receivedStop != next.receivedStop
         let changedBadge = changedTurn || status.unread != next.unread
         if changedTurn { reviewRevision += 1 }
@@ -273,6 +292,32 @@ final class WorkspaceAgentSession: ObservableObject {
         status = next
         if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
         if changedBadge { notifySidebar() }
+        if changedTurn { saveTask() }
+    }
+
+    private var isWorkspaceTask: Bool {
+        guard let surface, launchProjectID != nil,
+              let owner = TerminalController.controller(owning: surface) as? TerminalController else { return false }
+        return owner.sidebar.mode == .workspace
+    }
+
+    private func saveTask() {
+        historyReview?.cancel()
+        guard isWorkspaceTask else { return }
+        let phase = status.phase
+        // Permission and tool events can arrive in bursts. Persist task boundaries only.
+        guard !phase.needsResponse else { return }
+        let history = WorkspaceTaskHistory.shared
+        history.record(self)
+        guard status.hasTaskResult else { return }
+        historyReview = Task { [weak self, reviewRevision, taskID] in
+            await history.captureChanges(for: taskID) {
+                guard let self, self.isWorkspaceTask else { throw CancellationError() }
+                let item = try await self.result(for: reviewRevision)
+                guard self.isWorkspaceTask, self.taskID == taskID else { throw CancellationError() }
+                return item.review
+            }
+        }
     }
 
     private func notifySidebar() {

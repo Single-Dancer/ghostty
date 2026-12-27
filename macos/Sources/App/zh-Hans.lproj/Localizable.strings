@@ -1136,3 +1136,20 @@
 "View Results" = "查看结果";
 "Check files marked assume-unchanged or skip-worktree in %@ before merging." = "合并前请检查 %@ 中标记为 assume-unchanged 或 skip-worktree 的文件。";
 "Check the existing file or directory at %@ before merging." = "合并前请检查现有文件或目录 %@。";
+"Archive" = "归档";
+"Archived" = "已归档";
+"Cannot read task history. The original data was preserved." = "无法读取任务历史，原数据已保留。";
+"Cannot save task history. %@" = "无法保存任务历史。%@";
+"Last recorded status · %@" = "上次记录的状态为“%@”";
+"No matching tasks" = "没有匹配的任务";
+"Could not capture task changes" = "未能获取任务改动";
+"No recorded changes" = "未记录代码变更";
+"Search tasks, branches or files" = "搜索任务、分支或文件";
+"Showing the first %lld files" = "仅显示前 %lld 个文件";
+"Task History" = "任务历史";
+"Unarchive" = "取消归档";
+
+"%@ · %lld files · +%lld −%lld" = "%@ · %lld 个文件 · +%lld −%lld";
+"%lld untracked files" = "%lld 个未跟踪文件";
+"Committed since session start" = "会话开始以来的提交";
+"Recent Tasks" = "最近任务";

@@ -151,7 +151,9 @@ final class WorkspaceCommandsStore: ObservableObject {
         }
         let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root, origin: origin)
         runs.insert(run, at: 0)
-        run.onFinish = { [weak self] in
+        let taskID = origin?.agent?.taskID
+        run.onFinish = { [weak self, weak run] in
+            if let taskID, let run { WorkspaceTaskHistory.shared.recordTest(run, id: taskID) }
             guard let self else { return }
             // Keep output bounded across many commands without losing Stop for live runs.
             var finished = 0

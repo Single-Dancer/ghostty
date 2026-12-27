@@ -233,30 +233,12 @@ struct WorkspaceOverviewView: View {
         return VStack(spacing: 0) {
             header(count: agents.count, unread: inbox.unreadCount)
             Divider()
-            filters(agents)
-            Divider()
-            if filtered.isEmpty {
-                Text(agents.isEmpty ? localized("No agents running in this window") : localized("No matching sessions"))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if section == .board {
-                WorkspaceTaskBoard(sessions: filtered, width: size.width, hidden: hidden, open: open) { id in
-                    reviewTarget = id
-                    section = .results
-                }
-            } else if section == .inbox {
-                inbox
-            } else if section == .usage && !hidden {
-                WorkspaceAgentUsageView(sessions: filtered, open: open)
-            } else if section == .results && !hidden {
-                WorkspaceAgentResultsView(sessions: results(filtered)) { surface, review in
-                    model.overviewReview = review
-                    open(surface)
-                } handoff: { handoff = $0 }
-            } else if grid {
-                tiles(filtered)
+            if section == .history && !hidden {
+                WorkspaceTaskHistoryView()
             } else {
-                WorkspaceOverviewList(sessions: filtered, hidden: hidden, open: open)
+                filters(agents)
+                Divider()
+                liveContent(filtered, empty: agents.isEmpty, inbox: inbox)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -268,6 +250,34 @@ struct WorkspaceOverviewView: View {
         .onChange(of: projectID) { _ in page = 0 }
         .onChange(of: filter) { _ in page = 0 }
         .onChange(of: filtered.count) { page = min(page, max(0, $0 - 1) / 4) }
+    }
+
+    @ViewBuilder private func liveContent(
+        _ filtered: [WorkspaceOverview.Session], empty: Bool, inbox: WorkspaceAgentInbox
+    ) -> some View {
+        if filtered.isEmpty {
+            Text(empty ? localized("No agents running in this window") : localized("No matching sessions"))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if section == .board {
+            WorkspaceTaskBoard(sessions: filtered, width: size.width, hidden: hidden, open: open) { id in
+                reviewTarget = id
+                section = .results
+            }
+        } else if section == .inbox {
+            inbox
+        } else if section == .usage && !hidden {
+            WorkspaceAgentUsageView(sessions: filtered, open: open)
+        } else if section == .results && !hidden {
+            WorkspaceAgentResultsView(sessions: results(filtered)) { surface, review in
+                model.overviewReview = review
+                open(surface)
+            } handoff: { handoff = $0 }
+        } else if grid {
+            tiles(filtered)
+        } else {
+            WorkspaceOverviewList(sessions: filtered, hidden: hidden, open: open)
+        }
     }
 
     private func results(_ sessions: [WorkspaceOverview.Session]) -> [WorkspaceOverview.Session] {

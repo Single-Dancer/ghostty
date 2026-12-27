@@ -108,3 +108,25 @@ struct WorkspaceAgentActivity {
         if recent.count > 20 { recent.removeLast() }
     }
 }
+
+/// A submit can follow an interrupt or a failed tool without a Stop event.
+/// Only the first prompt belongs to the record created at agent launch.
+struct WorkspaceTaskIdentity {
+    private(set) var id = UUID()
+    private var submitted = false
+
+    mutating func observe(
+        _ event: WorkspaceAgentEvent?, from previous: WorkspaceAgentStatus, to current: WorkspaceAgentStatus
+    ) -> Bool {
+        if current.changedConversation(from: previous) {
+            id = UUID()
+            submitted = false
+            return true
+        }
+        guard event?.kind == .submitted else { return false }
+        defer { submitted = true }
+        guard submitted || previous.receivedStop || previous.phase == .turnFailed else { return false }
+        id = UUID()
+        return true
+    }
+}

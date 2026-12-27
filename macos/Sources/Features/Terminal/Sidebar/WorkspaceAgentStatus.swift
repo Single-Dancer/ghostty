@@ -1,7 +1,7 @@
 import Foundation
 
 struct WorkspaceAgentStatus: Equatable {
-    enum Phase {
+    enum Phase: String, Codable {
         case unknown, idle, running, approval, reply, turnFailed, exited, failed
 
         var title: String {
@@ -23,6 +23,8 @@ struct WorkspaceAgentStatus: Equatable {
 
     private var work = Phase.unknown
     private var sessionID: UUID?
+    private var originalSessionID: UUID?
+    var isOriginalConversation: Bool { sessionID == originalSessionID }
     private(set) var unread = false
     private(set) var receivedStop = false
     private(set) var turnID: String?
@@ -34,12 +36,17 @@ struct WorkspaceAgentStatus: Equatable {
 
     init(resuming id: UUID? = nil) {
         sessionID = id
+        originalSessionID = id
     }
 
     var phase: Phase {
         if approvals.pending { return .approval }
         if hasDialog || !elicitations.isEmpty { return .reply }
         return work
+    }
+
+    var hasTaskResult: Bool {
+        phase.finished || phase == .turnFailed || (receivedStop && [.idle, .unknown].contains(phase))
     }
 
     func changedConversation(from previous: Self) -> Bool {
@@ -63,8 +70,11 @@ struct WorkspaceAgentStatus: Equatable {
         if let id = event.sessionID {
             if let sessionID, sessionID != id {
                 guard event.kind == .started, event.source != .compact else { return }
-                self = Self()
+                self = Self(resuming: originalSessionID)
             }
+            // The queue may not be inspected until after an interactive resume.
+            // Pin the first ID here, even if it arrived after the first prompt.
+            if originalSessionID == nil { originalSessionID = id }
             sessionID = id
         }
         // Only a new prompt or a different conversation supersedes StopFailure.
