@@ -192,6 +192,21 @@ struct WorkspaceCommandsTests {
         #expect(kill(child, 0) == -1)
     }
 
+    @Test func ordinaryCommandsCanStillLaunchBackgroundJobs() async throws {
+        let fixture = try WorkspaceFilesFixture()
+        defer { fixture.cleanUp() }
+        let script = "(sleep 0.5; touch finished) >/dev/null 2>&1 & exit 0"
+        let command = WorkspaceCommand(name: "Server", text: script, kind: .start)
+        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: fixture.root)
+        try await waitForExit(run)
+        #expect(run.state == .exited(0))
+        let marker = fixture.root.directory.appendingPathComponent("finished")
+        for _ in 0..<150 where !FileManager.default.fileExists(atPath: marker.path) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+    }
+
     private func waitForExit(_ run: WorkspaceCommandRun) async throws {
         for _ in 0..<250 where run.state.active {
             try await Task.sleep(for: .milliseconds(20))

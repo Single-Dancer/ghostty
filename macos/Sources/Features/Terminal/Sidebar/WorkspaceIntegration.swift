@@ -7,10 +7,15 @@ struct WorkspaceIntegration {
         let snapshot: GitChangeSnapshot
     }
 
+    // A refresh or a different selection requires a new check, even if
+    // the resulting files happen to be identical.
+    let id = UUID()
     let target: GitChangeSnapshot
     let identity: WorkspaceCheckoutIdentity
     let sources: [Source]
     let preview: WorkspaceIntegrationPreview
+
+    var canMerge: Bool { preview.conflicts.isEmpty && !preview.steps.isEmpty }
 
     @MainActor private static var active = Set<URL>()
 
@@ -47,7 +52,7 @@ struct WorkspaceIntegration {
 
     // Status may omit local edits to hidden entries. Even an unsuccessful
     // non-fast-forward merge can reset them during Git's error recovery.
-    private static func checkIndex(in directory: URL) async throws {
+    static func checkIndex(in directory: URL) async throws {
         let index = try await WorkspaceGit.preview(
             in: directory, WorkspaceGit.previewCheckout + ["ls-files", "--cached", "-v", "-z"],
             maxBytes: 16 * 1_024 * 1_024
@@ -86,11 +91,20 @@ struct WorkspaceIntegration {
         try source.tree.validate(for: target.root)
     }
 
+    func validatePreview() async throws {
+        guard canMerge else { throw WorkspaceGitError.repositoryChanged }
+        for source in sources { try await validate(source) }
+        let operations = WorkspaceGitOperations(snapshot: target, identity: identity)
+        try await Self.requireClean(operations.validate())
+        try await Self.checkIndex(in: target.root)
+        for step in preview.steps { try step.checkDestinations(in: target.root) }
+    }
+
     /// Recheck all sources before the first write, then repeat the relevant
     /// checks at each step. Never rewind a successful merge after a later error.
     @MainActor
     func merge(confirm: () throws -> Void) async throws {
-        guard preview.conflicts.isEmpty, !preview.steps.isEmpty, Self.active.insert(target.root).inserted else {
+        guard canMerge, Self.active.insert(target.root).inserted else {
             throw WorkspaceGitError.repositoryChanged
         }
         defer { Self.active.remove(target.root) }

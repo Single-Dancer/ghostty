@@ -34,7 +34,8 @@ struct WorkspaceIntegrationPreview {
     let conflicts: [String]
 
     static func predict(
-        target: GitChangeSnapshot, identity: WorkspaceCheckoutIdentity, sources: [GitChangeSnapshot]
+        target: GitChangeSnapshot, identity: WorkspaceCheckoutIdentity, sources: [GitChangeSnapshot],
+        checkout: WorkspaceIntegrationCheckout? = nil
     ) async throws -> Self {
         let files = FileManager.default
         let scratch = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -76,6 +77,9 @@ struct WorkspaceIntegrationPreview {
                     "commit-tree", result.tree, "-p", previous, "-p", source.head, "-m", "Preview"
                 )
             }
+        }
+        if let checkout, let tree = steps.last?.tree {
+            try await checkout.copy(tree: tree, format: format, from: scratch)
         }
         return Self(steps: steps, conflicts: [])
     }

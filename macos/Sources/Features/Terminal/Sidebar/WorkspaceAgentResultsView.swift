@@ -8,6 +8,7 @@ struct WorkspaceAgentResultsView: View {
     @State private var selection: [UUID: WorkspaceHandoff.Item] = [:]
     @State private var refresh = 0
     @State private var integration: Request?
+    @State private var repair: WorkspaceHandoff?
     @State private var pending: Request?
     @State private var failure: String?
 
@@ -61,7 +62,12 @@ struct WorkspaceAgentResultsView: View {
             }
         }
         .disabled(pending != nil)
-        .sheet(item: $integration, onDismiss: reload) { WorkspaceIntegrationView(sessions: $0.sessions) }
+        .sheet(item: $integration, onDismiss: finishIntegration) { request in
+            WorkspaceIntegrationView(sessions: request.sessions) { draft in
+                repair = draft
+                integration = nil
+            }
+        }
         .task(id: pending?.id) {
             guard let pending else { return }
             defer { self.pending = nil }
@@ -72,6 +78,13 @@ struct WorkspaceAgentResultsView: View {
             }
         }
         .onChange(of: selectedSessions.map(\.id)) { ids in selection = selection.filter { ids.contains($0.key) } }
+    }
+
+    private func finishIntegration() {
+        reload()
+        guard let repair else { return }
+        self.repair = nil
+        handoff(repair)
     }
 
     private func reload() {

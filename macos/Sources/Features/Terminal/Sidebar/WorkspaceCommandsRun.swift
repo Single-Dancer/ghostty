@@ -51,7 +51,10 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
     @Published private(set) var output = ""
     private(set) var truncated = false
 
-    init(command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot, origin: WorkspaceTestOrigin? = nil) throws {
+    init(
+        command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot,
+        origin: WorkspaceTestOrigin? = nil, isolatedGit: Bool = false
+    ) throws {
         self.command = command
         self.projectID = projectID
         self.root = root
@@ -68,26 +71,71 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         // Verify the actual cwd in the child, closing the gap between checking
         // the root and Process changing directories. No shell startup scripts.
         let check = "[[ $(/usr/bin/stat -f '%d:%i' .) == '\(info.st_dev):\(info.st_ino)' ]] || exit 125"
+        // Even a very short check can start jobs and exit before run() returns.
+        // Require a newline from the parent before running any user code. EOF
+        // means we could not verify a private process group.
+        let gate = isolatedGit ? Pipe() : nil
+        let waitForGroup = isolatedGit ? "read -r || exit 125\nexec </dev/null || exit 125\n" : ""
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-f", "-c", check + "\n" + command.text]
+        process.arguments = ["-f", "-c", waitForGroup + check + "\n" + command.text]
         process.currentDirectoryURL = root.directory
         var environment = ProcessInfo.processInfo.environment
+        if isolatedGit {
+            // An inherited index, worktree or config override could direct a
+            // build's Git writes back to the checkout that launched Ghostty.
+            environment = environment.filter { !$0.key.hasPrefix("GIT_") }
+            environment["GIT_CONFIG_NOSYSTEM"] = "1"
+            environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+            environment["GIT_TERMINAL_PROMPT"] = "0"
+            environment["PWD"] = root.directory.path
+            environment["OLDPWD"] = nil
+        }
         let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         environment["PATH"] = inherited + ":/opt/homebrew/bin:/usr/local/bin"
         process.environment = environment
-        process.standardInput = FileHandle.nullDevice
+        if let gate {
+            guard fcntl(gate.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
+            }
+            process.standardInput = gate
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
         process.standardOutput = pipe
         process.standardError = pipe
+        let groupAtExit = isolatedGit ? Self.observeExit(process) : nil
         try process.run()
-        Task { await readOutput(reader) }
+        if let gate {
+            defer { gate.fileHandleForWriting.closeFile() }
+            if ownsProcessGroup {
+                stoppingGroup = true
+                try gate.fileHandleForWriting.write(contentsOf: Data([10]))
+            }
+        }
+        Task { await readOutput(reader, groupAtExit: groupAtExit) }
+    }
+
+    // A short-lived job can already be gone by the next log poll. Capture
+    // the group at shell exit, but recheck ownership before sending signals.
+    private static func observeExit(_ process: Process) -> AsyncStream<Bool> {
+        AsyncStream { continuation in
+            process.terminationHandler = { process in
+                continuation.yield(remainingGroup(process.processIdentifier) != nil)
+                continuation.finish()
+            }
+        }
+    }
+
+    private var ownsProcessGroup: Bool {
+        let pid = process.processIdentifier
+        return pid > 1 && pid != getpgrp() && getpgid(pid) == pid
     }
 
     func stop(immediately: Bool = false) {
         guard state.active, state != .stopping || immediately else { return }
         if state == .running {
-            let pid = process.processIdentifier
-            guard pid > 1, process.isRunning else { return }
-            stoppingGroup = getpgid(pid) == pid && pid != getpgrp()
+            if !stoppingGroup && process.isRunning { stoppingGroup = ownsProcessGroup }
+            guard stopTarget != nil else { return }
             state = .stopping
         }
         escalation?.cancel()
@@ -108,16 +156,21 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         guard stoppingGroup else { return process.isRunning ? pid : nil }
         guard pid != getpgrp() else { return nil }
         if process.isRunning, getpgid(pid) == pid { return -pid }
-        guard getpgid(pid) == -1, errno == ESRCH, kill(-pid, 0) == 0 else { return nil }
+        return Self.remainingGroup(pid)
+    }
+
+    private nonisolated static func remainingGroup(_ pid: pid_t) -> pid_t? {
+        guard pid > 1, pid != getpgrp(), getpgid(pid) == -1, errno == ESRCH, kill(-pid, 0) == 0 else { return nil }
         return -pid
     }
 
-    private func readOutput(_ handle: FileHandle) async {
+    private func readOutput(_ handle: FileHandle, groupAtExit: AsyncStream<Bool>?) async {
         defer {
             escalation?.cancel()
             handle.closeFile()
             onFinish?()
         }
+        let result: State
         do {
             try await Self.drain(handle, process: process) { [weak self] data, truncated in
                 self?.truncated = truncated
@@ -125,17 +178,29 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
                 // swiftlint:disable:next optional_data_string_conversion
                 self?.output = String(decoding: data, as: UTF8.self)
             }
-            if state == .stopping {
-                while stopTarget != nil { try await Task.sleep(for: .milliseconds(20)) }
-                state = .stopped
-            } else {
-                let code = process.terminationStatus
-                state = process.terminationReason == .exit ? .exited(code) : .signal(code)
-            }
+            let unfinished = await groupAtExit?.first { _ in true } == true
+            result = finishShell(unfinished: unfinished)
         } catch {
             stop(immediately: true)
-            state = .failure(error.localizedDescription)
+            result = .failure(error.localizedDescription)
         }
+        // Cleanup must wait even on a read error or cancellation.
+        while state == .stopping && stopTarget != nil {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { continuation.resume() }
+            }
+        }
+        state = result
+    }
+
+    private func finishShell(unfinished: Bool) -> State {
+        guard state != .stopping else { return .stopped }
+        let code = process.terminationStatus
+        let result: State = process.terminationReason == .exit ? .exited(code) : .signal(code)
+        guard stoppingGroup, unfinished || stopTarget != nil else { return result }
+        stop()
+        guard result == .exited(0) else { return result }
+        return .failure(localized("The check left background processes running. Wait for all jobs and return their exit status."))
     }
 
     // Coalesce high-volume builds. A spawned child can hold the pipe open
