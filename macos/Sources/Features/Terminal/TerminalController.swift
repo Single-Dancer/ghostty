@@ -446,8 +446,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Create a new window and add it to the parent
         let controller = TerminalController.init(ghostty, withBaseConfig: config)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
-        controller.sidebar.setMode(parentController.sidebar.mode)
-        controller.sidebar.setVisible(parentController.sidebar.isVisible)
+        controller.sidebar.inheritLayout(from: parentController.sidebar)
         guard let window = controller.window else { return controller }
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors
@@ -1050,6 +1049,18 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let tabColor: TerminalTabColor
         let sidebarVisible: Bool
         let sidebarMode: TerminalSidebarMode
+        let lightTabPosition: TerminalTabPosition
+
+        @MainActor
+        func restoreSidebar(_ sidebar: TerminalSidebarModel) {
+            // A surviving group may have changed its layout since the tab closed.
+            let window = tabGroup?.selectedWindow ?? tabGroup?.windows.first
+            if let controller = window?.windowController as? TerminalController {
+                sidebar.inheritLayout(from: controller.sidebar)
+            } else {
+                sidebar.applyLayout(mode: sidebarMode, visible: sidebarVisible, lightTabPosition: lightTabPosition)
+            }
+        }
     }
 
     private func trackedSurfaces(_ tree: SplitTree<Ghostty.SurfaceView>) -> Set<ObjectIdentifier> {
@@ -1064,10 +1075,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
         self.init(ghostty, withSurfaceTree: undoState.surfaceTree)
 
-        // A surviving group may have changed its sidebar since the tab closed.
-        let selected = undoState.tabGroup?.selectedWindow as? TerminalWindow
-        sidebar.setMode(selected?.terminalController?.sidebar.mode ?? undoState.sidebarMode)
-        sidebar.setVisible(selected?.terminalController?.sidebar.isVisible ?? undoState.sidebarVisible)
+        undoState.restoreSidebar(sidebar)
 
         // Show the window and restore its frame
         showWindow(nil)
@@ -1123,7 +1131,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             tabGroup: window.tabGroup,
             tabColor: (window as? TerminalWindow)?.tabColor ?? .none,
             sidebarVisible: sidebar.isVisible,
-            sidebarMode: sidebar.mode)
+            sidebarMode: sidebar.mode,
+            lightTabPosition: sidebar.lightTabPosition)
     }
 
     // MARK: - NSWindowController

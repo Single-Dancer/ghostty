@@ -17,6 +17,8 @@ extension TerminalRestorableState {
         let titleOverride: String?
         var sidebarVisible: Bool?
         var sidebarMode: TerminalSidebarMode?
+        // Unknown positions from newer versions must not prevent window restoration.
+        var lightTabPosition: String?
     }
 }
 
@@ -31,6 +33,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             titleOverride: controller.titleOverride,
             sidebarVisible: controller.sidebar.isAvailable ? controller.sidebar.isVisible : nil,
             sidebarMode: controller.sidebar.isAvailable ? controller.sidebar.mode : nil,
+            lightTabPosition: controller.sidebar.isAvailable ? controller.sidebar.lightTabPosition.rawValue : nil,
         )
     }
 }

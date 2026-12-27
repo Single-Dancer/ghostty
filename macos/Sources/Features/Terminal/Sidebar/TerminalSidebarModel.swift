@@ -125,6 +125,22 @@ final class TerminalSidebarModel: ObservableObject {
         window.terminalController?.syncAppearance()
     }
 
+    func inheritLayout(from source: TerminalSidebarModel) {
+        applyLayout(mode: source.mode, visible: source.isVisible, lightTabPosition: source.lightTabPosition)
+    }
+
+    /// Light mode derives the position from visibility, including for older saved windows.
+    /// A workspace can hide its sidebar independently of its remembered light layout.
+    func applyLayout(mode: TerminalSidebarMode, visible: Bool, lightTabPosition: TerminalTabPosition?) {
+        if mode == .workspace, let lightTabPosition, rememberedPosition != lightTabPosition {
+            rememberedPosition = lightTabPosition
+            // When merging identical workspaces neither setter will invalidate the saved state.
+            if self.mode == mode && isVisible == visible { current.window?.invalidateRestorableState() }
+        }
+        setMode(mode)
+        setVisible(visible)
+    }
+
     func setMode(_ mode: TerminalSidebarMode) {
         guard self.mode != mode else { return }
         self.mode = mode
@@ -298,10 +314,11 @@ extension TerminalController {
 
     private func updateSidebars(visible: Bool, mode: TerminalSidebarMode) {
         guard let window, sidebar.isAvailable else { return }
-        for tab in window.tabGroup?.windows ?? [window] {
+        sidebar.setMode(mode)
+        sidebar.setVisible(visible)
+        for tab in window.tabGroup?.windows ?? [] where tab !== window {
             guard let model = (tab.windowController as? TerminalController)?.sidebar, model.isAvailable else { continue }
-            model.setMode(mode)
-            model.setVisible(visible)
+            model.inheritLayout(from: sidebar)
         }
     }
 }

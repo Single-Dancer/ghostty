@@ -83,6 +83,17 @@ final class TerminalRestorableState: TerminalRestorable {
         internalState.sidebarMode
     }
 
+    @MainActor
+    func restoreSidebar(_ sidebar: TerminalSidebarModel) {
+        let mode = sidebarMode ?? .light
+        let position = internalState.lightTabPosition.flatMap(TerminalTabPosition.init(rawValue:))
+        var visible = sidebarVisible
+        if mode == .light, let position { visible = position == .left }
+        // Without a saved layout, let the window load the current preference on attach.
+        guard visible != nil || mode == .workspace else { return }
+        sidebar.applyLayout(mode: mode, visible: visible ?? sidebar.isVisible, lightTabPosition: position)
+    }
+
     /// Internal State we use to perform unit tests
     ///
     /// Since we can't really change the type of `TerminalRestorableState`
@@ -165,12 +176,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         let c = TerminalController.init(
             appDelegate.ghostty,
             withSurfaceTree: state.surfaceTree)
-        if let mode = state.sidebarMode {
-            c.sidebar.setMode(mode)
-        }
-        if let visible = state.sidebarVisible {
-            c.sidebar.setVisible(visible)
-        }
+        state.restoreSidebar(c.sidebar)
         guard let window = c.window else {
             completionHandler(nil, TerminalRestoreError.windowDidNotLoad)
             return

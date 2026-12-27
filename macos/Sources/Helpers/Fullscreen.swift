@@ -287,23 +287,9 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
         window.toolbar = savedState.toolbar
         window.toolbarStyle = savedState.toolbarStyle
 
-        // If the window was previously in a tab group that isn't empty now,
-        // we re-add it. We have to do this because our process of doing non-native
-        // fullscreen removes the window from the tab group.
-        if let tabGroup = savedState.tabGroup,
-           let tabIndex = savedState.tabGroupIndex,
-            !tabGroup.windows.isEmpty {
-            if tabIndex == 0 {
-                // We were previously the first tab. Add it before ("below")
-                // the first window in the tab group currently.
-                tabGroup.windows.first!.addTabbedWindowSafely(window, ordered: .below)
-            } else if tabIndex <= tabGroup.windows.count {
-                // We were somewhere in the middle
-                tabGroup.windows[tabIndex - 1].addTabbedWindowSafely(window, ordered: .above)
-            } else {
-                // We were at the end
-                tabGroup.windows.last!.addTabbedWindowSafely(window, ordered: .below)
-            }
+        // Finish rejoining the group before AppKit restores focus and shows the window.
+        MainActor.assumeIsolated {
+            savedState.restoreTabGroup(for: window)
         }
 
         if let firstResponder {
@@ -400,6 +386,34 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
         let titlebarAccessoryViewControllers: [NSTitlebarAccessoryViewController]
         let dock: Bool
         let menu: Bool
+
+        @MainActor
+        func restoreTabGroup(for window: NSWindow) {
+            guard window.styleMask.contains(.titled),
+                  let windows = tabGroup?.windows, let tabGroupIndex,
+                  !windows.isEmpty, !windows.contains(window) else { return }
+
+            let neighbor: NSWindow
+            let ordering: NSWindow.OrderingMode
+            if tabGroupIndex == 0 {
+                neighbor = windows[0]
+                ordering = .below
+            } else if tabGroupIndex <= windows.count {
+                neighbor = windows[tabGroupIndex - 1]
+                ordering = .above
+            } else {
+                neighbor = windows[windows.count - 1]
+                ordering = .below
+            }
+
+            // The other tabs may have changed layout while this one was detached.
+            // AppKit can select the returning window during insertion, so use its neighbor.
+            guard neighbor.addTabbedWindowSafely(window, ordered: ordering),
+                  window.tabGroup?.windows.contains(neighbor) == true,
+                  let source = (neighbor.windowController as? TerminalController)?.sidebar, source.isAvailable,
+                  let sidebar = (window.windowController as? TerminalController)?.sidebar, sidebar.isAvailable else { return }
+            sidebar.inheritLayout(from: source)
+        }
 
         init?(_ window: NSWindow) {
             guard let contentView = window.contentView else { return nil }

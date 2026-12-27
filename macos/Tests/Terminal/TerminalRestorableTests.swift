@@ -14,6 +14,101 @@ struct TerminalRestorableTests {
     }
 
     @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func workspaceRestoresItsOwnLightTabPositionAfterTheDefaultChanges() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func makeWindow(restoring state: TerminalRestorableState? = nil) -> TerminalController {
+            let controller = TerminalController(app, withSurfaceTree: .init())
+            state?.restoreSidebar(controller.sidebar)
+            let window = TerminalWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 240),
+                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.tabbingIdentifier = suite
+            controller.window = window
+            controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+            return controller
+        }
+
+        let original = makeWindow()
+        defer { original.window?.close() }
+        original.setLightTabPosition(.top)
+        original.showProjectWorkspace(nil)
+        let other = makeWindow()
+        defer { other.window?.close() }
+        other.setLightTabPosition(.left)
+        let data = try JSONEncoder().encode(TerminalRestorableState(from: original))
+        let state = try JSONDecoder().decode(TerminalRestorableState.self, from: data)
+        let restored = makeWindow(restoring: state)
+        defer { restored.window?.close() }
+        #expect(restored.sidebar.mode == .workspace && restored.sidebar.isVisible)
+        restored.showLightSidebar(nil)
+        #expect(restored.sidebar.lightTabPosition == .top && !restored.sidebar.isVisible)
+        #expect(other.sidebar.lightTabPosition == .left && other.sidebar.isVisible)
+        #expect(defaults.string(forKey: "TerminalLightTabPosition") == "left")
+    }
+
+    @MainActor
+    @Test(arguments: [nil, "future"] as [String?])
+    func missingOrUnknownLightTabPositionPreservesOlderLayouts(position: String?) throws {
+        func restore(_ mode: TerminalSidebarMode, visible: Bool) throws -> TerminalSidebarModel {
+            let original = TerminalRestorableState.InternalState<MockView>(
+                focusedSurface: nil, surfaceTree: .init(), effectiveFullscreenMode: nil,
+                tabColor: nil, titleOverride: "preserved",
+                sidebarVisible: visible, sidebarMode: mode, lightTabPosition: position
+            )
+            let data = try JSONEncoder().encode(original)
+            let state = try JSONDecoder().decode(TerminalRestorableState.self, from: data)
+            #expect(state.titleOverride == "preserved")
+            let sidebar = TerminalSidebarModel()
+            state.restoreSidebar(sidebar)
+            return sidebar
+        }
+        let light = try restore(.light, visible: false)
+        #expect(light.mode == .light && !light.isVisible && light.lightTabPosition == .top)
+        let workspace = try restore(.workspace, visible: false)
+        #expect(workspace.mode == .workspace && !workspace.isVisible && workspace.lightTabPosition == .left)
+    }
+
+    @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func undoPrefersLiveTabLayoutOverSavedWindowLayout() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // Keep the test free of child processes.
+        let surface = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        let original = TerminalController(app, withSurfaceTree: .init(view: surface))
+        let window = try #require(original.window)
+        defer { window.close() }
+        window.tabbingIdentifier = UUID().uuidString
+        original.sidebar.applyLayout(mode: .workspace, visible: true, lightTabPosition: .top)
+        var snapshot = try #require(original.undoState)
+        snapshot.tabGroup = nil
+        let restored = TerminalSidebarModel()
+        snapshot.restoreSidebar(restored)
+        #expect(restored.mode == .workspace && restored.isVisible && restored.lightTabPosition == .top)
+
+        let survivor = TerminalController(app, withSurfaceTree: .init())
+        let sibling = try #require(survivor.window)
+        defer { sibling.close() }
+        sibling.tabbingIdentifier = window.tabbingIdentifier
+        try #require(window.addTabbedWindowSafely(sibling, ordered: .above))
+        let group = try #require(window.tabGroup)
+        group.selectedWindow = sibling
+        survivor.sidebar.applyLayout(mode: .workspace, visible: false, lightTabPosition: .left)
+        snapshot.tabGroup = group
+        snapshot.restoreSidebar(restored)
+        #expect(restored.mode == .workspace && !restored.isVisible && restored.lightTabPosition == .left)
+        survivor.showLightSidebar(nil)
+        snapshot.restoreSidebar(restored)
+        #expect(restored.mode == .light && restored.isVisible && restored.lightTabPosition == .left)
+    }
+
+    @MainActor
     @Test func quickTerminalRestorableFromV1() throws {
         /* v1
         let tree = try SplitTreeTests.makeHorizontalSplit()

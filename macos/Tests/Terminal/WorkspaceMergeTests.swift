@@ -3,34 +3,63 @@ import Testing
 @testable import Ghostty
 
 @MainActor
+@Suite(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
 struct WorkspaceMergeTests {
-    @Test(
-        .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate },
-        arguments: [TerminalSidebarMode.workspace, .light], [true, false]
-    )
-    func mergedTabsAdoptDestinationEvenWhenHidden(mode: TerminalSidebarMode, visible: Bool) throws {
+    private func makeTab(identifier: String, defaults: UserDefaults) throws -> TerminalController {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        // Use an empty split tree so exercising AppKit tabbing starts no shell.
+        let controller = TerminalController(app, withSurfaceTree: .init())
+        let window = TerminalWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 240),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.tabbingIdentifier = identifier
+        controller.window = window
+        controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+        return controller
+    }
+
+    @Test(arguments: [true, false])
+    func mergedWorkspacesKeepDestinationLightPosition(visible: Bool) throws {
         let identifier = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: identifier))
         defer { defaults.removePersistentDomain(forName: identifier) }
-        func makeTab() -> TerminalController {
-            // Use an empty split tree so exercising AppKit tabbing starts no shell.
-            let controller = TerminalController(app, withSurfaceTree: .init())
-            let window = TerminalWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 600, height: 240),
-                styleMask: [.titled, .closable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.tabbingIdentifier = identifier
-            controller.window = window
-            controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
-            return controller
+        let destination = try makeTab(identifier: identifier, defaults: defaults)
+        defer { destination.window?.close() }
+        destination.setLightTabPosition(.top)
+        destination.showProjectWorkspace(nil)
+        let incoming = try makeTab(identifier: identifier, defaults: defaults)
+        defer { incoming.window?.close() }
+        incoming.setLightTabPosition(.left)
+        incoming.showProjectWorkspace(nil)
+        if !visible {
+            destination.toggleTerminalSidebar(nil)
+            incoming.toggleTerminalSidebar(nil)
         }
 
-        let destination = makeTab()
-        let incoming = makeTab()
+        let receiver = try #require(destination.window)
+        let moved = try #require(incoming.window)
+        try #require(receiver.addTabbedWindowSafely(moved, ordered: .above))
+        let group = try #require(receiver.tabGroup)
+        group.selectedWindow = moved
+        destination.syncMergedSidebars()
+        #expect(incoming.sidebar.isVisible == visible)
+        #expect(incoming.sidebar.lightTabPosition == .top)
+        incoming.showLightSidebar(nil)
+        #expect(!incoming.sidebar.isVisible && !destination.sidebar.isVisible)
+        #expect(defaults.string(forKey: "TerminalLightTabPosition") == "left")
+    }
+
+    @Test(arguments: [TerminalSidebarMode.workspace, .light], [true, false])
+    func mergedTabsAdoptDestinationEvenWhenHidden(mode: TerminalSidebarMode, visible: Bool) throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        let destination = try makeTab(identifier: identifier, defaults: defaults)
+        let incoming = try makeTab(identifier: identifier, defaults: defaults)
         defer {
             destination.window?.close()
             incoming.window?.close()

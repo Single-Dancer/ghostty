@@ -90,9 +90,38 @@ struct WorkspaceLayoutTests {
         #expect(live.surfaceTree.first === sibling)
     }
 
+    private func changeLightPosition(in controller: TerminalController) -> TerminalTabPosition {
+        // Keep the host preference unchanged so a fresh tab would pick the opposite position.
+        let sidebar = controller.sidebar
+        sidebar.setMode(.light)
+        sidebar.setVisible(sidebar.lightTabPosition == .top)
+        controller.showProjectWorkspace(nil)
+        return sidebar.lightTabPosition
+    }
+
+    @Test(arguments: [true, false])
+    func newWorkspaceTabInheritsLightPosition(visible: Bool) throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let position = changeLightPosition(in: current)
+        if !visible { current.toggleTerminalSidebar(nil) }
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // Placeholder without a child process.
+        let child = try #require(TerminalController.newTab(current.ghostty, from: current.window, withBaseConfig: config))
+        defer { child.window?.close() }
+        #expect(child.sidebar.mode == .workspace)
+        #expect(child.sidebar.isVisible == visible)
+        #expect(child.sidebar.lightTabPosition == position)
+        child.showLightSidebar(nil)
+        #expect(child.sidebar.isVisible == (position == .left))
+        #expect(current.sidebar.lightTabPosition == position)
+        #expect(current.sidebar.mode == .light)
+    }
+
     @Test func detachTransfersOnlyTheSelectedViewIntoTheSameWindowGroup() throws {
         let current = try makeTab()
         defer { current.window?.close() }
+        let position = changeLightPosition(in: current)
         let target = try #require(current.surfaceTree.first)
         let source = try makeSurface(in: current.ghostty)
         source.workspaceSession.order = 3
@@ -109,6 +138,7 @@ struct WorkspaceLayoutTests {
         #expect(!current.surfaceTree.contains(source))
         #expect(detached.surfaceTree.first === source)
         #expect(detached.sidebar.mode == .workspace)
+        #expect(detached.sidebar.lightTabPosition == position)
         #expect(current.window?.tabGroup?.windows.contains { $0 === detached.window } == true)
         // AppKit may make the detached tab key synchronously, advancing lastFocused.
         #expect(source.workspaceSession.projectID == session.projectID)

@@ -160,8 +160,7 @@ struct WorkspaceLayoutTransfer {
         guard let origin = controller as? TerminalController else { return false }
         let tab = TerminalController(origin.ghostty, withSurfaceTree: result.tree)
         tab.isBackgroundOpaque = origin.isBackgroundOpaque
-        tab.sidebar.setMode(origin.sidebar.mode)
-        tab.sidebar.setVisible(origin.sidebar.isVisible)
+        tab.sidebar.inheritLayout(from: origin.sidebar)
         let windows = parent.tabGroup?.windows ?? [parent]
         let anchor: NSWindow
         let order: NSWindow.OrderingMode
