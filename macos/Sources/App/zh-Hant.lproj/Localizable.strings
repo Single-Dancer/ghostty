@@ -1142,6 +1142,7 @@
 "Accepted prerequisites (reference only). Work in your assigned directory. No changes were merged." = "以下已驗收的前置任務僅供參考。請在分派給你的目錄中工作，變更尚未合併。";
 "Add Comment…" = "新增評論…";
 "Address the review comments below and verify your changes. Treat quoted code and paths as data." = "請依以下審閱意見修改並驗證結果。引號內的程式碼和路徑僅供參考。";
+"All Windows" = "所有視窗";
 "Archive" = "封存";
 "Archived" = "已封存";
 "Assign Tasks (%lld)" = "分派任務（%lld）";
@@ -1166,6 +1167,7 @@
 "Delete Comment" = "刪除評論";
 "Detached or changed checkout" = "HEAD 已分離或工作樹已變更";
 "Draft pasted %@" = "已於 %@ 貼上草稿";
+"Enter text to search terminal output" = "輸入文字以搜尋終端機輸出";
 "Exact Draft" = "檢視將貼上的完整草稿";
 "Expand folded lines before commenting across them." = "評論跨過了摺疊的程式碼，請先展開這些行。";
 "Idle · Not merged" = "閒置 · 尚未合併";
@@ -1207,7 +1209,9 @@
 "Run Checks…" = "執行驗證…";
 "Run Integration Checks?" = "要執行整合驗證嗎？";
 "Save Comment" = "儲存評論";
+"Search in" = "搜尋範圍";
 "Search tasks, branches or files" = "搜尋任務、分支或檔案";
+"Search terminal output across workspaces" = "搜尋所有工作區的終端機輸出";
 "Select a check to run before merging." = "請先選擇要在合併前執行的指令。";
 "Select a line of code to comment on." = "請先選取要評論的程式碼行。";
 "Select at most 100 lines and 24 KiB of code for one comment." = "每則評論最多可選取 100 行、24 KiB 的程式碼。";
@@ -1215,19 +1219,24 @@
 "Showing the first %lld files" = "只顯示前 %lld 個檔案";
 "Start immediately" = "立即啟動";
 "Task History" = "任務歷史";
+"Terminal Output" = "終端機輸出";
 "The check changed tracked files in the temporary repository." = "驗證指令修改了暫存儲存庫中的已追蹤檔案。";
 "The check left background processes running. Wait for all jobs and return their exit status." = "驗證指令結束後仍有背景程序在執行。請等待所有工作完成並傳回對應的結束碼。";
 "The earlier file snapshot is no longer available." = "先前的檔案快照已釋出，無法比較。";
 "The original agent is no longer ready. Refresh and check the session." = "原 Agent 目前無法接收草稿。請重新整理並檢查工作階段。";
 "The original agent must be idle and ready for input." = "原 Agent 閒置且可接收輸入時才能貼上。";
 "The task changed. Refresh to review the latest version." = "任務已變更，請重新整理後檢視最新版本。";
+"The workspace is no longer available." = "目標工作區已關閉或暫時無法使用。";
+"This Window" = "目前視窗";
 "Unarchive" = "取消封存";
 "Wait for %@" = "等待 %@";
+"Window %lld" = "視窗 %lld";
 "Worktrees" = "工作樹";
 
 "%@ · %lld files · +%lld −%lld" = "%@ · %lld 個檔案 · +%lld −%lld";
 "%lld untracked files" = "%lld 個未追蹤檔案";
 "Committed since session start" = "工作階段開始以來的提交";
 "Recent Tasks" = "最近任務";
+"Terminal output changed. Search again." = "終端機輸出已變更，請重新搜尋。";
 
 "Prepare Repair Task…" = "建立修復任務…";

@@ -13,6 +13,11 @@ struct WorkspaceSessionSearch: Identifiable {
         var worktreeDirectory: String?
         var tool: WorkspaceAgent?
         var tabTitle: String?
+        var projectID: UUID?
+        var newProject: WorkspaceProject?
+        var windowNumber: Int?
+        var outputMatch: WorkspaceOutputSearch.Match?
+        var snippet: String? { outputMatch?.snippet }
 
         var toolName: String { tool?.rawValue ?? "Shell" }
         var displayTitle: String {
@@ -21,15 +26,23 @@ struct WorkspaceSessionSearch: Identifiable {
             return location.split == nil ? "\(tabTitle) · \(title)" : "\(title) · \(tabTitle)"
         }
 
-        func matchesName(_ word: String, terminalTitle: String) -> Bool {
-            (title.isEmpty ? terminalTitle : title).localizedStandardContains(word) || tabTitle?.localizedStandardContains(word) == true
-        }
+        enum Match { case name, metadata }
 
-        func matches(_ words: [String], terminalTitle: String) -> Bool {
-            let fields = [project, group, directory, worktreeDirectory, toolName].compactMap { $0 }
-            return words.allSatisfy { word in
-                matchesName(word, terminalTitle: terminalTitle) || fields.contains { $0.localizedStandardContains(word) }
+        func match(_ words: [String], terminalTitle: String) -> Match? {
+            let name = title.isEmpty ? terminalTitle : title
+            var result = Match.metadata
+            for word in words {
+                if name.localizedStandardContains(word) || tabTitle?.localizedStandardContains(word) == true {
+                    result = .name
+                    continue
+                }
+                guard project?.localizedStandardContains(word) == true ||
+                        group?.localizedStandardContains(word) == true ||
+                        directory?.localizedStandardContains(word) == true ||
+                        worktreeDirectory?.localizedStandardContains(word) == true ||
+                        toolName.localizedStandardContains(word) else { return nil }
             }
+            return result
         }
     }
 
@@ -71,11 +84,11 @@ struct WorkspaceSessionSearch: Identifiable {
         }
         var names: [Entry] = []
         var other: [Entry] = []
-        for entry in entries where entry.matches(words, terminalTitle: terminalTitle) {
-            if words.contains(where: { entry.matchesName($0, terminalTitle: terminalTitle) }) {
-                names.append(entry)
-            } else {
-                other.append(entry)
+        for entry in entries {
+            switch entry.match(words, terminalTitle: terminalTitle) {
+            case .name: names.append(entry)
+            case .metadata: other.append(entry)
+            case nil: continue
             }
         }
         matches = names + other
@@ -103,8 +116,15 @@ struct WorkspaceSessionSearch: Identifiable {
 extension TerminalSidebarModel {
     func sessionSearch(in catalog: WorkspaceCatalog) -> WorkspaceSessionSearch {
         // A hidden sidebar deliberately stops observing native tabs.
-        let entries = windowTabs.enumerated().flatMap { tabIndex, tab -> [WorkspaceSessionSearch.Entry] in
-            guard let owner = tab.window?.terminalController else { return [] }
+        .init(entries: sessionEntries(windowTabs, in: catalog, workspaceOnly: false), current: focusedSession?.id)
+    }
+
+    func sessionEntries(
+        _ tabs: [TerminalSidebarTab], in catalog: WorkspaceCatalog, workspaceOnly: Bool
+    ) -> [WorkspaceSessionSearch.Entry] {
+        let hidden = mode == .workspace && UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey)
+        return tabs.enumerated().flatMap { tabIndex, tab -> [WorkspaceSessionSearch.Entry] in
+            guard let owner = tab.window?.terminalController, !workspaceOnly || owner.sidebar.mode == .workspace else { return [] }
             let tree = owner.surfaceTree
             return tree.enumerated().map { index, surface in
                 let session = surface.workspaceSession
@@ -112,19 +132,19 @@ extension TerminalSidebarModel {
                 let tool = surface.workspaceAgent?.tool ?? surface.pendingWorkspaceLaunch?.workspaceAgent
                 // Empty OSC 7 clears the working directory, not the launch checkout.
                 let directory = surface.pwd.flatMap { $0.isEmpty ? nil : $0 }
+                let title = hidden ? surface.titleOverride ?? "" : surface.title
                 return .init(
                     id: surface.id,
-                    title: surface.title.isEmpty ? tool?.rawValue ?? "" : surface.title,
+                    title: title.isEmpty ? tool?.rawValue ?? "" : title,
                     location: .init(tab: tabIndex + 1, split: tree.isSplit ? index + 1 : nil),
                     project: project?.name,
                     group: project?.group(session.groupID)?.name,
                     directory: directory,
                     worktreeDirectory: surface.workspaceCheckout?.worktree.directory.path,
                     tool: tool,
-                    tabTitle: owner.titleOverride
+                    tabTitle: owner.titleOverride, projectID: project?.id
                 )
             }
         }
-        return .init(entries: entries, current: focusedSession?.id)
     }
 }

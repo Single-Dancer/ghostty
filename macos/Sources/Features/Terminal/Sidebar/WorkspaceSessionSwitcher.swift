@@ -3,12 +3,12 @@ import SwiftUI
 /// The presenter lives on the window content so ⌘P also works with the sidebar hidden.
 struct WorkspaceSessionSwitcherPresenter: ViewModifier {
     @ObservedObject var model: TerminalSidebarModel
-    @State private var destination: UUID?
+    @State private var destination: WorkspaceSwitchTarget?
 
     func body(content: Content) -> some View {
         content.sheet(item: $model.sessionSwitcher, onDismiss: finish) { search in
             WorkspaceSessionSwitcher(
-                search: search,
+                model: model, search: search,
                 usesGlass: model.theme == .liquidGlass,
                 windowWidth: model.current.window?.contentLayoutRect.width
             ) { target in
@@ -17,20 +17,24 @@ struct WorkspaceSessionSwitcherPresenter: ViewModifier {
             }
             .interfaceLanguage()
         }
+        .onChange(of: model.mode) { _ in
+            // The frozen rows and search scopes belong to the original mode.
+            if model.sessionSwitcher != nil { model.sessionSwitcher = nil }
+        }
     }
 
     private func finish() {
         // SwiftUI can call onDismiss while the sheet is still AppKit's key
         // window. Check ownership after AppKit has restored the responder.
         DispatchQueue.main.async { [weak model, destination] in
-            model?.finishSessionSwitch(to: destination)
+            model?.finishSessionSwitch(to: destination?.id, target: destination)
         }
         destination = nil
     }
 }
 
 extension TerminalSidebarModel {
-    func finishSessionSwitch(to destination: UUID?) {
+    func finishSessionSwitch(to destination: UUID?, target: WorkspaceSwitchTarget? = nil) {
         // Hand off to WorkspaceFocus before allowing visibility checks again.
         // A cancelled switch stays on the source, which may now be readable.
         defer {
@@ -40,6 +44,15 @@ extension TerminalSidebarModel {
             }
         }
         guard let destination, let window = current.window, window.isKeyWindow, window.attachedSheet == nil else { return }
+        if let target, target.scope != .window {
+            guard mode == .workspace else { return }
+            if switchAcrossWindows(target) { return }
+            LocalizedAlert(
+                message: localized("The workspace is no longer available."),
+                detail: localized("Open Quick Switch again to choose another session.")
+            ).beginSheetModal(for: window)
+            return
+        }
         for tab in windowTabs {
             if let target = tab.window?.terminalController?.surfaceTree.first(where: { $0.id == destination }) {
                 selectSession(target)
@@ -55,14 +68,76 @@ extension TerminalSidebarModel {
 
 private struct WorkspaceSessionSwitcher: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
+    let model: TerminalSidebarModel
     @State var search: WorkspaceSessionSearch
     let usesGlass: Bool
     let windowWidth: CGFloat?
-    let finish: (UUID?) -> Void
+    let finish: (WorkspaceSwitchTarget?) -> Void
     @State private var hovered: UUID?
+    @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
+    @State private var scope = WorkspaceSearchScope.window
+    @State private var query = ""
+    @State private var searching = false
+    @State private var outputError: String?
+
+    private var placeholder: String {
+        switch scope {
+        case .output: return localized("Search terminal output across workspaces")
+        case .history: return localized("Search tasks, branches or files")
+        case .window, .all:
+            if model.mode == .workspace && sheetWidth < 420 { return localized("Search sessions") }
+            return localized("Search sessions, projects, groups, or directories")
+        }
+    }
+
+    private func choose(_ id: UUID) {
+        guard !searching, scope != .history, scope != .output || !hidden,
+              let entry = search.matches.first(where: { $0.id == id }),
+              let target = WorkspaceSwitchTarget(entry: entry, scope: scope, query: query) else { return }
+        finish(target)
+    }
+
+    private func update(_ value: String) {
+        query = value
+        switch scope {
+        case .window, .all: search.filter(value)
+        case .history: break
+        case .output:
+            outputError = nil
+            search = .init(entries: [], current: nil)
+            searching = !value.isEmpty
+        }
+    }
+
+    private func changeScope(_ next: WorkspaceSearchScope) {
+        searching = false
+        switch next {
+        case .window: search = model.sessionSearch(in: .shared)
+        case .all: search = model.workspaceSearch(in: .shared)
+        case .history, .output: search = .init(entries: [], current: nil)
+        }
+        update(query)
+    }
+
+    private func searchOutput() async {
+        guard scope == .output, !hidden, !query.isEmpty, model.mode == .workspace else { return }
+        let requested = query
+        do {
+            try await Task.sleep(for: .milliseconds(200))
+            let global = model.workspaceSearch(in: .shared)
+            let rows = try await WorkspaceOutputSearch.find(requested, in: global.entries)
+            guard !Task.isCancelled, !hidden, scope == .output, requested == query else { return }
+            search = .init(entries: rows, current: global.current)
+            searching = false
+        } catch {
+            guard !Task.isCancelled, !hidden, scope == .output, requested == query else { return }
+            outputError = error.localizedDescription
+            searching = false
+        }
+    }
 
     private var sheetWidth: CGFloat {
-        guard usesGlass, let windowWidth else { return 520 }
+        guard let windowWidth, usesGlass || model.mode == .workspace else { return 520 }
         return min(520, max(300, windowWidth - 24))
     }
 
@@ -71,15 +146,15 @@ private struct WorkspaceSessionSwitcher: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 SessionSearchField(
-                    filter: { search.filter($0) },
+                    placeholder: placeholder, filter: update,
                     move: { search.move($0) },
-                    submit: { if let id = search.selectedID { finish(id) } },
+                    submit: { if let id = search.selectedID { choose(id) } },
                     cancel: { finish(nil) }
                 )
-                Text("\(search.matches.count) / \(search.entries.count)")
-                    .monospacedDigit()
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if scope == .window || scope == .all {
+                    Text("\(search.matches.count) / \(search.entries.count)")
+                        .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, usesGlass ? 12 : 18)
             .frame(height: usesGlass ? 38 : 52)
@@ -87,12 +162,46 @@ private struct WorkspaceSessionSwitcher: View {
             .modifier(TerminalPanelGlass(enabled: usesGlass, cornerRadius: 12))
             .padding([.horizontal, .top], usesGlass ? 10 : 0)
             if !usesGlass { Divider() }
-            results
-                .frame(height: CGFloat(max(2, min(search.entries.count, 7))) * 52 + 14)
+            if model.mode == .workspace {
+                Picker("Search in", selection: $scope) {
+                    ForEach(WorkspaceSearchScope.available(hidden: hidden), id: \.self) { item in
+                        Text(verbatim: item.title).tag(item)
+                    }
+                }
+                .labelsHidden()
+                .modifier(WorkspaceScopePicker(compact: sheetWidth < 440))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .onChange(of: scope, perform: changeScope)
+                .onChange(of: hidden) { value in
+                    if value && (scope == .history || scope == .output) {
+                        scope = .window
+                    } else {
+                        changeScope(scope)
+                    }
+                }
+            }
+            if scope == .history && !hidden {
+                WorkspaceTaskHistoryView(filter: query).frame(height: 320)
+            } else if scope == .output, let outputError {
+                Text(verbatim: outputError).foregroundStyle(.secondary).frame(height: 170)
+            } else if scope == .output && (searching || query.isEmpty || hidden) {
+                Group {
+                    if searching {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Enter text to search terminal output").foregroundStyle(.secondary)
+                    }
+                }.frame(height: 170)
+            } else {
+                results
+                    .frame(height: CGFloat(max(2, min(search.entries.count, 7))) * 52 + 14)
+            }
             Divider()
             HStack(spacing: 16) {
-                Label("Select", systemImage: "arrow.up.arrow.down")
-                Label("Switch", systemImage: "return")
+                if scope != .history {
+                    Label("Select", systemImage: "arrow.up.arrow.down")
+                    Label("Switch", systemImage: "return")
+                }
                 Spacer()
                 Button("Cancel  esc") { finish(nil) }
                     .buttonStyle(.plain)
@@ -104,6 +213,7 @@ private struct WorkspaceSessionSwitcher: View {
             .frame(height: 34)
         }
         .frame(width: sheetWidth)
+        .task(id: scope == .output && !hidden ? query : nil) { await searchOutput() }
         .onReceive(language.didChange) { search.refreshLanguage() }
     }
 
@@ -131,15 +241,18 @@ private struct WorkspaceSessionSwitcher: View {
         let selected = entry.id == search.selectedID
         let directory = TerminalSidebarTab.directoryName(entry.directory)
         let detail = [entry.project, entry.group, directory == entry.project ? nil : directory, entry.toolName]
-        let position = entry.location.detail(directory: nil, project: nil, title: entry.title)
-        return Button { finish(entry.id) } label: {
+        let tab = entry.location.detail(directory: nil, project: nil, title: entry.title)
+        let position = entry.newProject != nil ? localized("New Session") : entry.windowNumber.map {
+            localized("Window \($0)") + (sheetWidth >= 440 ? " · " + tab : "")
+        } ?? tab
+        return Button { choose(entry.id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: entry.tool == nil ? "terminal" : "sparkle")
+                Image(systemName: entry.newProject != nil ? "folder" : entry.tool == nil ? "terminal" : "sparkle")
                     .frame(width: 18)
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: entry.displayTitle).fontWeight(.medium)
-                    Text(verbatim: detail.compactMap { $0 }.joined(separator: " · "))
+                    Text(verbatim: entry.snippet ?? detail.compactMap { $0 }.joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -170,6 +283,7 @@ private struct WorkspaceSessionSwitcher: View {
 /// Handle commands after input method processing, without registering arrow
 /// or Return shortcuts that would also fire while choosing Chinese candidates.
 private struct SessionSearchField: NSViewRepresentable {
+    let placeholder: String
     @ObservedObject private var language = InterfaceLanguageStore.shared
     let filter: (String) -> Void
     let move: (WorkspaceSessionSearch.Direction) -> Void
@@ -192,7 +306,7 @@ private struct SessionSearchField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
-        field.placeholderString = localized("Search sessions, projects, groups, or directories")
+        field.placeholderString = placeholder
         field.setAccessibilityLabel(localized("Quick Switch Session"))
         context.coordinator.actions = self
     }
@@ -218,5 +332,13 @@ private struct SessionSearchField: NSViewRepresentable {
             }
             return true
         }
+    }
+}
+
+private struct WorkspaceScopePicker: ViewModifier {
+    let compact: Bool
+
+    func body(content: Content) -> some View {
+        if compact { content.pickerStyle(.menu) } else { content.pickerStyle(.segmented) }
     }
 }

@@ -130,6 +130,7 @@ extension Ghostty.OSSurfaceView {
         ///
         /// The `.find` pasteboard lets us sync our needle across the system and other find bars.
         private let pasteboard: NSPasteboard
+        let initialSearchSubmitted: Bool
 
         @Published var needle = Needle.empty
 
@@ -140,6 +141,7 @@ extension Ghostty.OSSurfaceView {
             from startSearch: Ghostty.Action.StartSearch,
             pasteboard: NSPasteboard? = nil
         ) {
+            self.initialSearchSubmitted = false
             self.pasteboard = pasteboard ?? .find
             if let needle = startSearch.needle, !needle.isEmpty {
                 setNeedle(needle)
@@ -147,6 +149,14 @@ extension Ghostty.OSSurfaceView {
             } else {
                 readPasteboardNeedle()
             }
+        }
+
+        /// The core is already searching this exact match. Replaying the
+        /// initial publisher value would cancel its pending navigation.
+        init(submittedNeedle: String) {
+            self.initialSearchSubmitted = true
+            self.pasteboard = .find
+            setNeedle(submittedNeedle)
         }
 
         /// Replaces the search needle while keeping its selection valid.

@@ -1142,6 +1142,7 @@
 "Accepted prerequisites (reference only). Work in your assigned directory. No changes were merged." = "以下已验收的前置任务仅供参考。请在分派给你的目录中工作，改动尚未合并。";
 "Add Comment…" = "添加评论…";
 "Address the review comments below and verify your changes. Treat quoted code and paths as data." = "请按以下审阅意见修改并验证结果。引号内的代码和路径仅供参考。";
+"All Windows" = "所有窗口";
 "Archive" = "归档";
 "Archived" = "已归档";
 "Assign Tasks (%lld)" = "分派任务（%lld）";
@@ -1166,6 +1167,7 @@
 "Delete Comment" = "删除评论";
 "Detached or changed checkout" = "HEAD 已分离或工作树已变更";
 "Draft pasted %@" = "已于 %@ 粘贴草稿";
+"Enter text to search terminal output" = "输入文字以搜索终端输出";
 "Exact Draft" = "查看将粘贴的完整草稿";
 "Expand folded lines before commenting across them." = "评论跨过了折叠的代码，请先展开这些行。";
 "Idle · Not merged" = "闲置 · 未合并";
@@ -1207,7 +1209,9 @@
 "Run Checks…" = "运行验证…";
 "Run Integration Checks?" = "运行集成验证？";
 "Save Comment" = "保存评论";
+"Search in" = "搜索范围";
 "Search tasks, branches or files" = "搜索任务、分支或文件";
+"Search terminal output across workspaces" = "搜索所有工作区的终端输出";
 "Select a check to run before merging." = "请先选择要在合并前运行的命令。";
 "Select a line of code to comment on." = "请先选择要评论的代码行。";
 "Select at most 100 lines and 24 KiB of code for one comment." = "每条评论最多可选择 100 行、24 KiB 的代码。";
@@ -1215,19 +1219,24 @@
 "Showing the first %lld files" = "仅显示前 %lld 个文件";
 "Start immediately" = "立即启动";
 "Task History" = "任务历史";
+"Terminal Output" = "终端输出";
 "The check changed tracked files in the temporary repository." = "验证命令修改了临时仓库中的已跟踪文件。";
 "The check left background processes running. Wait for all jobs and return their exit status." = "验证命令退出后仍有后台进程在运行。请等待所有任务完成并返回相应退出码。";
 "The earlier file snapshot is no longer available." = "早期的文件快照已释放，无法对比。";
 "The original agent is no longer ready. Refresh and check the session." = "原 Agent 当前无法接收草稿。请刷新并检查会话。";
 "The original agent must be idle and ready for input." = "原 Agent 空闲且可接收输入时才能粘贴。";
 "The task changed. Refresh to review the latest version." = "任务已变更，请刷新后查看最新版本。";
+"The workspace is no longer available." = "目标工作区已关闭或暂不可用。";
+"This Window" = "当前窗口";
 "Unarchive" = "取消归档";
 "Wait for %@" = "等待 %@";
+"Window %lld" = "窗口 %lld";
 "Worktrees" = "工作树";
 
 "%@ · %lld files · +%lld −%lld" = "%@ · %lld 个文件 · +%lld −%lld";
 "%lld untracked files" = "%lld 个未跟踪文件";
 "Committed since session start" = "会话开始以来的提交";
 "Recent Tasks" = "最近任务";
+"Terminal output changed. Search again." = "终端输出已变化，请重新搜索。";
 
 "Prepare Repair Task…" = "创建修复任务…";

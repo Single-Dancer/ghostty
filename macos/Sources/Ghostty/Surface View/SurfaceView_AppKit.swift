@@ -63,6 +63,7 @@ extension Ghostty {
                     searchNeedleCancellable = searchState.$needle
                         .map(\.text)
                         .removeDuplicates()
+                        .dropFirst(searchState.initialSearchSubmitted ? 1 : 0)
                         .map { needle -> AnyPublisher<String, Never> in
                             if needle.isEmpty || needle.count >= 3 {
                                 return Just(needle).eraseToAnyPublisher()
@@ -89,6 +90,15 @@ extension Ghostty {
 
         // Cancellable for search state needle changes
         private var searchNeedleCancellable: AnyCancellable?
+
+        /// Explicit output navigation targets the newest occurrence even if
+        /// the same query is already open at an older match.
+        func searchLatest(_ needle: String) -> Bool {
+            guard let surface, !passwordInput, !needle.isEmpty,
+                  ghostty_surface_search_latest(surface, needle, UInt(needle.utf8.count)) else { return false }
+            searchState = SearchState(submittedNeedle: needle)
+            return true
+        }
 
         // Cancellable for the debounced accessibility selection-change post.
         private var accessibilitySelectionCancellable: AnyCancellable?
