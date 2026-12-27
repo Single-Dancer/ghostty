@@ -39,6 +39,9 @@ struct TerminalSidebarView: View {
             .frame(width: model.contentWidth)
             .modifier(SidebarSurface(model: model))
             .foregroundStyle(model.foreground)
+            .sheet(item: $model.toolRequest) { request in
+                request.content(model: model).interfaceLanguage()
+            }
             .sheet(item: $model.newSessionRequest) { request in
                 WorkspaceNewSessionView(model: model, request: request)
                     .interfaceLanguage()

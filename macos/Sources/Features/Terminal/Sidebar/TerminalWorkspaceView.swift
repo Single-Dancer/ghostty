@@ -162,6 +162,14 @@ struct TerminalWorkspaceView: View {
             .accessibilityLabel(Text(verbatim: project.name))
             .accessibilityAddTraits(selectedHeader ? .isSelected : [])
             .help(project.directory.path)
+            Menu {
+                WorkspaceToolMenu(model: model, project: project)
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 24, height: 28)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Project Tools")
+            .accessibilityLabel(localized("Tools for \(project.name)"))
             if project.conversations?.isEmpty == false {
                 Button { model.historyProject = project } label: {
                     Image(systemName: "clock.arrow.circlepath")
@@ -191,6 +199,9 @@ struct TerminalWorkspaceView: View {
             Button("New Session…") { model.newSessionRequest = .init(project: project) }
             Button("New Shell") { model.openSession(in: project) }
             Button("New Task Group…") { model.groupRequest = .init(project: project) }
+            Divider()
+            WorkspaceToolMenu(model: model, project: project)
+            Divider()
             Button("Rename Project…") { model.renameProject(project) }
             Button("Locate…") { model.chooseDirectory(for: project) }
             Divider()

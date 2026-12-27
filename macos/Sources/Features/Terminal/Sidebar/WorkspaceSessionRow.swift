@@ -108,6 +108,9 @@ struct WorkspaceSessionRow: View {
                 }
             }
             if let project = section.project {
+                if let checkout = surface.workspaceCheckout, checkout.projectID == project.id {
+                    WorkspaceToolMenu(model: model, project: project, tree: checkout.worktree)
+                }
                 Button("New Task Group…") { model.groupRequest = .init(project: project, selected: [entry.id]) }
                 if let groups = project.groups, !groups.isEmpty {
                     Menu("Move to Task Group") {

@@ -1,0 +1,165 @@
+import Combine
+import Darwin
+import Foundation
+
+struct WorkspaceCommandLog {
+    private let capacity = 64 * 1_024
+    private(set) var tail = Data()
+    private(set) var truncated = false
+
+    mutating func append(_ chunk: ArraySlice<UInt8>) {
+        tail.append(contentsOf: chunk)
+        guard tail.count > capacity else { return }
+        truncated = true
+        tail = tail.suffix(capacity)
+        // Slices retain their prefix. Compact once per discarded window rather
+        // than copying the full tail for each read of a noisy command.
+        if tail.startIndex >= capacity { tail = Data(tail) }
+    }
+}
+
+@MainActor
+final class WorkspaceCommandRun: ObservableObject, Identifiable {
+    enum State: Equatable {
+        case running, stopping, stopped, exited(Int32), signal(Int32), failure(String)
+
+        var active: Bool { self == .running || self == .stopping }
+
+        var title: String {
+            switch self {
+            case .running: return localized("Running")
+            case .stopping: return localized("Stopping…")
+            case .stopped: return localized("Stopped")
+            case .exited(0): return localized("Succeeded · Exit 0")
+            case .exited(let code): return localized("Failed · Exit \(Int(code))")
+            case .signal(let code): return localized("Terminated · Signal \(Int(code))")
+            case .failure(let message): return message
+            }
+        }
+    }
+
+    let command: WorkspaceCommand
+    let projectID: UUID
+    let root: WorkspaceFilesRoot
+    let date = Date()
+    private let process = Process()
+    private var stoppingGroup = false
+    private var escalation: Task<Void, Never>?
+    var onFinish: (() -> Void)?
+    @Published private(set) var state = State.running
+    @Published private(set) var output = ""
+    private(set) var truncated = false
+
+    init(command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot) throws {
+        self.command = command
+        self.projectID = projectID
+        self.root = root
+        let descriptor = try root.openItem("")
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw WorkspaceLaunchError.directoryChanged }
+        let pipe = Pipe()
+        let reader = pipe.fileHandleForReading
+        guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+        // Verify the actual cwd in the child, closing the gap between checking
+        // the root and Process changing directories. No shell startup scripts.
+        let check = "[[ $(/usr/bin/stat -f '%d:%i' .) == '\(info.st_dev):\(info.st_ino)' ]] || exit 125"
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", "-c", check + "\n" + command.text]
+        process.currentDirectoryURL = root.directory
+        var environment = ProcessInfo.processInfo.environment
+        let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = inherited + ":/opt/homebrew/bin:/usr/local/bin"
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        Task { await readOutput(reader) }
+    }
+
+    func stop(immediately: Bool = false) {
+        guard state.active, state != .stopping || immediately else { return }
+        if state == .running {
+            let pid = process.processIdentifier
+            guard pid > 1, process.isRunning else { return }
+            stoppingGroup = getpgid(pid) == pid && pid != getpgrp()
+            state = .stopping
+        }
+        escalation?.cancel()
+        guard let target = stopTarget else { return }
+        kill(target, immediately ? SIGKILL : SIGTERM)
+        guard !immediately else { return }
+        escalation = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self?.stop(immediately: true)
+        }
+    }
+
+    // The group can outlive its leader. Once the shell has exited, refuse a
+    // reused pid and only address the group while it still has members.
+    private var stopTarget: pid_t? {
+        let pid = process.processIdentifier
+        guard pid > 1 else { return nil }
+        guard stoppingGroup else { return process.isRunning ? pid : nil }
+        guard pid != getpgrp() else { return nil }
+        if process.isRunning, getpgid(pid) == pid { return -pid }
+        guard getpgid(pid) == -1, errno == ESRCH, kill(-pid, 0) == 0 else { return nil }
+        return -pid
+    }
+
+    private func readOutput(_ handle: FileHandle) async {
+        defer {
+            escalation?.cancel()
+            handle.closeFile()
+            onFinish?()
+        }
+        do {
+            try await Self.drain(handle, process: process) { [weak self] data, truncated in
+                self?.truncated = truncated
+                // The output tail can start or end halfway through a character.
+                // swiftlint:disable:next optional_data_string_conversion
+                self?.output = String(decoding: data, as: UTF8.self)
+            }
+            if state == .stopping {
+                while stopTarget != nil { try await Task.sleep(for: .milliseconds(20)) }
+                state = .stopped
+            } else {
+                let code = process.terminationStatus
+                state = process.terminationReason == .exit ? .exited(code) : .signal(code)
+            }
+        } catch {
+            stop(immediately: true)
+            state = .failure(error.localizedDescription)
+        }
+    }
+
+    // Coalesce high-volume builds. A spawned child can hold the pipe open
+    // after the shell exits, so always stop after draining the final buffer.
+    private nonisolated static func drain(
+        _ handle: FileHandle, process: Process, report: @MainActor (Data, Bool) -> Void
+    ) async throws {
+        var log = WorkspaceCommandLog()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1_024)
+        while true {
+            let running = process.isRunning
+            var received = 0
+            while received < 2 * 1_024 * 1_024 {
+                let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN { break }
+                    throw POSIXError(.init(rawValue: errno) ?? .EIO)
+                }
+                if count == 0 { break }
+                received += count
+                log.append(buffer.prefix(count))
+            }
+            if received > 0 { await report(log.tail, log.truncated) }
+            if !running { break }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+}

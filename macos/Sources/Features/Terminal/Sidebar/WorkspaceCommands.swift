@@ -1,0 +1,163 @@
+import AppKit
+import Combine
+
+struct WorkspaceCommand: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable, CaseIterable {
+        case build, test, start
+
+        var title: String {
+            switch self {
+            case .build: return localized("Build")
+            case .test: return localized("Test")
+            case .start: return localized("Start")
+            }
+        }
+    }
+
+    var id = UUID()
+    var name = ""
+    var text = ""
+    var kind = Kind.build
+
+    var valid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !Ghostty.Shell.containsControlCharacters(name) &&
+        !Ghostty.Shell.containsControlCharacters(text.replacingOccurrences(of: "\n", with: "")) &&
+        text.utf8.count <= 16_384
+    }
+}
+
+struct WorkspaceCommandTest {
+    let name: String
+    let date: Date
+    let status: String
+}
+
+/// Launching needs a verified directory, but a running process can outlive it.
+struct WorkspaceCommandDestination {
+    let root: WorkspaceFilesRoot?
+    let failure: Error?
+
+    init(directory: URL, failure: Error? = nil) {
+        do {
+            if let failure { throw failure }
+            root = try WorkspaceFilesRoot(directory)
+            self.failure = nil
+        } catch {
+            root = nil
+            self.failure = error
+        }
+    }
+
+    @MainActor
+    func selected(in runs: [WorkspaceCommandRun], id: ObjectIdentifier?) -> WorkspaceCommandRun? {
+        if let selected = runs.first(where: { $0.id == id }) { return selected }
+        if let root, let local = runs.first(where: { $0.root == root }) { return local }
+        return runs.first(where: { $0.state.active }) ?? runs.first
+    }
+}
+
+enum WorkspaceCommandsError: LocalizedError {
+    case storage, invalid, changed, busy
+
+    var errorDescription: String? {
+        switch self {
+        case .storage: return localized("Cannot read the saved commands. The original data was preserved.")
+        case .invalid: return localized("Enter a name and a command without control characters, up to 16 KiB.")
+        case .changed: return localized("This command has changed. Select it again.")
+        case .busy: return localized("Stop the running command first.")
+        }
+    }
+}
+
+/// Only the user's own preferences are a command source. Never import commands
+/// from the working directory or persist process output with the definitions.
+@MainActor
+final class WorkspaceCommandsStore: ObservableObject {
+    static let shared = WorkspaceCommandsStore(defaults: .standard, catalog: .shared)
+    private static let key = "TerminalWorkspaceCommands"
+    private let defaults: UserDefaults
+    private var observers = Set<AnyCancellable>()
+    private(set) var storageError: Error?
+    @Published private var byProject: [UUID: [WorkspaceCommand]] = [:]
+    @Published private(set) var runs = [WorkspaceCommandRun]()
+
+    init(defaults: UserDefaults, catalog: WorkspaceCatalog? = nil) {
+        self.defaults = defaults
+        if let stored = defaults.object(forKey: Self.key) {
+            do {
+                guard let data = stored as? Data else { throw WorkspaceCommandsError.storage }
+                byProject = try PropertyListDecoder().decode([UUID: [WorkspaceCommand]].self, from: data)
+            } catch {
+                storageError = WorkspaceCommandsError.storage
+            }
+        }
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in
+                self?.runs.forEach { $0.stop(immediately: true) }
+            }.store(in: &observers)
+        catalog?.$projects.sink { [weak self] projects in
+            // Once a project is removed its Stop button is no longer reachable.
+            for run in self?.runs ?? [] where !projects.contains(where: { $0.id == run.projectID }) {
+                run.stop()
+            }
+        }.store(in: &observers)
+    }
+
+    func commands(for projectID: UUID) -> [WorkspaceCommand] { byProject[projectID] ?? [] }
+
+    func change(projectID: UUID, from original: WorkspaceCommand?, to updated: WorkspaceCommand?) throws {
+        if let storageError { throw storageError }
+        guard let id = original?.id ?? updated?.id else { throw WorkspaceCommandsError.invalid }
+        if let updated, !updated.valid || updated.id != id { throw WorkspaceCommandsError.invalid }
+        var items = commands(for: projectID)
+        let entry = items.firstIndex { $0.id == id }
+        guard entry.map({ items[$0] }) == original else { throw WorkspaceCommandsError.changed }
+        guard !runs.contains(where: { $0.command.id == id && $0.state.active }) else {
+            throw WorkspaceCommandsError.busy
+        }
+        if let entry {
+            if let updated { items[entry] = updated } else { items.remove(at: entry) }
+        } else if let updated {
+            items.append(updated)
+        }
+        var next = byProject
+        next[projectID] = items.isEmpty ? nil : items
+        defaults.set(try PropertyListEncoder().encode(next), forKey: Self.key)
+        byProject = next
+    }
+
+    @discardableResult
+    func run(_ command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot) throws -> WorkspaceCommandRun {
+        guard command.valid, commands(for: projectID).contains(command) else { throw WorkspaceCommandsError.changed }
+        guard !runs.contains(where: { $0.root == root && $0.command.id == command.id && $0.state.active }) else {
+            throw WorkspaceCommandsError.busy
+        }
+        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root)
+        runs.insert(run, at: 0)
+        run.onFinish = { [weak self] in
+            guard let self else { return }
+            // Keep output bounded across many commands without losing Stop for live runs.
+            var finished = 0
+            runs = runs.filter { run in
+                if run.state.active { return true }
+                finished += 1
+                return finished <= 24
+            }
+        }
+        return run
+    }
+
+    func latestTest(projectID: UUID, directory: URL) -> WorkspaceCommandTest? {
+        guard let root = try? WorkspaceFilesRoot(directory) else { return nil }
+        return latestTest(projectID: projectID, root: root)
+    }
+
+    func latestTest(projectID: UUID, root: WorkspaceFilesRoot) -> WorkspaceCommandTest? {
+        guard let run = runs.first(where: {
+            $0.projectID == projectID && $0.root == root && $0.command.kind == .test
+        }) else { return nil }
+        return .init(name: run.command.name, date: run.date, status: run.state.title)
+    }
+}
