@@ -11,6 +11,8 @@ struct WorkspaceMergeTests {
     func mergedTabsAdoptDestinationEvenWhenHidden(mode: TerminalSidebarMode, visible: Bool) throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
         func makeTab() -> TerminalController {
             // Use an empty split tree so exercising AppKit tabbing starts no shell.
             let controller = TerminalController(app, withSurfaceTree: .init())
@@ -23,7 +25,7 @@ struct WorkspaceMergeTests {
             window.isReleasedWhenClosed = false
             window.tabbingIdentifier = identifier
             controller.window = window
-            controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil))
+            controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
             return controller
         }
 

@@ -18,15 +18,15 @@ struct TerminalDisplayOptionsTests {
         return (controller, window)
     }
 
+    private func choose<Value>(_ selection: Binding<Value>, _ value: Value) async {
+        selection.wrappedValue = value
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     @Test(arguments: [false, true])
     func displayOptionsSwitchSidebarAndThemeIndependently(supportsLiquidGlass: Bool) async throws {
-        func choose<Value>(_ selection: Binding<Value>, _ value: Value) async {
-            selection.wrappedValue = value
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-        }
-
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -34,7 +34,7 @@ struct TerminalDisplayOptionsTests {
         let (controller, window) = try makeWindow()
         defer { window.close() }
         let sidebar = controller.sidebar
-        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
         let buttons = window.titlebarAccessoryViewControllers.compactMap {
             $0.view as? NonDraggableHostingView<TerminalDisplayOptions>
         }
@@ -59,6 +59,47 @@ struct TerminalDisplayOptionsTests {
         #expect(options.sidebarMode.wrappedValue == .workspace)
         #expect(options.theme.wrappedValue == .classic)
         #expect(window.titlebarAccessoryViewControllers.contains { $0.view === button })
+    }
+
+    @Test(arguments: [false, true])
+    func lightTabPositionSurvivesModeChangesAndRestarts(supportsLiquidGlass: Bool) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults, supportsLiquidGlass: supportsLiquidGlass)
+        let config = Ghostty.Config(config: nil)
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let sidebar = controller.sidebar
+        sidebar.attach(to: window, config: config, themeStore: store, defaults: defaults)
+        let button = try #require(window.displayOptionsView as? NonDraggableHostingView<TerminalDisplayOptions>)
+        let options: TerminalDisplayOptions = button.rootView
+        #expect(options.tabPosition.wrappedValue == .left)
+        await choose(options.tabPosition, .top)
+        #expect(sidebar.mode == .light && !sidebar.isVisible && sidebar.layoutWidth == 0)
+        #expect(options.tabPosition.wrappedValue == .top)
+        await choose(options.sidebarMode, .workspace)
+        #expect(sidebar.mode == .workspace && sidebar.isVisible)
+        // A delayed picker write from the dismissed row must not switch the workspace.
+        await choose(options.tabPosition, .left)
+        #expect(sidebar.mode == .workspace && sidebar.isVisible)
+        await choose(options.sidebarMode, .light)
+        #expect(!sidebar.isVisible && options.tabPosition.wrappedValue == .top)
+        #expect(window.displayOptionsView === button)
+
+        let (restored, restoredWindow) = try makeWindow()
+        defer { restoredWindow.close() }
+        restored.sidebar.setVisible(true)
+        restored.sidebar.attach(to: restoredWindow, config: config, themeStore: store, defaults: defaults)
+        #expect(restored.sidebar.isVisible)
+        let (fresh, freshWindow) = try makeWindow()
+        defer { freshWindow.close() }
+        let saved = try #require(UserDefaults(suiteName: suite))
+        fresh.sidebar.attach(to: freshWindow, config: config, themeStore: store, defaults: saved)
+        #expect(!fresh.sidebar.isVisible && fresh.sidebar.lightTabPosition == .top)
+        fresh.toggleTerminalSidebar(nil)
+        #expect(fresh.sidebar.isVisible && fresh.sidebar.lightTabPosition == .left)
+        #expect(!sidebar.isVisible)
     }
 
     @Test(arguments: [false, true])

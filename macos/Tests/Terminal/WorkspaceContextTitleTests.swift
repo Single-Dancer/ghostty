@@ -15,7 +15,7 @@ struct WorkspaceContextTitleTests {
         let model = TerminalSidebarModel()
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         let store = TerminalThemeStore(defaults: defaults)
-        model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store)
+        model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
         let options = try #require(window.displayOptionsView)
         options.setFrameSize(options.fittingSize)
         model.current.location = .init(id: UUID(), path: nil, pending: true)

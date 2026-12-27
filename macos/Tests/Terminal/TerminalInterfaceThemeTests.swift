@@ -65,8 +65,8 @@ struct TerminalInterfaceThemeTests {
         let light = TerminalSidebarModel()
         let config = Ghostty.Config(config: nil)
         workspace.setMode(.workspace)
-        workspace.attach(to: first, config: config, themeStore: store)
-        light.attach(to: second, config: config, themeStore: store)
+        workspace.attach(to: first, config: config, themeStore: store, defaults: defaults)
+        light.attach(to: second, config: config, themeStore: store, defaults: defaults)
         try #require(first.addTabbedWindowSafely(second, ordered: .above))
         let group = try #require(first.tabGroup)
         group.selectedWindow = first
@@ -122,7 +122,7 @@ struct TerminalInterfaceThemeTests {
         )
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        sidebar.attach(to: window, config: config, themeStore: store)
+        sidebar.attach(to: window, config: config, themeStore: store, defaults: defaults)
         let container = TerminalViewContainer { Color.clear }
         container.sidebar = sidebar
         window.contentView = container
@@ -186,7 +186,7 @@ struct TerminalInterfaceThemeTests {
         let sidebar = TerminalSidebarModel()
         let disabled = Ghostty.Config(config: nil)
         let enabled = MockConfig(backgroundBlur: .macosGlassRegular, backgroundColor: .black, backgroundOpacity: 1)
-        sidebar.attach(to: window, config: disabled, themeStore: store)
+        sidebar.attach(to: window, config: disabled, themeStore: store, defaults: defaults)
         let container = TerminalViewContainer { Color.clear }
         container.sidebar = sidebar
         window.contentView = container

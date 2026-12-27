@@ -26,7 +26,7 @@ struct WorkspaceGlassToolbarTests {
         defer { window.close() }
         controller.window = window
         let sidebar = controller.sidebar
-        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
         let original = window.titlebarAccessoryViewControllers
         let visibility = window.titleVisibility
         let transparent = window.titlebarAppearsTransparent
@@ -83,7 +83,7 @@ struct WorkspaceGlassToolbarTests {
         defer { window.close() }
         let sidebar = TerminalSidebarModel()
         sidebar.setMode(.workspace)
-        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
         sidebar.current.title = "Workspace"
         sidebar.current.location = .init(id: UUID(), path: nil, pending: true)
         let original = window.titlebarAccessoryViewControllers

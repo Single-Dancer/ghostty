@@ -31,13 +31,20 @@ struct TerminalDisplayOptions: View {
         .accessibilityValue(currentOptions)
         .popover(isPresented: isPresented, arrowEdge: .top) {
             VStack(spacing: 12) {
-                Picker("侧栏", selection: sidebarMode) {
+                option("模式", selection: sidebarMode) {
                     Text("轻量模式").tag(TerminalSidebarMode.light)
                     Text("正常模式").tag(TerminalSidebarMode.workspace)
                 }
                 .help("轻量模式按标签页显示，正常模式按项目组织会话")
+                if model.mode == .light {
+                    option("标签位置", selection: tabPosition) {
+                        Text("左侧列表").tag(TerminalTabPosition.left)
+                        Text("顶部标签").tag(TerminalTabPosition.top)
+                    }
+                    .help("在左侧显示标签列表，或使用顶部原生标签栏")
+                }
                 if store.supportsLiquidGlass {
-                    Picker("主题", selection: theme) {
+                    option("主题", selection: theme) {
                         ForEach(TerminalInterfaceTheme.allCases, id: \.self) { theme in
                             Text(verbatim: theme.title).tag(theme)
                         }
@@ -45,11 +52,22 @@ struct TerminalDisplayOptions: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 192)
             .padding(16)
             .onExitCommand { isPresented.wrappedValue = false }
         }
         .frame(width: Self.accessoryWidth, height: titleHeight, alignment: .leading)
+    }
+
+    // Reserve the same label column as the popover adds or removes the position row.
+    private func option<Value: Hashable, Content: View>(
+        _ title: LocalizedStringKey,
+        selection: Binding<Value>,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title).frame(width: 54, alignment: .trailing).accessibilityHidden(true)
+            Picker(title, selection: selection, content: content).labelsHidden().frame(width: 156)
+        }
     }
 
     private var titleHeight: CGFloat {
@@ -58,7 +76,7 @@ struct TerminalDisplayOptions: View {
     }
 
     private var currentOptions: String {
-        let mode = model.mode == .light ? "轻量模式" : "正常模式"
+        let mode = model.mode == .light ? "轻量模式，标签位于\(model.lightTabPosition.title)" : "正常模式"
         return store.supportsLiquidGlass ? "\(mode)，\(store.selection.title)" : mode
     }
 
@@ -76,6 +94,12 @@ struct TerminalDisplayOptions: View {
             case .light: controller?.showLightSidebar(nil)
             case .workspace: controller?.showProjectWorkspace(nil)
             }
+        })
+    }
+
+    var tabPosition: Binding<TerminalTabPosition> {
+        deferredBinding(get: { model.lightTabPosition }, set: { position in
+            model.current.window?.terminalController?.setLightTabPosition(position)
         })
     }
 

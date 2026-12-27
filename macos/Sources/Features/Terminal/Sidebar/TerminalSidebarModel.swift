@@ -8,6 +8,13 @@ enum TerminalSidebarMode: String, Codable {
     case workspace
 }
 
+enum TerminalTabPosition: String {
+    case left
+    case top
+
+    var title: String { self == .left ? "左侧" : "顶部" }
+}
+
 /// A tab represents one native window, including all of its splits. Keep the
 /// reference weak so a sidebar in another window cannot keep a closed tab alive.
 @MainActor
@@ -64,6 +71,10 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private(set) var tabs: [TerminalSidebarTab] = []
     @Published private(set) var isVisible = true
     @Published private(set) var mode: TerminalSidebarMode = .light
+    private static let lightTabPositionKey = "TerminalLightTabPosition"
+    private var tabDefaults: UserDefaults?
+    private var rememberedPosition: TerminalTabPosition?
+    var lightTabPosition: TerminalTabPosition { rememberedPosition ?? .left }
     @Published private(set) var background = Color.clear
     @Published private var configuredForeground = Color.primary
     @Published private(set) var theme: TerminalInterfaceTheme = .classic
@@ -122,7 +133,12 @@ final class TerminalSidebarModel: ObservableObject {
         current.window?.invalidateRestorableState()
     }
 
-    func attach(to window: TerminalWindow, config: Ghostty.Config, themeStore: TerminalThemeStore? = nil) {
+    func attach(
+        to window: TerminalWindow,
+        config: Ghostty.Config,
+        themeStore: TerminalThemeStore? = nil,
+        defaults: UserDefaults = .ghostty
+    ) {
         current.window = window
         current.title = window.title
         syncSessionSwitcherShortcut(config)
@@ -130,7 +146,13 @@ final class TerminalSidebarModel: ObservableObject {
         // windows and the hidden-titlebar style don't support native tabs.
         isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
-        isVisible = isAvailable && isVisible
+        // A restored window or a new tab can already have an explicit layout.
+        // Only a fresh window should start from the last user preference.
+        tabDefaults = defaults
+        if rememberedPosition == nil {
+            rememberedPosition = defaults.string(forKey: Self.lightTabPositionKey).flatMap(TerminalTabPosition.init(rawValue:))
+        }
+        isVisible = isAvailable && (mode == .light ? lightTabPosition == .left : isVisible)
         tabs = [current]
         guard isAvailable else { return }
         let store = themeStore ?? .shared
@@ -167,10 +189,15 @@ final class TerminalSidebarModel: ObservableObject {
         if configuredForeground != newForeground { configuredForeground = newForeground }
     }
 
+    func saveLightTabPosition(_ position: TerminalTabPosition) {
+        tabDefaults?.set(position.rawValue, forKey: Self.lightTabPositionKey)
+    }
+
     func setVisible(_ visible: Bool) {
-        guard isVisible != visible else { return }
         // New tabs inherit their parent's setting before their nib is loaded.
         guard current.window == nil || isAvailable else { return }
+        if mode == .light { rememberedPosition = visible ? .left : .top }
+        guard isVisible != visible else { return }
         isVisible = visible
         guard let window = current.window else { return }
         if theme == .liquidGlass { syncInterfaceTheme() }
@@ -224,7 +251,7 @@ extension TerminalController {
         )
         item.setImageIfDesired(systemSymbolName: "sidebar.left")
         menu.insertItem(item, at: 0)
-        menu.insertItem(withTitle: "轻量侧栏", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
+        menu.insertItem(withTitle: "轻量模式", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
         menu.insertItem(withTitle: "项目工作区", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
         let switcher = menu.insertItem(withTitle: "快速切换会话…", action: #selector(showSessionSwitcher(_:)), keyEquivalent: "", at: 3)
         menu.insertItem(.separator(), at: 4)
@@ -242,11 +269,21 @@ extension TerminalController {
     }
 
     @IBAction func toggleTerminalSidebar(_ sender: Any?) {
+        if sidebar.mode == .light {
+            setLightTabPosition(sidebar.isVisible ? .top : .left)
+            return
+        }
         updateSidebars(visible: !sidebar.isVisible, mode: sidebar.mode)
     }
 
+    func setLightTabPosition(_ position: TerminalTabPosition) {
+        guard sidebar.isAvailable, sidebar.mode == .light else { return }
+        sidebar.saveLightTabPosition(position)
+        updateSidebars(visible: position == .left, mode: .light)
+    }
+
     @IBAction func showLightSidebar(_ sender: Any?) {
-        updateSidebars(visible: true, mode: .light)
+        updateSidebars(visible: sidebar.lightTabPosition == .left, mode: .light)
     }
 
     @IBAction func showProjectWorkspace(_ sender: Any?) {
