@@ -5,20 +5,34 @@ extension WorkspaceGitOperations {
     // signing is running. Check Git's proposed commit under the ref locks,
     // before the ref moves. Leave other processes' index changes intact.
     func commit(_ message: String) async throws {
+        try await withReferenceCheck { hooks in
+            try await write(["commit", "--file=-"], input: Data(message.utf8), overrides: [("core.hooksPath", hooks)])
+        }
+    }
+
+    /// Ordinary commits review the index. Merges review the predicted tree
+    /// instead, including when Git fast-forwards without creating a commit.
+    func withReferenceCheck(mergeTree: String? = nil, operation: (String) async throws -> Void) async throws {
         let files = FileManager.default
         let directory = files.temporaryDirectory.appendingPathComponent("ghostty-commit-\(UUID().uuidString)")
         try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: directory) }
 
-        let tree = try await reviewedTree(in: directory)
+        let tree: String
+        if let mergeTree {
+            tree = mergeTree
+        } else {
+            tree = try await reviewedTree(in: directory)
+        }
         let old = snapshot.head == "(initial)" ? String(repeating: "0", count: tree.count) : snapshot.head
         let ref = snapshot.branch.hasPrefix("HEAD · ") ? "HEAD" : "refs/heads/\(snapshot.branch)"
         try "\(old) \(tree) \(ref)\n".write(to: directory.appendingPathComponent("expected"), atomically: true, encoding: .utf8)
-        try await installCommitCheck(in: directory)
+        try await installCommitCheck(in: directory, merging: mergeTree != nil)
         do {
-            try await write(["commit", "--file=-"], input: Data(message.utf8), overrides: [("core.hooksPath", directory.path)])
+            try await operation(directory.path)
         } catch {
             if files.fileExists(atPath: directory.appendingPathComponent("changed").path) {
+                if mergeTree != nil { throw WorkspaceGitError.repositoryChanged }
                 throw GitChangeReadError.indexChanged
             }
             throw error
@@ -48,7 +62,7 @@ extension WorkspaceGitOperations {
 
     // Use a per-command hook directory, never edit repository config or hooks.
     // Keep hooks that source files relative to $0 next to their original files.
-    private func installCommitCheck(in directory: URL) async throws {
+    private func installCommitCheck(in directory: URL, merging: Bool) async throws {
         let command = writeCommand(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
         let path = try await Self.writer.read(command, maxBytes: 8192)
         guard path.last == 10, let hooks = String(data: path.dropLast(), encoding: .utf8), hooks.hasPrefix("/") else {
@@ -56,7 +70,9 @@ extension WorkspaceGitOperations {
         }
         let files = FileManager.default
         try files.createSymbolicLink(atPath: directory.appendingPathComponent("original").path, withDestinationPath: hooks)
-        for name in ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"] {
+        var names = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"]
+        if merging { names += ["pre-merge-commit", "post-merge"] }
+        for name in names {
             guard name == "reference-transaction" || files.isExecutableFile(atPath: hooks + "/" + name) else { continue }
             let script = directory.appendingPathComponent(name)
             try Self.commitHook.write(to: script, atomically: true, encoding: .utf8)
@@ -72,7 +88,7 @@ extension WorkspaceGitOperations {
     set -e
     dir=${0%/*}
     name=${0##*/}
-    unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+    unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
     reject() {
         : > "$dir/changed"
         exit 1

@@ -7,6 +7,7 @@ struct WorkspaceAgentResultsView: View {
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @State private var selection: [UUID: WorkspaceHandoff.Item] = [:]
     @State private var refresh = 0
+    @State private var integration: Request?
     @State private var pending: Request?
     @State private var failure: String?
 
@@ -29,6 +30,10 @@ struct WorkspaceAgentResultsView: View {
                     .help("Refresh")
                 if pending != nil { ProgressView().controlSize(.small) }
                 Spacer()
+                Button("Merge…") {
+                    integration = Request(sessions: selectedSessions, items: selection)
+                }
+                .disabled(!ready || !selectedSessions.contains { $0.surface.workspaceAgent?.worktree != nil })
                 Button("Hand Off (\(selectedSessions.count))") {
                     pending = Request(sessions: selectedSessions, items: selection)
                 }
@@ -56,6 +61,7 @@ struct WorkspaceAgentResultsView: View {
             }
         }
         .disabled(pending != nil)
+        .sheet(item: $integration, onDismiss: reload) { WorkspaceIntegrationView(sessions: $0.sessions) }
         .task(id: pending?.id) {
             guard let pending else { return }
             defer { self.pending = nil }

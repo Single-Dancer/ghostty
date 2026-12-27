@@ -33,9 +33,11 @@ enum WorkspaceGit {
     /// A preview can contain arbitrary bytes. Do not refresh the index or honor
     /// replacement objects, and pass config keys separately from their values.
     static func preview(
-        in directory: URL, _ arguments: [String], maxBytes: Int, overrides: [(String, String)] = [], index: URL? = nil
+        in directory: URL, _ arguments: [String], maxBytes: Int, overrides: [(String, String)] = [], index: URL? = nil,
+        input: FileHandle? = nil
     ) async throws -> Data {
         let process = command(in: directory, ["--no-optional-locks", "--no-replace-objects"] + arguments)
+        if let input { process.standardInput = input }
         var environment = process.environment ?? [:]
         // Even rev-parse needs HOME to expand a repository's ~/... config paths.
         environment["HOME"] = ProcessInfo.processInfo.environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path

@@ -1066,11 +1066,14 @@
 "Accepted" = "已验收";
 "Add Start commands in Project Commands to launch services." = "在「项目命令」中添加「启动」类型的命令，即可选择要启动的服务。";
 "Agents open new conversations without sending a prompt." = "Agent 将打开新对话，不会自动发送提示词。";
+"Already merged" = "已合并";
 "Awaiting Review" = "待验收";
 "Cannot read launch templates. The original data was preserved." = "无法读取启动模板。原始数据已保留。";
 "Changes Requested" = "已打回";
 "Check the template name, project and task groups." = "请检查模板名称、项目和任务组。";
+"Checking for conflicts…" = "正在检查冲突…";
 "Choose a different template name." = "请使用其他模板名称。";
+"Commit or set aside changes in %@ before merging." = "合并前请提交或储藏 %@ 中的改动。";
 "Context Tokens" = "上下文 Token";
 "Continue Editing" = "继续修改";
 "Create a separate Git worktree for each task" = "为每个任务新建独立的 Git 工作树";
@@ -1078,14 +1081,22 @@
 "Directory history only" = "仅为目录历史测试";
 "Done" = "已完成";
 "Est. Session Cost" = "会话预估费用";
+"Finish the current Git operation in %@ first." = "请先完成 %@ 中进行的 Git 操作。";
 "Launch Templates" = "启动模板";
 "Launch Templates…" = "启动模板…";
 "Launch in New Window" = "在新窗口中启动";
 "Layout" = "布局";
 "Mark All as Read" = "全部标为已读";
+"Merge %lld branches into %@ in order? Earlier merges will be kept if a later step fails." = "依次将 %lld 个分支合并到 %@？如果中途失败，先前已合并的改动会保留。";
+"Merge Task Results" = "合并任务成果";
+"Merge into" = "合并到";
+"Merge stopped. Check Git before retrying. %@" = "合并已停止。请先检查 Git 状态再重试。%@";
+"Merged. Worktrees and branches were kept." = "合并完成。工作树和分支已保留。";
+"Merge…" = "合并…";
 "Needs Attention" = "待处理";
 "New Template" = "新建模板";
 "New worktrees exclude uncommitted changes. Created branches and directories are kept even if you cancel after an error." = "新工作树不含未提交的改动。出错后取消，已创建的分支和目录会保留。";
+"No conflicts predicted" = "预计没有冲突";
 "No notifications" = "暂无通知";
 "Notifications" = "通知";
 "Notifications, %lld unread" = "通知，%lld 条未读";
@@ -1102,7 +1113,9 @@
 "Save a terminal layout, agents and services for this project." = "为此项目保存终端布局、Agent 和启动服务。";
 "Save a workspace snapshot to reuse this project’s tabs and splits." = "保存工作区快照后，可在这里复用此项目的标签页和分屏。";
 "Select Task" = "选择任务";
+"Select accepted tasks in separate worktrees. Commit their changes and approve the current revision first." = "请选择独立工作树中已验收的任务。请先提交改动，再对当前版本验收。";
 "Show usage in new Claude Code sessions" = "在新的 Claude Code 会话中显示用量";
+"Switch to a local branch before merging." = "合并前请切换到本地分支。";
 "Task Board" = "任务看板";
 "Task Time" = "任务耗时";
 "Task test · Revision unverified" = "本轮测试 · 代码版本未确认";
@@ -1119,3 +1132,5 @@
 "Window opened. Started %lld services before “%@” failed. Check Project Commands." = "窗口已打开，已启动 %lld 个服务。“%@”启动失败，请查看「项目命令」。";
 
 "View Results" = "查看结果";
+"Check files marked assume-unchanged or skip-worktree in %@ before merging." = "合并前请检查 %@ 中标记为 assume-unchanged 或 skip-worktree 的文件。";
+"Check the existing file or directory at %@ before merging." = "合并前请检查现有文件或目录 %@。";
