@@ -1136,18 +1136,34 @@
 "View Results" = "查看結果";
 "Check files marked assume-unchanged or skip-worktree in %@ before merging." = "合併前請檢查 %@ 中標記為 assume-unchanged 或 skip-worktree 的檔案。";
 "Check the existing file or directory at %@ before merging." = "合併前請檢查現有檔案或目錄 %@。";
+
+"%lld start now · %lld wait for acceptance" = "立即啟動 %lld 個 · 等待驗收 %lld 個";
+"Accept all prerequisites in Task Results, then close the overview. Failed tasks need another turn or reassignment in the same directory." = "請在「任務驗收」中通過全部前置任務，然後關閉總覽。若任務失敗，請繼續目前的工作階段，或在原目錄重新分派。";
+"Accepted prerequisites (reference only). Work in your assigned directory. No changes were merged." = "以下已驗收的前置任務僅供參考。請在分派給你的目錄中工作，變更尚未合併。";
 "Archive" = "封存";
 "Archived" = "已封存";
+"Assign Tasks (%lld)" = "分派任務（%lld）";
+"Blocked" = "已阻擋";
+"Cancel Queued Tasks" = "取消佇列任務";
 "Cannot read task history. The original data was preserved." = "無法讀取任務歷史，原始資料已保留。";
 "Cannot save task history. %@" = "無法儲存任務歷史。%@";
+"Choose tasks in this batch without creating a dependency cycle." = "請選擇這批任務中的項目，避免循環依賴。";
+"Create and Assign (%lld)" = "建立並分派（%lld）";
+"Keep prerequisite tabs open. Accept all prerequisites in Task Results, then close the overview to start dependent tasks. Only task names, Git references and file counts are forwarded. No changes are merged." = "請保留前置任務的標籤頁。在「任務驗收」中通過全部前置任務後，關閉總覽即可啟動後續任務。僅轉交任務名稱、Git 參照和檔案數，不會自動合併變更。";
 "Last recorded status · %@" = "上次記錄的狀態為「%@」";
 "No matching tasks" = "沒有符合的任務";
 "Could not capture task changes" = "無法取得任務變更";
 "No recorded changes" = "未記錄程式碼變更";
+"Prerequisites" = "前置任務";
+"Queued Tasks (%lld)" = "佇列任務（%lld）";
+"Ready (%lld)" = "已就緒（%lld）";
+"Remove this task from its dependents first." = "請先在其他任務中取消對此任務的依賴。";
 "Search tasks, branches or files" = "搜尋任務、分支或檔案";
 "Showing the first %lld files" = "只顯示前 %lld 個檔案";
+"Start immediately" = "立即啟動";
 "Task History" = "任務歷史";
 "Unarchive" = "取消封存";
+"Wait for %@" = "等待 %@";
 
 "%@ · %lld files · +%lld −%lld" = "%@ · %lld 個檔案 · +%lld −%lld";
 "%lld untracked files" = "%lld 個未追蹤檔案";

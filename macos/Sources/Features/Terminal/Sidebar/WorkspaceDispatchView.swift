@@ -63,8 +63,7 @@ struct WorkspaceDispatchView: View {
                 if pending != nil { ProgressView().controlSize(.small) }
                 if let preview {
                     Button("Edit") { self.preview = nil; isolation = nil; errorText = nil }
-                    let count = preview.recipients.count
-                    Button(isolation == nil ? localized("Start \(count) Agents") : localized("Create and Start (\(count))")) {
+                    Button(sendLabel(preview)) {
                         send(preview)
                     }
                     .buttonStyle(.borderedProminent)
@@ -97,6 +96,7 @@ struct WorkspaceDispatchView: View {
         TextField("Optional context sent to every agent", text: $context, axis: .vertical)
             .lineLimit(2...6).textFieldStyle(.roundedBorder)
         ForEach($drafts) { $draft in
+            let required = drafts.contains { $0.prerequisites.contains(draft.id) }
             Divider()
             HStack {
                 Picker("Agent", selection: $draft.tool) {
@@ -107,7 +107,8 @@ struct WorkspaceDispatchView: View {
                 Button { drafts.removeAll { $0.id == draft.id } } label: {
                     Image(systemName: "minus.circle")
                 }
-                .buttonStyle(.borderless).disabled(drafts.count == 1).accessibilityLabel("Remove Task")
+                .buttonStyle(.borderless).disabled(drafts.count == 1 || required).accessibilityLabel("Remove Task")
+                .help(required ? localized("Remove this task from its dependents first.") : localized("Remove Task"))
             }
             if !separate && (!trees.isEmpty || draft.checkout != nil) {
                 Picker("Workspace", selection: $draft.checkout) {
@@ -124,8 +125,19 @@ struct WorkspaceDispatchView: View {
             }
             TextField("Instructions for this agent", text: $draft.instruction, axis: .vertical)
                 .lineLimit(2...8).textFieldStyle(.roundedBorder)
+            if drafts.count > 1 {
+                WorkspaceDependencyPicker(draft: $draft, drafts: drafts)
+            }
         }
         Button { drafts.append(.init()) } label: { Label("Add Task", systemImage: "plus") }
+    }
+
+    private func sendLabel(_ dispatch: WorkspaceDispatch) -> String {
+        let count = dispatch.recipients.count
+        if dispatch.recipients.contains(where: { !$0.prerequisites.isEmpty }) {
+            return isolation == nil ? localized("Assign Tasks (\(count))") : localized("Create and Assign (\(count))")
+        }
+        return isolation == nil ? localized("Start \(count) Agents") : localized("Create and Start (\(count))")
     }
 
     @ViewBuilder
@@ -143,9 +155,20 @@ struct WorkspaceDispatchView: View {
         }
         Text("Each task opens a new tab. The prompt goes to the selected CLI and may appear in its history and process arguments.")
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        let queued = dispatch.recipients.filter { !$0.prerequisites.isEmpty }.count
+        if queued > 0 {
+            Label("\(dispatch.recipients.count - queued) start now · \(queued) wait for acceptance", systemImage: "clock")
+            Text("Keep prerequisite tabs open. Accept all prerequisites in Task Results, then close the overview to start dependent tasks. Only task names, Git references and file counts are forwarded. No changes are merged.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         ForEach(dispatch.recipients) { recipient in
             Divider()
             Text(verbatim: "\(recipient.tool.rawValue) · \(recipient.name)").font(.headline)
+            if !recipient.prerequisites.isEmpty {
+                let names = WorkspaceDependencyPicker.names(for: recipient.prerequisites, in: drafts)
+                Label("Wait for \(names)", systemImage: "clock")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if let isolation, let branch = isolation.branch(for: recipient) {
                 Label {
                     Text(verbatim: branch)
@@ -170,6 +193,7 @@ struct WorkspaceDispatchView: View {
                 for index in tasks.indices {
                     tasks[index].checkout = nil
                     tasks[index].workingDirectory = nil
+                    tasks[index].replacingSessionID = nil
                 }
             }
             let dispatch = try WorkspaceDispatch(project: project, groupID: groupID, trees: trees, drafts: tasks, context: context)

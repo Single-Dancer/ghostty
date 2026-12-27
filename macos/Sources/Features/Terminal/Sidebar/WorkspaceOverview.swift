@@ -238,6 +238,7 @@ struct WorkspaceOverviewView: View {
             } else {
                 filters(agents)
                 Divider()
+                WorkspaceDependencyView(model: model, projectID: projectID, hidden: hidden)
                 liveContent(filtered, empty: agents.isEmpty, inbox: inbox)
             }
         }

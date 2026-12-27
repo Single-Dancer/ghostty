@@ -67,7 +67,7 @@ struct TerminalSidebarView: View {
     }
 
     private func restoreOverviewFocus() {
-        model.finishDispatch()
+        model.finishDispatch(fromOverview: true)
         guard let target = model.overviewTarget else {
             model.overviewReview = nil
             // The parent can become key before the sheet finishes dismissing.

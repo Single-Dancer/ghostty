@@ -62,7 +62,7 @@ extension WorkspaceHandoff.Item {
               agent.reviewRevision == revision, agent.hasOriginalRoot else { return nil }
         return WorkspaceTaskDraft(
             tool: agent.tool, name: session.title(hidden: true), checkout: agent.worktree?.directory,
-            workingDirectory: agent.launchDirectory
+            workingDirectory: agent.launchDirectory, replacingSessionID: session.id
         )
     }
 

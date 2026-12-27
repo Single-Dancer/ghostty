@@ -37,21 +37,32 @@ struct WorkspaceTaskDraft: Identifiable {
     var instruction = ""
     var checkout: URL? {
         didSet {
-            if checkout != oldValue { workingDirectory = nil }
+            if checkout != oldValue {
+                workingDirectory = nil
+                replacingSessionID = nil
+            }
         }
     }
     // A rework draft keeps the exact launch directory until the user
     // explicitly selects a different checkout.
     var workingDirectory: WorkspaceFilesRoot?
+    var replacingSessionID: UUID?
+    var prerequisites = Set<UUID>()
+
+    func displayName(at index: Int) -> String {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "\(tool.rawValue) \(index + 1)" : title
+    }
 }
 
 enum WorkspaceDispatchError: LocalizedError {
-    case missingInstruction, invalidPrompt
+    case missingInstruction, invalidPrompt, invalidDependencies
 
     var errorDescription: String? {
         switch self {
         case .missingInstruction: return localized("Enter an instruction for each agent.")
         case .invalidPrompt: return localized("Each task must fit in 32 KiB including context and contain no null characters.")
+        case .invalidDependencies: return localized("Choose tasks in this batch without creating a dependency cycle.")
         }
     }
 }
@@ -65,10 +76,13 @@ struct WorkspaceDispatch {
         let tree: WorkspaceWorktree?
         let root: WorkspaceFilesRoot
         var isolation: WorkspaceIsolationCheck?
+        var replacingSessionID: UUID?
+        var prerequisites = Set<UUID>()
     }
 
     let project: WorkspaceProject
     let groupID: UUID?
+    private let projectRoot: WorkspaceFilesRoot
     private(set) var recipients: [Recipient]
 
     private(set) var bases: [WorkspaceFilesRoot: Result<WorkspaceReviewBase, Error>] = [:]
@@ -99,23 +113,33 @@ struct WorkspaceDispatch {
         context: String
     ) throws {
         guard !drafts.isEmpty else { throw WorkspaceLaunchError.invalidConfiguration }
+        try WorkspaceDependencyGraph.validate(drafts)
         self.project = project
         self.groupID = groupID
+        projectRoot = try WorkspaceFilesRoot(project.directory)
         recipients = try drafts.enumerated().map { index, draft in
             let text = draft.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw WorkspaceDispatchError.missingInstruction }
-            let title = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = draft.displayName(at: index)
             let notes = context.trimmingCharacters(in: .whitespacesAndNewlines)
             let prompt = notes.isEmpty ? text : text + "\n\n" + localized("Shared Context") + "\n" + notes
             guard prompt.utf8.count <= 32_768, !prompt.contains("\0"), !title.contains("\0") else {
                 throw WorkspaceDispatchError.invalidPrompt
             }
+            if !draft.prerequisites.isEmpty {
+                // Reject an oversized handoff before creating any worktrees.
+                // Git references are unavailable until approval, so check again then.
+                let minimum = drafts.enumerated().compactMap { offset, source -> WorkspaceDependencyResult? in
+                    guard draft.prerequisites.contains(source.id) else { return nil }
+                    return .init(task: source.displayName(at: offset), review: nil)
+                }
+                _ = try WorkspaceDependencyResult.prompt(prompt, results: minimum)
+            }
             let tree = trees.first { $0.directory == draft.checkout }
             guard tree?.directory == draft.checkout else { throw WorkspaceGitError.invalidWorktree }
             let root = try draft.workingDirectory ?? WorkspaceFilesRoot(tree?.directory ?? project.directory)
-            return Recipient(id: draft.id, tool: draft.tool,
-                             name: title.isEmpty ? "\(draft.tool.rawValue) \(index + 1)" : title,
-                             prompt: prompt, tree: tree, root: root)
+            return Recipient(id: draft.id, tool: draft.tool, name: title, prompt: prompt, tree: tree, root: root,
+                             replacingSessionID: draft.replacingSessionID, prerequisites: draft.prerequisites)
         }
     }
 
@@ -126,7 +150,8 @@ struct WorkspaceDispatch {
             guard let tree = trees[task.id], let branch = branches[task.id] else { throw WorkspaceGitError.invalidWorktree }
             let isolation = WorkspaceIsolationCheck(project: project.directory, tree: tree, branch: branch, commit: commit)
             return Recipient(id: task.id, tool: task.tool, name: task.name, prompt: task.prompt,
-                             tree: tree, root: try WorkspaceFilesRoot(tree.directory), isolation: isolation)
+                             tree: tree, root: try WorkspaceFilesRoot(tree.directory), isolation: isolation,
+                             prerequisites: task.prerequisites)
         }
         guard !result.sharesDirectory else { throw WorkspaceGitError.invalidWorktree }
         return result
@@ -134,12 +159,35 @@ struct WorkspaceDispatch {
 
     @MainActor
     func check(in catalog: WorkspaceCatalog) throws {
+        guard projectRoot.isCurrent else { throw WorkspaceLaunchError.directoryChanged }
         guard let current = catalog.projects.first(where: { $0.id == project.id }),
               current.group(groupID)?.id == groupID else { throw WorkspaceGroupError.changed }
         for recipient in recipients {
             let target = try project.sessionDirectory(recipient.root.directory, in: catalog, worktree: recipient.tree)
             guard try WorkspaceFilesRoot(target) == recipient.root else { throw WorkspaceLaunchError.directoryChanged }
         }
+    }
+
+    func selecting(_ matches: (Recipient) -> Bool) -> Self {
+        var result = self
+        result.recipients = recipients.filter(matches)
+        return result
+    }
+
+    /// Shared checkouts can gain commits while queued. Count only commits made
+    /// after this wave starts, without accepting a replacement repository.
+    mutating func refreshBases() async throws {
+        var refreshed = self
+        refreshed.bases.removeAll()
+        try await refreshed.captureBases()
+        for (root, current) in refreshed.bases {
+            guard case .success(let original) = bases[root] else { continue }
+            let latest = try current.get()
+            guard latest.root.path == original.root.path, latest.identity == original.identity else {
+                throw WorkspaceGitError.repositoryChanged
+            }
+        }
+        bases = refreshed.bases
     }
 }
 
@@ -160,35 +208,44 @@ extension TerminalSidebarModel {
 
     /// AppKit will not reliably select a new tab until the sending sheet detaches.
     func finishDispatch() {
-        guard let dispatch = pendingDispatch else { return }
-        pendingDispatch = nil
-        Task { await launchDispatch(dispatch) }
+        finishDispatch(fromOverview: false)
     }
 
-    private func launchDispatch(_ dispatch: WorkspaceDispatch) async {
-        var opened = 0
-        do {
-            try await dispatch.validateLaunch(in: .shared)
-            var source = self
-            for task in dispatch.recipients {
-                let tab = try source.newSession(
-                    in: dispatch.project, agent: task.tool, name: task.name, directory: task.root.directory,
-                    groupID: dispatch.groupID, worktree: task.tree,
-                    assignment: WorkspaceAssignment(
-                        task.prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation
-                    )
-                )
-                guard let tab, tab.window != nil else { throw WorkspaceLaunchError.cannotCreateTab }
-                source = tab.sidebar
-                opened += 1
+    func finishDispatch(fromOverview: Bool) {
+        guard let dispatch = pendingDispatch else {
+            if fromOverview && mode == .workspace && overviewTarget == nil {
+                Task { await WorkspaceDependencyQueue.shared.advance(from: self) }
             }
-        } catch {
-            guard let window = current.window?.tabGroup?.selectedWindow ?? current.window else { return }
-            let count = opened
-            _ = await LocalizedAlert(
-                message: localized("Opened \(count) of \(dispatch.recipients.count) agent tabs."),
-                detail: error.localizedDescription
-            ).beginSheetModal(for: window)
+            return
         }
+        pendingDispatch = nil
+        Task {
+            await WorkspaceDependencyQueue.shared.start(dispatch, from: self) { source, count, error in
+                guard let window = source.current.window?.tabGroup?.selectedWindow ?? source.current.window,
+                      window.contentView != nil else { return false }
+                let response = await LocalizedAlert(
+                    message: localized("Opened \(count) of \(dispatch.recipients.count) agent tabs."),
+                    detail: error.localizedDescription, buttons: ["Retry Launch", "Cancel Queued Tasks"]
+                ).beginSheetModal(for: window)
+                return response == .alertFirstButtonReturn
+            }
+        }
+    }
+
+    func openAssignment(
+        _ task: WorkspaceDispatch.Recipient, prompt: String, dispatch: WorkspaceDispatch
+    ) throws -> (model: TerminalSidebarModel, surface: Ghostty.SurfaceView) {
+        guard mode == .workspace, current.window?.contentView != nil else { throw WorkspaceLaunchError.cannotCreateTab }
+        let tab = try newSession(
+            in: dispatch.project, agent: task.tool, name: task.name, directory: task.root.directory,
+            groupID: dispatch.groupID, worktree: task.tree,
+            assignment: WorkspaceAssignment(
+                prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation
+            )
+        )
+        guard let tab, tab.window != nil, let surface = tab.surfaceTree.first else {
+            throw WorkspaceLaunchError.cannotCreateTab
+        }
+        return (tab.sidebar, surface)
     }
 }
