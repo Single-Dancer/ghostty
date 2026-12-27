@@ -291,9 +291,8 @@ pub const SlidingWindow = struct {
             self.data.deleteOldest(prune_data_len);
         }
 
-        // Our data offset now moves to needle.len - 1 from the end so
-        // that we can handle the overlap case.
-        self.data_offset = self.data.len() - self.needle.len + 1;
+        // Pruning can leave exactly the overlap and no other bytes.
+        self.data_offset = self.data.len() - (self.needle.len - 1);
 
         self.assertIntegrity();
         return null;
@@ -1050,6 +1049,25 @@ test "SlidingWindow two pages match across boundary" {
 
     // We shouldn't prune because we don't have enough space
     try testing.expectEqual(2, w.meta.len());
+}
+
+test "workspace active pages retain exactly the sliding window overlap" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    var screen = try Screen.init(testing.io, alloc, .{ .cols = 10, .rows = 2 });
+    defer screen.deinit();
+    try screen.testWriteString("left\nend");
+    const first = screen.pages.pages.first.?;
+    try screen.pages.split(.{ .node = first, .y = 1 });
+
+    var window: SlidingWindow = try .init(alloc, .forward, "ghost");
+    defer window.deinit();
+    _ = try window.append(first);
+    const last = try window.append(first.next.?);
+    try testing.expectEqual(window.needle.len - 1, last.content_len);
+    try testing.expect(window.next() == null);
+    try testing.expectEqual(0, window.data_offset);
+    try testing.expectEqual(last.content_len, window.data.len());
 }
 
 test "SlidingWindow two pages no match across boundary with newline" {

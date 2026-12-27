@@ -42,13 +42,9 @@ pub const ActiveSearch = struct {
     /// to perform the search later. This lets the caller hold the lock
     /// on the PageList for a minimal amount of time.
     ///
-    /// This returns the first page (in reverse order) covered by this
-    /// search. This allows the history search to overlap and search history.
-    /// There CAN BE duplicates, and this page CAN BE mutable, so the history
-    /// search results should prune anything that's in the active area.
-    ///
-    /// If the return value is null it means the active area covers the entire
-    /// PageList, currently.
+    /// Return the oldest page intersecting the active area, or null for an
+    /// empty query. ScreenSearch starts its reverse history search on that
+    /// same page and keeps only matches beginning on an older page.
     pub fn update(
         self: *ActiveSearch,
         list: *const PageList,
@@ -60,38 +56,15 @@ pub const ActiveSearch = struct {
         // or history to load.
         if (self.window.needle.len == 0) return null;
 
-        // First up, add enough pages to cover the active area.
-        var rem: usize = list.rows;
-        var node_ = list.pages.last;
-        var last_node: ?*PageList.List.Node = null;
-        while (node_) |node| : (node_ = node.prev) {
+        // The forward window needs screen order for both soft wraps and
+        // match ordering. History already handles wraps into the first
+        // page, so adding its predecessor here would count matches twice.
+        const first = list.getTopLeft(.active).node;
+        var node_: ?*PageList.List.Node = first;
+        while (node_) |node| : (node_ = node.next) {
             _ = try self.window.append(node);
-            last_node = node;
-
-            // If we reached our target amount, then this is the last
-            // page that contains the active area. We go to the previous
-            // page once more since its the first page of our required
-            // overlap.
-            if (rem <= node.rows()) {
-                node_ = node.prev;
-                break;
-            }
-
-            rem -= node.rows();
         }
-
-        // Next, add enough overlap to cover needle.len - 1 bytes (if it
-        // exists) so we can cover the overlap.
-        while (node_) |node| : (node_ = node.prev) {
-            // We could be more accurate here and count bytes since the
-            // last wrap but its complicated and unlikely multiple pages
-            // wrap so this should be fine.
-            const appended = try self.window.appendIfWrapped(node) orelse break;
-            if (appended.content_len >= self.window.needle.len - 1) break;
-        }
-
-        // Return the last node we added to our window.
-        return last_node;
+        return first;
     }
 
     /// Find the next match for the needle in the active area. This returns
@@ -174,4 +147,80 @@ test "clear screen and search" {
         } }, t.screens.active.pages.pointFromPin(.active, sel.end).?);
     }
     try testing.expect(search.next() == null);
+}
+
+test "workspace active pages select the newest occurrence" {
+    const alloc = testing.allocator;
+    var t: Terminal = try .init(testing.io, alloc, .{ .cols = 80, .rows = 4 });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    const pages = &t.screens.active.pages;
+    const first = pages.pages.first.?;
+    for (0..first.capacity().rows - 1) |_| stream.nextSlice("\r\n");
+    stream.nextSlice("CAFÉ old\r\nCAFÉ new");
+    try testing.expect(first != pages.pages.last.?);
+    try testing.expect(first == pages.getTopLeft(.active).node);
+
+    var search = try @import("screen.zig").ScreenSearch.init(alloc, t.screens.active, "CAFÉ");
+    defer search.deinit();
+    try search.searchAll();
+    try testing.expectEqual(2, search.matchesLen());
+    try testing.expect(try search.select(.latest));
+    try testing.expectEqual(pages.pages.last.?, search.selectedMatch().?.startPin().node);
+    try testing.expect(try search.select(.next));
+    try testing.expectEqual(first, search.selectedMatch().?.startPin().node);
+}
+
+test "workspace active pages join a soft-wrapped Unicode match" {
+    const alloc = testing.allocator;
+    var t: Terminal = try .init(testing.io, alloc, .{ .cols = 80, .rows = 4 });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    const pages = &t.screens.active.pages;
+    const first = pages.pages.first.?;
+    for (0..first.capacity().rows - 1) |_| stream.nextSlice("\r\n");
+    for (0..78) |_| stream.nextSlice("x");
+    stream.nextSlice("CAFÉ");
+    try testing.expect(first != pages.pages.last.?);
+    try testing.expect(first == pages.getTopLeft(.active).node);
+
+    var search = try @import("screen.zig").ScreenSearch.init(alloc, t.screens.active, "CAFÉ");
+    defer search.deinit();
+    try search.searchAll();
+    try testing.expectEqual(1, search.matchesLen());
+    try testing.expect(try search.select(.latest));
+    const match = search.selectedMatch().?.untracked();
+    try testing.expectEqual(first, match.start.node);
+    try testing.expectEqual(78, match.start.x);
+    try testing.expectEqual(pages.pages.last.?, match.end.node);
+    try testing.expectEqual(1, match.end.x);
+}
+
+test "workspace active pages count a wrapped history boundary once" {
+    const alloc = testing.allocator;
+    var t: Terminal = try .init(testing.io, alloc, .{ .cols = 80, .rows = 2 });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    const pages = &t.screens.active.pages;
+    const first = pages.pages.first.?;
+    stream.nextSlice("CAFÉ old\r\n");
+    for (0..first.capacity().rows - 2) |_| stream.nextSlice("\r\n");
+    for (0..78) |_| stream.nextSlice("x");
+    stream.nextSlice("CAFÉ\r\nlast");
+    try testing.expect(first != pages.pages.last.?);
+    try testing.expect(pages.pages.last.? == pages.getTopLeft(.active).node);
+
+    var search = try @import("screen.zig").ScreenSearch.init(alloc, t.screens.active, "CAFÉ");
+    defer search.deinit();
+    try search.searchAll();
+    try testing.expectEqual(2, search.matchesLen());
+    try testing.expect(try search.select(.latest));
+    const match = search.selectedMatch().?.untracked();
+    try testing.expectEqual(first, match.start.node);
+    try testing.expectEqual(78, match.start.x);
+    try testing.expectEqual(pages.pages.last.?, match.end.node);
+    try testing.expectEqual(1, match.end.x);
 }

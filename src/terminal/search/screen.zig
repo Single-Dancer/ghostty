@@ -719,7 +719,8 @@ pub const ScreenSearch = struct {
             const items = self.active_results.items;
             const tl = self.screen.pages.getTopLeft(.active);
             for (0.., items) |i, *hl| {
-                if (!tl.before(hl.endPin())) {
+                // The end pin is inclusive, including a single hit at (0, 0).
+                if (hl.endPin().before(tl)) {
                     // Deinit because its going to be pruned no matter
                     // what at some point for not being in the active area.
                     hl.deinit(alloc);
@@ -804,6 +805,9 @@ pub const ScreenSearch = struct {
     }
 
     pub const Select = enum {
+        /// Select the newest result even if another result was selected.
+        latest,
+
         /// Next selection, in reverse order (newest to oldest),
         /// non-wrapping.
         next,
@@ -829,6 +833,11 @@ pub const ScreenSearch = struct {
         self.pruneHistory();
 
         return switch (to) {
+            .latest => {
+                if (self.selected) |*m| m.deinit(self.screen);
+                self.selected = null;
+                return self.selectNext();
+            },
             .next => try self.selectNext(),
             .prev => try self.selectPrev(),
         };
