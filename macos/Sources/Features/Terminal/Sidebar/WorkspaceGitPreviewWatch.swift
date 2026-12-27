@@ -50,6 +50,12 @@ final class WorkspaceGitPreviewWatch {
         guard FSEventStreamStart(stream) else { return nil }
     }
 
+    /// Include buffered Git writes in the starting point of the next scan.
+    func flush() -> FSEventStreamEventId {
+        guard let stream else { return 0 }
+        return FSEventStreamFlushAsync(stream)
+    }
+
     deinit {
         guard let stream else { return }
         FSEventStreamStop(stream)

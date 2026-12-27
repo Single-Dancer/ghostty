@@ -42,7 +42,7 @@ struct WorkspaceGitPreviewView: View {
             )
             HStack(spacing: 0) {
                 if layout.filesWidth > 0 {
-                    files(compact: layout.compact)
+                    files(layout)
                         .frame(width: layout.filesWidth)
                         .background {
                             if sidebar.usesGlass && !layout.compact {
@@ -70,7 +70,25 @@ struct WorkspaceGitPreviewView: View {
                 if compact && !review.showDetail { review.showFileList() }
             }
         }
+        .alert("Git operation failed", isPresented: Binding(
+            get: { review.operationError != nil },
+            set: { if !$0 { review.operationError = nil } }
+        )) {
+            Button("Close", role: .cancel) {}
+        } message: {
+            Text(verbatim: review.operationError?.localizedDescription ?? "")
+        }
         .interfaceLanguage()
+        .onAppear {
+            // AppKit picks the first text field while installing the window.
+            // Set the initial focus once, without overriding later clicks in the draft.
+            guard review.focus == .files else { return }
+            DispatchQueue.main.async {
+                guard sidebar.gitPreview === review,
+                      sidebar.current.window?.terminalController?.terminalViewContainer?.focusedGitPreviewHost != nil else { return }
+                focused = .files
+            }
+        }
         .onChange(of: review.focus) { focus in
             if focus == .code {
                 // Give AppKit one turn to release the dismissed field editor.
@@ -81,7 +99,13 @@ struct WorkspaceGitPreviewView: View {
                 focused = focus
             }
         }
-        .onChange(of: focused) { value in if let value { review.focus = value } }
+        .onChange(of: focused) { value in
+            if let value {
+                review.focus = value
+            } else if review.focus == .commit {
+                review.focus = .files
+            }
+        }
         .onChange(of: review.search != nil) { active in
             if active { focused = .search }
         }
@@ -91,42 +115,54 @@ struct WorkspaceGitPreviewView: View {
         Button {
             sidebar.current.window?.terminalController?.closeGitPreview()
         } label: {
-            Label("Back to Terminal", systemImage: "chevron.backward").fontWeight(.medium)
+            Image(systemName: "chevron.backward").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .help("Back to Terminal (Esc)")
+        .accessibilityLabel("Back to Terminal").help("Back to Terminal (Esc)")
     }
 
     private var refresh: some View {
         Button { review.refresh() } label: {
-            Image(systemName: "arrow.clockwise").frame(width: 24, height: 26).contentShape(Rectangle())
+            Image(systemName: "arrow.clockwise").frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .accessibilityLabel("Refresh Changes").help("Refresh Changes (⌘R)")
-        .disabled(review.loading)
+        .disabled(review.loading || review.busy)
     }
 
-    private func files(compact: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack {
+    private func files(_ layout: WorkspaceGitPreviewLayout) -> some View {
+        let compact = layout.compact
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
                 back
+                Text("Git Changes").font(.headline)
                 Spacer()
-                if compact { Text("Git Changes").bold(); Spacer() }
                 refresh
+                GitRepositoryMenu(review: review)
             }
-            .padding(.horizontal, 14).frame(height: 39)
-            if compact { WorkspaceGitPreviewTitle(review: review, width: 310).padding(.bottom, 10) }
+            .padding(.horizontal, 8).frame(height: 44)
+            if compact {
+                WorkspaceGitPreviewTitle(review: review, width: layout.filesWidth - 24)
+                    .padding(.bottom, 10)
+            }
+            if review.showsCommitPanel {
+                GitCommitPanel(review: review, focused: $focused)
+                Divider().padding(.bottom, 10)
+            }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter files", text: $review.filter)
+                TextField("Filter files", text: $review.filter, prompt: Text("Filter files").foregroundColor(.secondary))
                     .textFieldStyle(.plain).focused($focused, equals: .files)
                 if !review.filter.isEmpty {
-                    Button { review.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { review.filter = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 20, height: 24) }
                         .accessibilityLabel("Clear Filter")
                 }
             }
             .padding(.horizontal, 8).frame(height: 28)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
-            .padding(.horizontal, 10).padding(.bottom, 8)
-            if compact { refreshNotice }
+            .padding(.horizontal, 10).padding(.bottom, 5)
+            if compact {
+                GitOperationNotice(review: review)
+                refreshNotice
+            }
             if compact && (review.loading || review.failure != nil || review.snapshot?.files.isEmpty == true) {
                 status
             } else {
@@ -135,9 +171,15 @@ struct WorkspaceGitPreviewView: View {
             if compact {
                 Divider()
                 HStack {
-                    Text("↩  View Changes")
-                    Spacer()
-                    Text("Esc  Back to Terminal")
+                    if review.focus == .commit {
+                        Text("⌘↩  Commit")
+                        Spacer()
+                        Text("Esc  Files")
+                    } else {
+                        Text("↩  View Changes")
+                        Spacer()
+                        Text("Esc  Back to Terminal")
+                    }
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 14).frame(height: 29)
@@ -172,22 +214,17 @@ struct WorkspaceGitPreviewView: View {
 
     private func content(_ layout: WorkspaceGitPreviewLayout) -> some View {
         VStack(spacing: 0) {
-            if layout.filesWidth == 0 {
-                HStack(spacing: 10) {
-                    Button {
-                        review.showFileList()
-                    } label: {
-                        Label("Files", systemImage: "chevron.backward")
+            if layout.filesWidth == 0 && (review.selected == nil || review.loading || review.failure != nil) {
+                HStack {
+                    Button { review.showFileList() } label: {
+                        Label("Files", systemImage: "chevron.backward").frame(minHeight: 28)
                     }
                     Spacer()
-                    refresh
-                    Button { sidebar.current.window?.terminalController?.closeGitPreview() } label: {
-                        Image(systemName: "xmark").frame(width: 23, height: 24)
-                    }.accessibilityLabel("Back to Terminal")
                 }
-                .padding(.horizontal, 12).frame(height: 34)
+                .padding(.horizontal, 12).frame(height: 44)
                 Divider()
             }
+            GitOperationNotice(review: review)
             refreshNotice
             if review.loading || review.failure != nil || review.snapshot?.files.isEmpty == true {
                 status
@@ -206,17 +243,41 @@ struct WorkspaceGitPreviewView: View {
                 GitPreviewMessage(icon: "doc.text.magnifyingglass", title: localized("Select a file to view changes"))
             }
             Divider()
-            HStack(spacing: 16) {
-                if layout.contentWidth >= 440 {
-                    Text(review.focus == .files ? localized("↑ ↓  Switch File") : localized("Tab  Switch Focus"))
+            HStack(spacing: layout.narrowDetail ? 2 : 6) {
+                if review.canFind, case .diff(let diff) = review.detail {
+                    WorkspaceGitHunkControls(navigation: review.navigation, count: diff.hunkCount,
+                                             action: review.hunkAction,
+                                             filtered: review.selected?.supportsHunks == true && !review.canApplyHunks)
                 }
-                Text("⌘R  Refresh")
-                Spacer()
+                Spacer(minLength: 0)
+                if layout.filesWidth == 0 {
+                    refresh
+                    Button { sidebar.current.window?.terminalController?.closeGitPreview() } label: {
+                        Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Back to Terminal").help("Back to Terminal (Esc)")
+                } else {
+                    shortcuts(width: layout.contentWidth)
+                }
+            }
+            .padding(.horizontal, layout.narrowDetail ? 6 : 10).frame(height: 36)
+        }
+    }
+
+    private func shortcuts(width: CGFloat) -> some View {
+        HStack(spacing: 16) {
+            if review.focus == .commit {
+                Text("⌘↩  Commit")
+                Text("Esc  Files")
+            } else {
+                if width >= 610 {
+                    Text(review.focus == .files ? localized("↑ ↓  Switch File") : localized("Tab  Switch Focus"))
+                    Text("⌘R  Refresh")
+                }
                 Text("Esc  Back to Terminal")
             }
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).frame(height: 29)
         }
+        .font(.caption).foregroundStyle(.secondary)
     }
 }
 
@@ -224,6 +285,7 @@ struct WorkspaceGitPreviewLayout {
     let compact: Bool
     let filesWidth: CGFloat
     let contentWidth: CGFloat
+    var narrowDetail: Bool { contentWidth < 390 }
 
     init(width: CGFloat, detail: Bool, hideFiles: Bool) {
         compact = width < 680

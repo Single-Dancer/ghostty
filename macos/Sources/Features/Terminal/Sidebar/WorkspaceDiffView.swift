@@ -4,8 +4,17 @@ import SwiftUI
 @MainActor
 final class WorkspaceDiffNavigation: ObservableObject {
     @Published private(set) var matchCount = 0
-    private weak var document: WorkspaceDiffDocument?
+    private weak var document: WorkspaceDiffDocument? {
+        willSet {
+            // SwiftUI can replace a selected document in either order during a view update.
+            if document?.hunk != nil {
+                Task { [weak self] in self?.objectWillChange.send() }
+            }
+        }
+    }
     private var query = ""
+
+    var selectedHunk: Int? { document?.hunk }
 
     func jump(_ direction: Int) {
         document?.jump(direction)
@@ -22,8 +31,12 @@ final class WorkspaceDiffNavigation: ObservableObject {
         document?.find(query, direction: direction)
     }
 
-    fileprivate func attach(_ document: WorkspaceDiffDocument) {
+    func attach(_ document: WorkspaceDiffDocument) {
         self.document = document
+        document.hunkChanged = { [weak self, weak document] in
+            guard let self, let document, self.document === document else { return }
+            self.objectWillChange.send()
+        }
         document.reportMatches = { [weak self, weak document] count in
             guard let self, let document, self.document === document else { return }
             self.matchCount = count
@@ -31,7 +44,7 @@ final class WorkspaceDiffNavigation: ObservableObject {
         if !query.isEmpty { document.find(query, direction: 0) }
     }
 
-    fileprivate func detach(_ previous: WorkspaceDiffDocument) {
+    func detach(_ previous: WorkspaceDiffDocument) {
         guard previous === document else { return }
         document = nil
         Task { [weak self] in
@@ -48,7 +61,13 @@ struct WorkspaceDiffView: NSViewRepresentable {
     let split: Bool
     let filename: String
     let navigation: WorkspaceDiffNavigation
+    struct HunkAction {
+        let title: String
+        let perform: (Int) -> Void
+    }
+
     var wantsFocus: () -> Bool = { false }
+    var hunkAction: HunkAction?
     @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> WorkspaceDiffNavigation { navigation }
@@ -71,6 +90,7 @@ struct WorkspaceDiffView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let document = scroll.documentView as? WorkspaceDiffDocument else { return }
+        document.hunkAction = hunkAction
         document.update(split: split, dark: colorScheme == .dark)
     }
 
@@ -147,7 +167,13 @@ final class WorkspaceDiffDocument: NSView {
     private var matchIndex = 0
     private(set) var search: WorkspaceDiffSearch?
     private(set) var hit: WorkspaceDiffSearch.Hit?
-    private(set) var hunk: Int?
+    private(set) var hunk: Int? {
+        didSet {
+            if oldValue != hunk { hunkChanged?() }
+        }
+    }
+    var hunkChanged: (() -> Void)?
+    var hunkAction: WorkspaceDiffView.HunkAction?
     var reportMatches: ((Int) -> Void)?
     var wantsFocus: (() -> Bool)?
     var selection: WorkspaceDiffSelection?
@@ -273,6 +299,15 @@ final class WorkspaceDiffDocument: NSView {
         if let scroll = enclosingScrollView {
             resize(to: scroll.contentSize)
             (scroll as? WorkspaceDiffScrollView)?.markers.needsDisplay = true
+        }
+        needsDisplay = true
+    }
+
+    func selectHunk(at row: Int) {
+        if plan.rows.indices.contains(row), case .code(let change) = plan.rows[row].content {
+            hunk = change.hunk
+        } else {
+            hunk = nil
         }
         needsDisplay = true
     }

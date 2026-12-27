@@ -10,7 +10,7 @@ final class WorkspaceGitPreview: ObservableObject {
         case loading, diff(WorkspaceDiff), image(Data?, Data?), binary(Int, Int), large(Int, Int), indexChanged, failed(Error)
     }
 
-    enum Focus { case files, search, code }
+    enum Focus { case files, search, code, commit }
 
     let source: UUID
     let directory: URL
@@ -23,6 +23,7 @@ final class WorkspaceGitPreview: ObservableObject {
     @Published private(set) var watchFailed = false
     @Published private(set) var selected: GitChangeFile?
     @Published private(set) var detail: Detail = .loading
+    private(set) var canApplyHunks = false
     @Published private(set) var revision = 0
     @Published var showDetail = false
     @Published var hideFiles = false
@@ -65,12 +66,17 @@ final class WorkspaceGitPreview: ObservableObject {
     @Published var granularity = WorkspaceDiffGranularity.word { didSet { compare() } }
 
     static let order: [GitChangeGroup] = [.conflict, .unstaged, .staged, .untracked]
-    private var identity: WorkspaceCheckoutIdentity?
+    @Published var commitMessage = ""
+    @Published var operationError: Error?
+    @Published var result: String.LocalizationValue?
+    @Published var busy = false
+    private(set) var stopped = false
+    private(set) var identity: WorkspaceCheckoutIdentity?
     private var root: URL?
     private var scan: Task<Void, Never>?
     private var read: Task<Void, Never>?
     private var watch: WorkspaceGitPreviewWatch?
-    private var text: (old: String, new: String)?
+    private(set) var text: (old: String, new: String)?
 
     init(source: UUID, directory: URL, root: URL? = nil) {
         self.source = source
@@ -79,13 +85,17 @@ final class WorkspaceGitPreview: ObservableObject {
     }
 
     func stop() {
+        stopped = true
         scan?.cancel()
         read?.cancel()
         watch = nil
     }
 
     func refresh() {
+        guard !busy else { return }
+        let flushed = watch?.flush() ?? 0
         stop()
+        stopped = false
         loading = true
         stale = false
         watchFailed = false
@@ -96,7 +106,7 @@ final class WorkspaceGitPreview: ObservableObject {
         scan = Task { [weak self, identity] in
             do {
                 // The actual checkout paths are only known after status returns.
-                let since = FSEventsGetCurrentEventId()
+                let since = max(flushed, FSEventsGetCurrentEventId())
                 let (snapshot, checked) = try await Self.inspect(location, expected: identity)
                 guard !Task.isCancelled, let self else { return }
                 if let root, snapshot.root.path != root.path { throw WorkspaceGitError.invalidWorktree }
@@ -142,7 +152,8 @@ final class WorkspaceGitPreview: ObservableObject {
         if !reload, kept != nil { return }
         // An untracked file may contain private material. Read its bytes only
         // after an explicit selection, never just because the list was opened.
-        let next = kept ?? Self.order.lazy.filter { $0 != .untracked }
+        let moved = matches.first { $0.group != .untracked && $0.path == selected?.path }
+        let next = kept ?? moved ?? Self.order.lazy.filter { $0 != .untracked }
             .compactMap { self.groups[$0]?.first }.first
         if let next {
             select(next)
@@ -151,6 +162,7 @@ final class WorkspaceGitPreview: ObservableObject {
             search = nil
             text = nil
             selected = nil
+            canApplyHunks = false
             detail = .loading
             showDetail = false
             hideFiles = false
@@ -172,6 +184,7 @@ final class WorkspaceGitPreview: ObservableObject {
         search = nil
         selected = file
         text = nil
+        canApplyHunks = false
         detail = .loading
         read = Task { [weak self] in
             do {
@@ -179,6 +192,9 @@ final class WorkspaceGitPreview: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 switch value {
                 case .text(let old, let new):
+                    let allowed = try await file.canApplyHunks(in: snapshot)
+                    guard !Task.isCancelled else { return }
+                    canApplyHunks = allowed
                     text = (old, new)
                     compare()
                 case .image(let old, let new): detail = .image(old, new)

@@ -31,6 +31,8 @@ struct GitChangeFile: Identifiable, Hashable, Sendable {
 struct GitChangeSnapshot: Sendable {
     let root: URL
     let branch: String
+    let head: String
+    let upstream: String?
     let files: [GitChangeFile]
     var settings: [(String, String)] = []
 }
@@ -84,8 +86,8 @@ enum WorkspaceGitChanges {
         }
     }
 
-    private static func status(
-        in root: URL, settings: [(String, String)], path: String? = nil
+    static func status(
+        in root: URL, settings: [(String, String)], path: String? = nil, index: URL? = nil
     ) async throws -> GitChangeSnapshot {
         let overrides = try await settings + disabledFilters(in: root)
         let paths = path.map { ["--", $0] } ?? []
@@ -94,7 +96,7 @@ enum WorkspaceGitChanges {
                                   "-c", "status.verbose=false", "status", "--porcelain=v2", "-z", "--branch",
                                   "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty",
                                   path == nil ? "--renames" : "--no-renames"] + paths,
-            maxBytes: 4 * 1_024 * 1_024, overrides: overrides
+            maxBytes: 4 * 1_024 * 1_024, overrides: overrides, index: index
         )
         var snapshot = try parse(data, in: root)
         snapshot.settings = settings
@@ -126,10 +128,13 @@ enum WorkspaceGitChanges {
         var files: [GitChangeFile] = []
         var head = ""
         var branch = ""
+        var upstream: String?
         while let record = entries.next() {
             try Task.checkCancellation()
             if record.hasPrefix("# branch.head ") {
                 branch = String(record.dropFirst("# branch.head ".count))
+            } else if record.hasPrefix("# branch.upstream ") {
+                upstream = String(record.dropFirst("# branch.upstream ".count))
             } else if record.hasPrefix("# branch.oid ") {
                 head = String(record.dropFirst("# branch.oid ".count))
             } else if record.first == "?" {
@@ -142,7 +147,7 @@ enum WorkspaceGitChanges {
         }
         guard !branch.isEmpty, !head.isEmpty else { throw invalidOutput }
         if branch == "(detached)" { branch = "HEAD · \(head.prefix(7))" }
-        return GitChangeSnapshot(root: root, branch: branch, files: files)
+        return GitChangeSnapshot(root: root, branch: branch, head: head, upstream: upstream, files: files)
     }
 
     private static func append(_ record: Substring, original: String?, to files: inout [GitChangeFile]) throws {

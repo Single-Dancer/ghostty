@@ -59,6 +59,26 @@ struct WorkspaceGitPreviewTests {
         try await wait { review.stale }
     }
 
+    @Test func filteredFileKeepsPreviewWithoutOfferingHunkStaging() async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        try repo.write("a filter=canonical\n", ".gitattributes")
+        for path in ["a", "b"] { try repo.write("old\n", path) }
+        try repo.git("add", ".")
+        try repo.git("commit", "-m", "base")
+        for path in ["a", "b"] { try repo.write("new\n", path) }
+        let review = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.canFind }
+        #expect(review.selected?.path == "a")
+        #expect(review.hunkAction == nil)
+        review.move(1)
+        try await wait { review.canFind }
+        #expect(review.selected?.path == "b")
+        #expect(review.hunkAction != nil)
+    }
+
     @Test func openingAnotherFileNeverCombinesAnOldIndexWithNewWork() async throws {
         let fixture = try Repository()
         defer { fixture.cleanUp() }
@@ -265,6 +285,61 @@ struct WorkspaceGitPreviewTests {
         #expect(english.hasPrefix("Only regular files"))
         #expect(chinese != english)
         #expect(review.selected?.id == file.id)
+    }
+
+    @Test func hunkControlsOnlyApplyToTheDisplayedRevision() async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        try repo.write("a\nb\nc\n", "file")
+        try repo.git("add", ".")
+        try repo.write("A\nb\nC\n", "file")
+        let review = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.canFind }
+        let original = try #require(review.hunkAction)
+        let revision = review.revision
+        review.ignoringWhitespace = true
+        try await wait { review.canFind }
+        #expect(review.hunkAction == nil)
+        review.ignoringWhitespace = false
+        try await wait { review.canFind && review.revision > revision }
+        original.perform(0)
+        #expect(!review.busy)
+
+        let current = try #require(review.hunkAction)
+        current.perform(1)
+        #expect(review.busy && review.hunkAction == nil)
+        try await wait { !review.busy && review.canFind }
+        #expect(review.operationError == nil)
+        try await WorkspaceGitChangesTests().check(try #require(review.snapshot), .unstaged, "file", "a\nb\nC\n", "A\nb\nC\n")
+    }
+
+    @Test func staleWorkingEditsAndFailedCommitsKeepTheDraft() async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        try repo.write("staged", "file")
+        try repo.git("add", ".")
+        try repo.write("first", "file")
+        let review = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { review.stop() }
+        review.refresh()
+        try await wait { review.canFind }
+        review.commitMessage = "draft"
+        let selected = try #require(review.selected)
+        try repo.write("second", "file")
+        review.perform(.index([selected]))
+        #expect(review.busy && !review.canCommit)
+        try await wait { !review.busy && review.canFind }
+        #expect(review.operationError is GitChangeReadError)
+        #expect(review.commitMessage == "draft")
+        try await WorkspaceGitChangesTests().check(try #require(review.snapshot), .unstaged, "file", "staged", "second")
+        try repo.git("add", ".")
+        review.commit()
+        try await wait { !review.busy && !review.loading }
+        #expect(review.operationError is GitChangeReadError)
+        #expect(review.commitMessage == "draft")
+        #expect(review.snapshot?.head == "(initial)")
     }
 
     private func wait(until ready: () -> Bool) async throws {

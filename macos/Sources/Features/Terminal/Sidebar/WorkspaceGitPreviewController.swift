@@ -35,6 +35,11 @@ extension TerminalController {
     func handlePreviewShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let review = sidebar.gitPreview, terminalViewContainer?.focusedGitPreviewHost != nil,
               event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return false }
+        if event.keyCode == Ghostty.Input.Key.enter.keyCode, review.focus == .commit {
+            guard (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+            if !event.isARepeat { review.commit() }
+            return true
+        }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "f":
             if review.canFind {
@@ -53,6 +58,17 @@ extension TerminalController {
         guard event.type == .keyDown, let review = sidebar.gitPreview, terminalViewContainer?.focusedGitPreviewHost != nil,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if review.focus == .commit {
+            // AppKit normally submits a field on Return and selects the draft.
+            // Reserve submission for Command-Return so the body stays editable.
+            if event.keyCode == Ghostty.Input.Key.enter.keyCode, let editor = window?.firstResponder as? NSTextView {
+                editor.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            guard event.keyCode == Ghostty.Input.Key.escape.keyCode || event.keyCode == Ghostty.Input.Key.tab.keyCode else { return false }
+            review.showFileList()
+            return true
+        }
         let reading = window?.firstResponder is WorkspaceDiffDocument
         switch event.keyCode {
         case Ghostty.Input.Key.escape.keyCode:
@@ -65,7 +81,10 @@ extension TerminalController {
                 closeGitPreview()
             }
         case Ghostty.Input.Key.tab.keyCode:
-            if reading || !review.canFind {
+            if event.modifierFlags.contains(.shift), !reading, review.focus == .files, review.showsCommitPanel, !review.busy {
+                review.showFileList()
+                review.focus = .commit
+            } else if reading || !review.canFind {
                 review.showFileList()
             } else {
                 review.showDetail = true

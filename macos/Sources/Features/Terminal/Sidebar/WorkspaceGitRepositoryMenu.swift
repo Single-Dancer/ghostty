@@ -1,0 +1,203 @@
+import SwiftUI
+
+struct GitRepositoryMenu: View {
+    @ObservedObject var review: WorkspaceGitPreview
+    @State private var page: GitReferenceSheet.Page?
+    @State private var request: GitConfirmation?
+    @State private var preparingPush = false
+
+    var body: some View {
+        Menu {
+            Button { page = .history } label: { Label("Commit History", systemImage: "clock") }
+            Button { page = .branches } label: { Label("Branches & Worktrees", systemImage: "arrow.triangle.branch") }
+            Divider()
+            if let snapshot = review.snapshot, let upstream = snapshot.upstream {
+                Button {
+                    request = .init(title: localized("Pull"), message: localized("Fast-forward \(snapshot.branch) from \(upstream)?"), action: .pull)
+                } label: { Label("Pull", systemImage: "arrow.down") }
+                Button {
+                    preparingPush = true
+                } label: { Label("Push", systemImage: "arrow.up") }
+            } else {
+                Text("No remote upstream")
+            }
+        } label: {
+            Group {
+                if preparingPush {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }.frame(width: 28, height: 28)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Git Operations").help("Git Operations")
+        .disabled(review.operations == nil || preparingPush)
+        .task(id: preparingPush) {
+            guard preparingPush else { return }
+            defer { preparingPush = false }
+            guard let operations = review.operations else { return }
+            do {
+                let target = try await operations.pushTarget()
+                guard !Task.isCancelled, review.operations != nil else { return }
+                request = .init(title: localized("Push"), message: target.confirmationMessage, action: .push(target))
+            } catch {
+                if !Task.isCancelled { review.operationError = error }
+            }
+        }
+        .alert(item: $request) { $0.alert(for: review) }
+        .sheet(item: $page) { selected in
+            if let operations = review.operations {
+                GitReferenceSheet(review: review, operations: operations, page: selected)
+            }
+        }
+    }
+}
+
+private struct GitConfirmation: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let action: WorkspaceGitOperations.Action
+
+    @MainActor func alert(for review: WorkspaceGitPreview, dismiss: (() -> Void)? = nil) -> Alert {
+        let run = {
+            dismiss?()
+            review.perform(action)
+        }
+        let button: Alert.Button
+        if case .remove = action {
+            button = .destructive(Text(title), action: run)
+        } else {
+            button = .default(Text(title), action: run)
+        }
+        return Alert(title: Text(title), message: Text(message), primaryButton: button, secondaryButton: .cancel())
+    }
+}
+
+struct GitReferenceSheet: View {
+    enum Page: String, Identifiable {
+        case history, branches
+        var id: String { rawValue }
+    }
+
+    @ObservedObject private var language = InterfaceLanguageStore.shared
+    @ObservedObject var review: WorkspaceGitPreview
+    let operations: WorkspaceGitOperations
+    @State var page: Page
+    @Environment(\.dismiss) private var dismiss
+    @State private var entries: [GitHistoryEntry] = []
+    @State private var branches: [GitLocalBranch] = []
+    @State private var loading = true
+    @State private var error: Error?
+    @State private var request: GitConfirmation?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Git Operations", selection: $page) {
+                Text("Commit History").tag(Page.history)
+                Text("Branches & Worktrees").tag(Page.branches)
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(14)
+            Divider()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack {
+                Label(operations.snapshot.branch, systemImage: "arrow.triangle.branch")
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(14)
+        }
+        .frame(width: min(520, max(310, (NSScreen.main?.visibleFrame.width ?? 550) - 48)), height: 420)
+        .interfaceLanguage()
+        .task(id: page) { await load() }
+        .alert(item: $request) { $0.alert(for: review) { dismiss() } }
+    }
+
+    @ViewBuilder private var content: some View {
+        if loading {
+            ProgressView().controlSize(.small)
+        } else if let error {
+            VStack {
+                Text(verbatim: error.localizedDescription)
+                Button("Retry") { Task { await load() } }
+            }.padding()
+        } else if page == .history && entries.isEmpty {
+            Text("No commits yet").foregroundStyle(.secondary)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if page == .history {
+                        ForEach(entries) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: entry.subject).fontWeight(.medium).lineLimit(2).help(entry.subject)
+                                HStack {
+                                    Text(verbatim: String(entry.id.prefix(8))).monospaced()
+                                    Text(verbatim: entry.author).lineLimit(1)
+                                    Spacer()
+                                    Text(verbatim: entry.date)
+                                }.font(.caption).foregroundStyle(.secondary)
+                            }
+                            .textSelection(.enabled)
+                            .padding(.vertical, 10)
+                            Divider()
+                        }
+                    } else {
+                        ForEach(branches) { branch in
+                            branchRow(branch).padding(.vertical, 10)
+                            Divider()
+                        }
+                    }
+                }.padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func branchRow(_ branch: GitLocalBranch) -> some View {
+        let current = branch.id == operations.snapshot.branch
+        return HStack {
+            Image(systemName: current ? "checkmark" : "arrow.triangle.branch")
+                .foregroundStyle(current ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: branch.id).fontWeight(.medium).truncationMode(.middle)
+                HStack {
+                    Text(verbatim: String(branch.commit.prefix(8))).monospaced()
+                    if !branch.checkout.isEmpty {
+                        Text(verbatim: branch.checkout).truncationMode(.head).help(branch.checkout)
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }.lineLimit(1)
+            Spacer()
+            if !current {
+                Menu {
+                    Button("Merge into Current Branch…") {
+                        request = .init(title: localized("Merge"), message: localized("Fast-forward \(operations.snapshot.branch) to \(branch.id)?"), action: .merge(branch))
+                    }
+                    if !branch.checkout.isEmpty && branch.checkout != operations.identity.commonDirectory.deletingLastPathComponent().path {
+                        Button("Remove Worktree…", role: .destructive) {
+                            request = .init(title: localized("Remove Worktree"), message: localized("Remove the directory \(branch.checkout)? The branch \(branch.id) will be kept."), action: .remove(branch))
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Branch Actions")
+            }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        do {
+            switch page {
+            case .history: entries = try await operations.history()
+            case .branches: branches = try await operations.branches()
+            }
+        } catch {
+            if !Task.isCancelled { self.error = error }
+        }
+        if !Task.isCancelled { loading = false }
+    }
+}

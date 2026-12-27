@@ -71,6 +71,7 @@ extension WorkspaceDiffDocument {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         let index = row(at: point.y)
+        selectHunk(at: index)
         guard plan.rows.indices.contains(index) else { return }
         if case .fold(let range, _) = plan.rows[index].content {
             toggle(range)
@@ -130,11 +131,23 @@ extension WorkspaceDiffDocument {
     override func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
         let menu = NSMenu()
+        let index = row(at: convert(event.locationInWindow, from: nil).y)
+        if let hunkAction, plan.rows.indices.contains(index),
+           case .code(let change) = plan.rows[index].content, let hunk = change.hunk {
+            let item = menu.addItem(withTitle: hunkAction.title, action: #selector(changeHunk(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = hunk
+            menu.addItem(.separator())
+        }
         if let selection, selection.anchor != selection.cursor {
             menu.addItem(withTitle: localized("Copy"), action: #selector(copy(_:)), keyEquivalent: "c")
         }
         menu.addItem(withTitle: localized("Select All"), action: #selector(selectAll(_:)), keyEquivalent: "a")
         return menu
+    }
+
+    @objc private func changeHunk(_ item: NSMenuItem) {
+        hunkAction?.perform(item.tag)
     }
 
     override func accessibilitySelectedText() -> String? {

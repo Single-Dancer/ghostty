@@ -56,6 +56,31 @@ struct WorkspaceGitProcessTests {
         #expect(!slow.isRunning)
     }
 
+    @Test func timedOutWriteStopsHookAndReturnsEvenWhenAChildKeepsStderrOpen() async throws {
+        let runner = WorkspaceGitRunner(limit: 1, timeout: .milliseconds(350))
+        let slow = command("/bin/sh", "-c", "(trap '' TERM; exec /bin/sleep 6) & wait")
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            try await runner.write(slow)
+            Issue.record("Write should have timed out")
+        } catch WorkspaceGitError.gitMessage(let message) {
+            let text = String(localized: message, bundle: InterfaceLanguage.english.bundle)
+            #expect(text == "Git operation timed out. Check the repository before retrying.")
+        }
+        #expect(clock.now - start < .seconds(4))
+        #expect(!slow.isRunning)
+        try await runner.write(command("/usr/bin/true"))
+    }
+
+    @Test func completedWriteDoesNotWaitForDetachedHookDiagnostics() async throws {
+        let runner = WorkspaceGitRunner(limit: 1, timeout: .milliseconds(350))
+        let clock = ContinuousClock()
+        let start = clock.now
+        try await runner.write(command("/bin/sh", "-c", "/bin/sleep 3 & exit 0"))
+        #expect(clock.now - start < .seconds(2))
+    }
+
     @Test func rawGitDiagnosticsRemainVerbatimEvenWhenTheyMatchTranslationKeys() async throws {
         let runner = WorkspaceGitRunner(limit: 1, timeout: .seconds(5))
         let diagnostic = "Timed out reading Git information."

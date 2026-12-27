@@ -207,6 +207,61 @@ struct WorkspaceGitPreviewInputTests {
         #expect(preview.showDetail && preview.focus == .code)
     }
 
+    @Test func tabMovesBetweenFilterAndCommitDraftWithoutSubmitting() async throws {
+        let repo = try WorkspaceGitChangesTests.Repository()
+        defer { repo.cleanUp() }
+        try repo.write("one", "one")
+        try repo.git("add", ".")
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let preview = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { preview.stop() }
+        controller.sidebar.gitPreview = preview
+        controller.terminalViewContainer?.showGitPreview(KeyReceiver())
+        let backTab = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{19}", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: 48
+        ))
+        #expect(controller.handlePreviewKey(backTab))
+        #expect(preview.focus == .files)
+        preview.refresh()
+        for _ in 0..<200 where preview.loading { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(preview.showsCommitPanel)
+        #expect(controller.handlePreviewKey(backTab))
+        #expect(preview.focus == .commit)
+        preview.commitMessage = "draft"
+        let tab = try key(48, "\t", in: window)
+        #expect(controller.handlePreviewKey(tab))
+        #expect(preview.focus == .files && preview.commitMessage == "draft" && !preview.busy)
+    }
+
+    @Test func commitFieldKeepsEditingKeysAndEscapeReturnsToFiles() throws {
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let preview = WorkspaceGitPreview(source: UUID(), directory: FileManager.default.temporaryDirectory)
+        controller.sidebar.gitPreview = preview
+        let host = KeyReceiver()
+        controller.terminalViewContainer?.showGitPreview(host)
+        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 180, height: 60))
+        field.stringValue = "draft"
+        host.addSubview(field)
+        try #require(window.makeFirstResponder(field))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+        preview.focus = .commit
+        preview.commitMessage = "draft"
+        let enter = try key(36, "\r", in: window)
+        let down = try key(125, "\u{f701}", in: window)
+        let escape = try key(53, "\u{1b}", in: window)
+        #expect(controller.handlePreviewKey(enter))
+        #expect(editor.string == "draft\n")
+        #expect(!controller.handlePreviewKey(down))
+        #expect(controller.handlePreviewKey(escape))
+        #expect(preview.focus == .files && preview.commitMessage == "draft")
+        #expect(controller.sidebar.gitPreview === preview)
+    }
+
     private final class KeyReceiver: NSView {
         override var acceptsFirstResponder: Bool { true }
         var received: [NSEvent.EventType] = []

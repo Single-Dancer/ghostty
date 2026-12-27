@@ -421,6 +421,43 @@ struct WorkspaceDiffViewTests {
     }
 
     @MainActor
+    @Test func hunkSelectionFollowsChangedRowsAndStaysWithTheDocument() throws {
+        let content = try diff("a\nb\nc\n", "A\nb\nC\n")
+        let document = WorkspaceDiffDocument(diff: content, split: true, filename: "file", dark: false)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 360))
+        scroll.documentView = document
+        document.resize(to: scroll.contentSize)
+        let navigation = WorkspaceDiffNavigation()
+        navigation.attach(document)
+        #expect(navigation.selectedHunk == nil)
+
+        document.selectHunk(at: 1)
+        #expect(navigation.selectedHunk == nil)
+        document.selectHunk(at: 2)
+        #expect(navigation.selectedHunk == 1)
+        navigation.jump(1)
+        #expect(navigation.selectedHunk == 0)
+        document.update(split: false, dark: true)
+        #expect(navigation.selectedHunk == 0)
+        document.selectHunk(at: 0) // Unified header.
+        #expect(navigation.selectedHunk == nil)
+        navigation.jump(-1)
+        #expect(navigation.selectedHunk == 1)
+
+        let next = WorkspaceDiffDocument(diff: content, split: true, filename: "other", dark: false)
+        scroll.documentView = next
+        next.resize(to: scroll.contentSize)
+        navigation.attach(next)
+        navigation.detach(document)
+        #expect(navigation.selectedHunk == nil)
+        navigation.jump(1)
+        document.selectHunk(at: 1)
+        #expect(navigation.selectedHunk == 0)
+        navigation.detach(next)
+        #expect(navigation.selectedHunk == nil)
+    }
+
+    @MainActor
     @Test func keyboardScrollingStaysWithinTheDocument() throws {
         _ = NSApplication.shared
         let content = try diff("", String(repeating: "new line\n", count: 100))
