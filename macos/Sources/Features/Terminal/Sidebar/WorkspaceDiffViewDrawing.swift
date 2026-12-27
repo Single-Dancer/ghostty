@@ -118,6 +118,14 @@ extension WorkspaceDiffDocument {
             let minus = column == .old || row.kind == .deleted
             label(minus ? "−" : "+", at: rect.minX + gutter - 20, in: rect, color: color, font: style.font)
         }
+        if commentAction != nil, let selection, selection.column == column, selection.selectedRows.contains(index) {
+            NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+            NSRect(x: rect.minX, y: rect.minY, width: min(gutter, rect.width), height: rect.height).fill()
+        }
+        if commentMarkers.contains(row, in: column) {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.minX + 5, y: rect.midY - 2.5, width: 5, height: 5)).fill()
+        }
         if column != .new, let old = row.old { drawNumber(old.number, in: rect, offset: 0) }
         if column != .old, let new = row.new {
             drawNumber(new.number, in: rect, offset: plan.split ? 0 : style.numberWidth)

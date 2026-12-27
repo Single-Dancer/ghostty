@@ -189,6 +189,7 @@ private struct WorkspaceResultRow: View {
         if !review.untracked.isEmpty {
             Text("\(review.untracked.count) untracked files, excluded from line counts").font(.caption)
         }
+        WorkspaceReviewNotesResultButton(agent: agent, review: review, notes: .forAgent(agent), open: open)
         if !review.commits.isEmpty {
             DisclosureGroup(isExpanded: $expanded) {
                 ForEach(review.commits) { entry in

@@ -31,6 +31,7 @@ struct WorkspaceReviewBase: Sendable {
 struct WorkspaceReviewRequest {
     let base: WorkspaceReviewBase
     let comparison: GitRevisionComparison?
+    var showComments = false
 }
 
 struct WorkspaceChangeCount: Equatable, Sendable {

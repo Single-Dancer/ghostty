@@ -23,6 +23,9 @@ struct WorkspaceGitDetailToolbar: View {
                 }
                 .labelsHidden().pickerStyle(.segmented).frame(width: 128)
             }
+            if review.commentAction != nil {
+                WorkspaceDiffCommentButton(navigation: review.navigation)
+            }
             comparisonOptions
             if file.group == .committed {
                 GitReviewedButton(review: review, file: file)

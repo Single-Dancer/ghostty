@@ -92,6 +92,14 @@ final class WorkspaceAgentSession: ObservableObject {
     private var lastGroup: pid_t?
     private var wrapperFailure: Bool?
 
+    // An idle badge alone may outlive the CLI or a foreground process change.
+    var canReceiveReviewDraft: Bool {
+        guard let surface, let lastGroup, wrapperFailure == nil,
+              !surface.processExited, !surface.readonly, !surface.passwordInput,
+              status.phase == .idle, status.receivedStop else { return false }
+        return surface.surfaceModel?.foregroundPID == Int(lastGroup)
+    }
+
     init(_ tool: WorkspaceAgent, surface: Ghostty.SurfaceView, config: inout Ghostty.SurfaceConfiguration) throws {
         self.tool = tool
         self.surface = surface

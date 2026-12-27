@@ -7,7 +7,7 @@ final class WorkspaceDiffNavigation: ObservableObject {
     private weak var document: WorkspaceDiffDocument? {
         willSet {
             // SwiftUI can replace a selected document in either order during a view update.
-            if document?.hunk != nil {
+            if document?.hunk != nil || document?.selection != nil {
                 Task { [weak self] in self?.objectWillChange.send() }
             }
         }
@@ -15,6 +15,12 @@ final class WorkspaceDiffNavigation: ObservableObject {
     private var query = ""
 
     var selectedHunk: Int? { document?.hunk }
+    var hasSelection: Bool { document?.selection != nil }
+
+    func addComment() {
+        guard let document, let selection = document.selection else { return }
+        document.commentAction?(selection, document.plan)
+    }
 
     func jump(_ direction: Int) {
         document?.jump(direction)
@@ -33,7 +39,7 @@ final class WorkspaceDiffNavigation: ObservableObject {
 
     func attach(_ document: WorkspaceDiffDocument) {
         self.document = document
-        document.hunkChanged = { [weak self, weak document] in
+        document.selectionChanged = { [weak self, weak document] in
             guard let self, let document, self.document === document else { return }
             self.objectWillChange.send()
         }
@@ -68,6 +74,8 @@ struct WorkspaceDiffView: NSViewRepresentable {
 
     var wantsFocus: () -> Bool = { false }
     var hunkAction: HunkAction?
+    var commentAction: ((WorkspaceDiffSelection, WorkspaceDiffLayout) -> Void)?
+    var commentMarkers = WorkspaceDiffCommentMarkers()
     @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> WorkspaceDiffNavigation { navigation }
@@ -91,6 +99,11 @@ struct WorkspaceDiffView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let document = scroll.documentView as? WorkspaceDiffDocument else { return }
         document.hunkAction = hunkAction
+        document.commentAction = commentAction
+        if document.commentMarkers != commentMarkers {
+            document.commentMarkers = commentMarkers
+            document.needsDisplay = true
+        }
         document.update(split: split, dark: colorScheme == .dark)
     }
 
@@ -169,14 +182,23 @@ final class WorkspaceDiffDocument: NSView {
     private(set) var hit: WorkspaceDiffSearch.Hit?
     private(set) var hunk: Int? {
         didSet {
-            if oldValue != hunk { hunkChanged?() }
+            if oldValue != hunk { selectionChanged?() }
         }
     }
-    var hunkChanged: (() -> Void)?
+    var selectionChanged: (() -> Void)?
     var hunkAction: WorkspaceDiffView.HunkAction?
+    var commentAction: ((WorkspaceDiffSelection, WorkspaceDiffLayout) -> Void)?
+    var commentMarkers = WorkspaceDiffCommentMarkers()
+    var lineSelectionOrigin: Int?
     var reportMatches: ((Int) -> Void)?
     var wantsFocus: (() -> Bool)?
-    var selection: WorkspaceDiffSelection?
+    var selection: WorkspaceDiffSelection? {
+        didSet {
+            if commentAction != nil, (oldValue == nil) != (selection == nil) {
+                Task { [weak self] in self?.selectionChanged?() }
+            }
+        }
+    }
     var activeColumn: WorkspaceDiffColumn
     var columns: [WorkspaceDiffColumn] { plan.split ? [.old, .new] : [.unified] }
 

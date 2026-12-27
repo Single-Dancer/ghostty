@@ -77,7 +77,8 @@ struct WorkspaceGitDetail: View {
                 } else {
                     WorkspaceDiffView(
                         diff: diff, split: split, filename: file.path, navigation: review.navigation,
-                        wantsFocus: wantsFocus, hunkAction: review.hunkAction
+                        wantsFocus: wantsFocus, hunkAction: review.hunkAction, commentAction: review.commentAction,
+                        commentMarkers: review.commentMarkers
                     )
                     .id(review.revision)
                 }

@@ -27,13 +27,18 @@ extension TerminalController {
                 .beginSheetModal(for: window)
             return
         }
-        presentGitPreview(WorkspaceGitPreview(
+        let preview = WorkspaceGitPreview(
             source: source.id, directory: base.root, root: base.root, comparison: request.comparison, identity: base.identity
-        ))
+        )
+        preview.openNotesAfterRefresh = request.showComments
+        presentGitPreview(preview, base: base)
     }
 
-    private func presentGitPreview(_ review: WorkspaceGitPreview) {
+    private func presentGitPreview(_ review: WorkspaceGitPreview, base: WorkspaceReviewBase? = nil) {
         guard let container = terminalViewContainer else { return }
+        if let surface = surfaceTree.first(where: { $0.id == review.source }), let agent = surface.workspaceAgent {
+            review.reviewOrigin = .init(surface: surface, agent: agent, base: base)
+        }
         sidebar.gitPreview = review
         let host = GitPreviewHost(rootView: WorkspaceGitPreviewView(review: review, sidebar: sidebar))
         host.sizingOptions = []

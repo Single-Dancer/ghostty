@@ -15,6 +15,11 @@ final class WorkspaceGitPreview: ObservableObject {
     let source: UUID
     let directory: URL
     let navigation = WorkspaceDiffNavigation()
+    var reviewOrigin: WorkspaceReviewTarget.Origin?
+    @Published private(set) var reviewTarget: WorkspaceReviewTarget?
+    @Published var notesSheet: NotesSheet?
+    var openNotesAfterRefresh = false
+    var returnToAgent = false
     @Published private(set) var snapshot: GitChangeSnapshot?
     @Published private(set) var isLinked = false
     @Published private(set) var loading = false
@@ -140,17 +145,28 @@ final class WorkspaceGitPreview: ObservableObject {
         stop()
         stopped = false
         loading = true
+        reviewTarget = nil
         stale = false
         watchFailed = false
         if focus == .search { focus = .code }
         search = nil
         scanError = nil
         let location = identity == nil ? directory : root ?? directory
-        scan = Task { [weak self, identity, comparison] in
+        scan = Task { [weak self, identity, comparison, reviewOrigin] in
             do {
                 // The actual checkout paths are only known after status returns.
                 let since = max(flushed, FSEventsGetCurrentEventId())
                 let (snapshot, checked) = try await Self.inspect(location, expected: identity, comparison: comparison)
+                if let reviewOrigin {
+                    do {
+                        let target = try await WorkspaceReviewTarget.capture(reviewOrigin, snapshot: snapshot, identity: checked)
+                        guard !Task.isCancelled else { return }
+                        self?.reviewTarget = target
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        self?.operationError = error
+                    }
+                }
                 guard !Task.isCancelled, let self else { return }
                 if let root, snapshot.root.path != root.path { throw WorkspaceGitError.invalidWorktree }
                 root = snapshot.root
@@ -159,6 +175,10 @@ final class WorkspaceGitPreview: ObservableObject {
                 self.snapshot = snapshot
                 loading = false
                 applyFilter(reload: true)
+                if openNotesAfterRefresh, let reviewTarget {
+                    openNotesAfterRefresh = false
+                    notesSheet = .init(target: reviewTarget)
+                }
                 guard comparison == nil else { return }
                 watch = WorkspaceGitPreviewWatch(root: snapshot.root, checkout: checked, since: since) { [weak self] in
                     self?.stale = true

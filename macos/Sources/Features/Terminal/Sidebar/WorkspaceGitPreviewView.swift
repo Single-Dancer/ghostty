@@ -70,6 +70,12 @@ struct WorkspaceGitPreviewView: View {
                 if compact && !review.showDetail { review.showFileList() }
             }
         }
+        .sheet(item: $review.notesSheet, onDismiss: {
+            guard review.returnToAgent, sidebar.gitPreview === review else { return }
+            sidebar.current.window?.terminalController?.closeGitPreview()
+        }, content: { sheet in
+            WorkspaceReviewNotesView(review: review, sidebar: sidebar, sheet: sheet)
+        })
         .alert("Git operation failed", isPresented: Binding(
             get: { review.operationError != nil },
             set: { if !$0 { review.operationError = nil } }
@@ -150,6 +156,9 @@ struct WorkspaceGitPreviewView: View {
             if compact {
                 WorkspaceGitPreviewTitle(review: review, width: layout.filesWidth - 24)
                     .padding(.bottom, 10)
+            }
+            if let target = review.reviewTarget {
+                WorkspaceReviewNotesButton(review: review, notes: target.notes, target: target)
             }
             if review.comparison != nil {
                 GitReviewHeader(review: review)

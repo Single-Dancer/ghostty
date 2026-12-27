@@ -72,6 +72,8 @@ extension WorkspaceDiffDocument {
         let point = convert(event.locationInWindow, from: nil)
         let index = row(at: point.y)
         selectHunk(at: index)
+        let previousOrigin = lineSelectionOrigin
+        lineSelectionOrigin = nil
         guard plan.rows.indices.contains(index) else { return }
         if case .fold(let range, _) = plan.rows[index].content {
             toggle(range)
@@ -83,6 +85,14 @@ extension WorkspaceDiffDocument {
         var cursor = position
         if let line = plan.rows[index].line(in: activeColumn) {
             if event.clickCount >= 3 || point.x < origin(of: activeColumn) + gutter {
+                if commentAction != nil {
+                    let extending = event.modifierFlags.contains(.shift) && selection?.column == activeColumn
+                    let start = extending ? previousOrigin ?? selection?.anchor.row ?? index : index
+                    lineSelectionOrigin = start
+                    selection = .wholeLines(activeColumn, from: start, to: index)
+                    needsDisplay = true
+                    return
+                }
                 anchor = .init(row: index, offset: 0)
                 cursor = .init(row: index + 1, offset: 0)
             } else if event.clickCount == 2, !line.text.isEmpty {
@@ -100,7 +110,13 @@ extension WorkspaceDiffDocument {
     override func mouseDragged(with event: NSEvent) {
         guard selection != nil else { return }
         autoscroll(with: event)
-        selection?.cursor = position(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        if let start = lineSelectionOrigin {
+            let end = max(0, min(row(at: point.y), plan.rows.count - 1))
+            selection = .wholeLines(activeColumn, from: start, to: end)
+        } else {
+            selection?.cursor = position(at: point)
+        }
         needsDisplay = true
     }
 
@@ -131,7 +147,20 @@ extension WorkspaceDiffDocument {
     override func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
         let menu = NSMenu()
-        let index = row(at: convert(event.locationInWindow, from: nil).y)
+        let point = convert(event.locationInWindow, from: nil)
+        let index = row(at: point.y)
+        let column = plan.split ? (point.x < visibleRect.midX ? WorkspaceDiffColumn.old : .new) : .unified
+        if commentAction != nil, plan.rows.indices.contains(index), plan.rows[index].line(in: column) != nil {
+            let item = menu.addItem(withTitle: localized("Add Comment…"), action: #selector(addComment(_:)), keyEquivalent: "")
+            item.target = self
+            if let selection, selection.column == column, selection.selectedRows.contains(index) {
+                item.representedObject = selection
+            } else {
+                let clicked = WorkspaceDiffSelection.Position(row: index, offset: 0)
+                item.representedObject = WorkspaceDiffSelection(column: column, anchor: clicked, cursor: clicked)
+            }
+            menu.addItem(.separator())
+        }
         if let hunkAction, plan.rows.indices.contains(index),
            case .code(let change) = plan.rows[index].content, let hunk = change.hunk {
             let item = menu.addItem(withTitle: hunkAction.title, action: #selector(changeHunk(_:)), keyEquivalent: "")
@@ -148,6 +177,11 @@ extension WorkspaceDiffDocument {
 
     @objc private func changeHunk(_ item: NSMenuItem) {
         hunkAction?.perform(item.tag)
+    }
+
+    @objc private func addComment(_ item: NSMenuItem) {
+        guard let selection = item.representedObject as? WorkspaceDiffSelection else { return }
+        commentAction?(selection, plan)
     }
 
     override func accessibilitySelectedText() -> String? {
