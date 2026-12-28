@@ -11,14 +11,14 @@ extension TerminalSidebarTab {
 extension TerminalSidebarModel {
     var returnTarget: Ghostty.SurfaceView? {
         guard let previousSession, previousSession !== focusedSession,
-              let owner = TerminalController.controller(owning: previousSession),
-              tabs.contains(where: { $0.window === owner.window }) else { return nil }
+              let window = TerminalController.controller(owning: previousSession)?.window,
+              windowTabs.contains(where: { $0.window === window }) else { return nil }
         return previousSession
     }
 
     func visitAgent(_ surface: Ghostty.SurfaceView, review: WorkspaceReviewRequest? = nil) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
-              tabs.contains(where: { $0.window === owner.window }) else { return }
+              let window = owner.window, windowTabs.contains(where: { $0.window === window }) else { return }
         if let current = focusedSession, current !== surface {
             owner.sidebar.previousSession = current
             owner.sidebar.objectWillChange.send()

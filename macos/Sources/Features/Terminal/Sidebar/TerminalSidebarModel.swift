@@ -75,7 +75,11 @@ final class TerminalSidebarModel: ObservableObject {
     var isDismissingSessionSwitcher = false
     var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
     @Published var showsDisplayOptions = false
-    @Published var showsAgentOverview = false
+    @Published var showsAgentOverview = false {
+        didSet {
+            if !isVisible && oldValue != showsAgentOverview { refresh() }
+        }
+    }
     var overviewStart = WorkspaceOverview.Section.sessions
     var pendingDispatch: WorkspaceDispatch?
     var overviewReview: WorkspaceReviewRequest?
@@ -324,7 +328,7 @@ final class TerminalSidebarModel: ObservableObject {
 
     func refresh() {
         guard let window = current.window else { return }
-        let group = isVisible ? window.tabGroup : nil
+        let group = isVisible || showsAgentOverview ? window.tabGroup : nil
         if observedGroup !== group {
             observedGroup = group
             // AppKit can still be moving a tab while KVO is firing. Rebind
@@ -338,7 +342,12 @@ final class TerminalSidebarModel: ObservableObject {
         }
 
         guard isVisible, group?.selectedWindow == nil || group?.selectedWindow === window else {
-            if !tabs.isEmpty { tabs = [] }
+            if !tabs.isEmpty {
+                tabs = []
+            } else if showsAgentOverview {
+                // The hidden sidebar has no published rows to invalidate the sheet.
+                objectWillChange.send()
+            }
             return
         }
         showWindowTabs()

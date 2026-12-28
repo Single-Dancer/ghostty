@@ -129,9 +129,11 @@ extension TerminalSidebarModel {
     }
 
     func workspaceTreeDidChange() {
-        guard isVisible, let window = current.window else { return }
+        guard let window = current.window else { return }
         let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
-        selected.terminalController?.sidebar.objectWillChange.send()
+        guard let sidebar = selected.terminalController?.sidebar,
+              sidebar.isVisible || sidebar.showsAgentOverview else { return }
+        sidebar.objectWillChange.send()
     }
 
     func recordWorkspaceFocus(_ surface: Ghostty.SurfaceView?) {

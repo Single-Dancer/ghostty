@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension TerminalSidebarModel {
+    // The overview is hosted by the window even when the sidebar has no rows.
+    var overviewAgents: [Ghostty.SurfaceView] { windowTabs.flatMap(\.agents) }
+
+    func overviewTabsToCover(hidden: Bool) -> [TerminalSidebarTab] {
+        showsAgentOverview && hidden ? windowTabs : []
+    }
+}
+
 /// A sheet leaves the parent visible around its edges. Cover that viewport
 /// as well, so hiding output never exposes the original terminal behind it.
 struct WorkspaceOverviewBackdrop: ViewModifier {
@@ -7,12 +16,8 @@ struct WorkspaceOverviewBackdrop: ViewModifier {
     @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
     @State private var coveredTabs: [TerminalSidebarTab] = []
 
-    private var tabsToCover: [TerminalSidebarTab] {
-        guard model.showsAgentOverview && hidden else { return [] }
-        return model.tabs.isEmpty ? [model.current] : model.tabs
-    }
-
     func body(content: Content) -> some View {
+        let tabsToCover = model.overviewTabsToCover(hidden: hidden)
         content
             .accessibilityHidden(model.showsAgentOverview)
             .overlay {
@@ -191,7 +196,7 @@ struct WorkspaceOverviewView: View {
         _section = State(initialValue: model.overviewStart)
         // SwiftUI may rebuild the sheet as agents exit. Keep its original
         // default so a live count change doesn't destroy the focused list.
-        _initialLayout = State(initialValue: .init(sessionCount: model.tabs.flatMap(\.agents).count))
+        _initialLayout = State(initialValue: .init(sessionCount: model.overviewAgents.count))
     }
 
     private var size: CGSize {
@@ -200,7 +205,7 @@ struct WorkspaceOverviewView: View {
     }
 
     private var sessions: [WorkspaceOverview.Session] {
-        model.tabs.flatMap(\.agents).map { .init(surface: $0, number: numbers.number(for: $0.id)) }
+        model.overviewAgents.map { .init(surface: $0, number: numbers.number(for: $0.id)) }
     }
 
     private var grid: Bool {

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GhosttyKit
 import Testing
 @testable import Ghostty
@@ -106,6 +107,61 @@ struct WorkspaceOverviewTests {
         sidebar.finishSessionSwitch(to: nil)
         sheet.owner = parent
         #expect(!WorkspaceOverview.containsEvent(from: sheet))
+    }
+
+    @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func hiddenSidebarTracksOverviewTabsAndNavigatesAfterDismissal() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // Placeholder views start no child processes.
+        let source = TerminalController(app, withBaseConfig: config)
+        let parent = try #require(source.window)
+        defer { parent.close() }
+        let original = try #require(source.surfaceTree.first)
+        let agent = AgentSurface(try #require(app.app), baseConfig: config)
+        config.workingDirectory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        agent.agent = try WorkspaceAgentSession(.codex, surface: agent, config: &config)
+        let target = TerminalController(app, withSurfaceTree: .init(view: agent))
+        let child = try #require(target.window)
+        defer { child.close() }
+        parent.tabbingIdentifier = UUID().uuidString
+        child.tabbingIdentifier = parent.tabbingIdentifier
+        let sidebar = source.sidebar
+        sidebar.setMode(.workspace)
+        sidebar.setVisible(false)
+        target.sidebar.inheritLayout(from: sidebar)
+        source.focusedSurface = original
+        sidebar.visitAgent(agent)
+        #expect(target.sidebar.previousSession == nil)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        sidebar.showsAgentOverview = true
+        #expect(sidebar.tabs.isEmpty)
+        #expect(sidebar.overviewAgents.map(\.id) == [agent.id])
+        #expect(sidebar.overviewTabsToCover(hidden: false).isEmpty)
+        #expect(sidebar.overviewTabsToCover(hidden: true).map(\.id) == [sidebar.current.id, target.sidebar.current.id])
+        var refreshed = false
+        let observation = sidebar.objectWillChange.sink { refreshed = true }
+        defer { observation.cancel() }
+        target.sidebar.workspaceTreeDidChange()
+        #expect(refreshed)
+
+        // The sheet is dismissed before its selection is activated.
+        sidebar.showsAgentOverview = false
+        #expect(sidebar.overviewTabsToCover(hidden: true).isEmpty)
+        refreshed = false
+        target.sidebar.workspaceTreeDidChange()
+        #expect(!refreshed)
+        source.focusedSurface = original
+        sidebar.visitAgent(agent)
+        #expect(group.selectedWindow === child)
+        #expect(target.sidebar.returnTarget === original)
+        target.sidebar.returnToSession(original)
+        #expect(group.selectedWindow === parent)
+        #expect(target.sidebar.previousSession == nil)
+        #expect(!sidebar.isVisible && !target.sidebar.isVisible)
     }
 
     @MainActor
