@@ -3,7 +3,6 @@ import SwiftUI
 struct GitRepositoryMenu: View {
     @ObservedObject var review: WorkspaceGitPreview
     let availableSize: CGSize
-    @State private var page: GitReferenceSheet.Page?
     @State private var pendingReview: GitRevisionComparison?
     @State private var request: GitConfirmation?
     @State private var preparingPush = false
@@ -13,8 +12,8 @@ struct GitRepositoryMenu: View {
             if !review.showingHistory {
                 Button { review.selectSection(.history) } label: { Label("Commit History", systemImage: "clock") }
             }
-            Button { page = .branches } label: { Label("Branches & Worktrees", systemImage: "arrow.triangle.branch") }
-            Button { page = .worktrees } label: { Label("Manage Worktrees…", systemImage: "square.stack.3d.up") }
+            Button { review.referenceSheet = .branches } label: { Label("Branches & Worktrees", systemImage: "arrow.triangle.branch") }
+            Button { review.referenceSheet = .worktrees } label: { Label("Manage Worktrees…", systemImage: "square.stack.3d.up") }
             Divider()
             if let snapshot = review.snapshot, let upstream = snapshot.upstream {
                 Button {
@@ -51,11 +50,11 @@ struct GitRepositoryMenu: View {
             }
         }
         .alert(item: $request) { $0.alert(for: review) }
-        .sheet(item: $page, onDismiss: openPendingReview) { selected in
+        .sheet(item: $review.referenceSheet, onDismiss: openPendingReview) { selected in
             if let operations = review.operations {
                 GitReferenceSheet(review: review, operations: operations, page: selected, availableSize: availableSize) {
                     pendingReview = $0
-                    page = nil
+                    review.referenceSheet = nil
                 }
             }
         }

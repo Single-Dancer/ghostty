@@ -10,10 +10,12 @@ extension TerminalController {
         openGitPreview()
     }
 
-    func openGitPreview(at expected: WorkspaceSessionLocation? = nil, root: URL? = nil) {
+    func openGitPreview(at expected: WorkspaceSessionLocation? = nil, root: URL? = nil, showWorktrees: Bool = false) {
         guard canShowGitChanges, let location = sidebar.current.location, let path = location.directory,
               expected == nil || expected == location else { return }
-        presentGitPreview(WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root))
+        let preview = WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root)
+        preview.openWorktreesAfterRefresh = showWorktrees
+        presentGitPreview(preview)
     }
 
     func openGitCommitPreview(sha: String, in repoRoot: URL, for source: Ghostty.SurfaceView) {

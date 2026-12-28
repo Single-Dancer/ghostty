@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkspaceTemplatesView: View {
     let model: TerminalSidebarModel
     let project: WorkspaceProject
+    var autoPreviewTemplateID: UUID?
     @State var preview: WorkspaceTemplatePreview?
     @ObservedObject private var store = WorkspaceTemplateStore.shared
     @ObservedObject private var commands = WorkspaceCommandsStore.shared
@@ -63,6 +64,13 @@ struct WorkspaceTemplatesView: View {
         .frame(width: min(560, max(288, frame.width - 32)), height: min(520, max(300, frame.height - 60)))
         .buttonStyle(.automatic)
         .interfaceLanguage()
+        .onAppear {
+            if let autoPreviewTemplateID,
+               preview == nil,
+               let template = store.templates.first(where: { $0.id == autoPreviewTemplateID && $0.projectID == project.id }) {
+                review(template)
+            }
+        }
         .onDisappear { pending?.cancel() }
         .alert(item: $removing) { template in
             Alert(title: Text(localized("Remove template “\(template.name)”?")),

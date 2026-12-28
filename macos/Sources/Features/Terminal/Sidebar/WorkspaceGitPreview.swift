@@ -25,7 +25,9 @@ final class WorkspaceGitPreview: ObservableObject {
     var reviewOrigin: WorkspaceReviewTarget.Origin?
     @Published private(set) var reviewTarget: WorkspaceReviewTarget?
     @Published var notesSheet: NotesSheet?
+    @Published var referenceSheet: GitReferenceSheet.Page?
     var openNotesAfterRefresh = false
+    var openWorktreesAfterRefresh = false
     var returnToAgent = false
     @Published private(set) var snapshot: GitChangeSnapshot?
     @Published private(set) var isLinked = false
@@ -218,6 +220,9 @@ final class WorkspaceGitPreview: ObservableObject {
                 if openNotesAfterRefresh, let reviewTarget {
                     openNotesAfterRefresh = false
                     notesSheet = .init(target: reviewTarget)
+                } else if openWorktreesAfterRefresh, operations != nil {
+                    openWorktreesAfterRefresh = false
+                    referenceSheet = .worktrees
                 }
                 guard comparison == nil else { return }
                 watch = WorkspaceGitPreviewWatch(root: snapshot.root, checkout: checked, since: since) { [weak self] in

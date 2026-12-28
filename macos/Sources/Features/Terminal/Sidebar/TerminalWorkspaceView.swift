@@ -17,7 +17,7 @@ struct TerminalWorkspaceView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.foreground.opacity(0.7))
                 Spacer()
-                Button { model.toolRequest = .init(page: .snapshots) } label: {
+                Button { model.toolRequest = .init(page: .snapshots()) } label: {
                     Image(systemName: "square.stack.3d.up").frame(width: 24, height: 24)
                 }
                 .help("Workspace Snapshots")

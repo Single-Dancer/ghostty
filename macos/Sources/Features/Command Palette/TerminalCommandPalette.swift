@@ -59,19 +59,37 @@ struct TerminalCommandPaletteView: View {
         }
         .onChange(of: isPresented) { newValue in
             // When the command palette disappears we need to send focus back to the
-            // surface view we were overlaid on top of. There's probably a better way
-            // to handle the first responder state here but I don't know it.
+            // surface view we were overlaid on top of, unless a palette action has
+            // opened a sheet, preview, or switched focus elsewhere.
             if !newValue {
                 // Has to be on queue because onChange happens on a user-interactive
                 // thread and Xcode is mad about this call on that.
                 DispatchQueue.main.async {
+                    guard shouldRestoreFocus else { return }
                     surfaceView.window?.makeFirstResponder(surfaceView)
                 }
             }
         }
     }
 
-    /// All commands available in the command palette, combining update and terminal options.
+    private var shouldRestoreFocus: Bool {
+        guard let window = surfaceView.window, window.attachedSheet == nil, window.isKeyWindow else { return false }
+        if let controller = BaseTerminalController.controller(owning: surfaceView) as? TerminalController {
+            let sidebar = controller.sidebar
+            if sidebar.toolRequest != nil || sidebar.newSessionRequest != nil ||
+                sidebar.groupRequest != nil || sidebar.historyProject != nil ||
+                sidebar.showsAgentOverview || sidebar.gitPreview != nil ||
+                sidebar.isSessionSwitcherActive {
+                return false
+            }
+            if let focused = controller.focusedSurface, focused !== surfaceView {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// All commands available in the command palette, combining update, workspace, and terminal options.
     private var commandOptions: [CommandOption] {
         var options: [CommandOption] = []
         // Updates always appear first
@@ -80,7 +98,8 @@ struct TerminalCommandPaletteView: View {
         // Sort the rest. We replace ":" with a character that sorts before space
         // so that "Foo:" sorts before "Foo Bar:". Use sortKey as a tie-breaker
         // for stable ordering when titles are equal.
-        options.append(contentsOf: sortedTerminalPaletteOptions(jumpOptions + terminalOptions))
+        let workspaceOptions = WorkspaceCommandPalette.options(for: surfaceView, config: ghosttyConfig)
+        options.append(contentsOf: sortedTerminalPaletteOptions(workspaceOptions + jumpOptions + terminalOptions))
         return options
     }
 

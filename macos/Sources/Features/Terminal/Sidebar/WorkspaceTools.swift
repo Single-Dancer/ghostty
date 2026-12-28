@@ -2,8 +2,8 @@ import SwiftUI
 
 struct WorkspaceToolRequest: Identifiable {
     enum Page {
-        case snapshots
-        case templates(WorkspaceProject)
+        case snapshots(initialSelection: UUID? = nil)
+        case templates(WorkspaceProject, autoPreviewTemplateID: UUID? = nil)
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
         case dispatch(WorkspaceProject, context: String = "", initialDraft: WorkspaceTaskDraft? = nil)
@@ -16,10 +16,10 @@ struct WorkspaceToolRequest: Identifiable {
     @MainActor @ViewBuilder
     func content(model: TerminalSidebarModel) -> some View {
         switch page {
-        case .snapshots:
-            WorkspaceSnapshotsView(model: model)
-        case .templates(let project):
-            WorkspaceTemplatesView(model: model, project: project)
+        case .snapshots(let initialSelection):
+            WorkspaceSnapshotsView(model: model, initialSelection: initialSelection)
+        case .templates(let project, let autoPreviewTemplateID):
+            WorkspaceTemplatesView(model: model, project: project, autoPreviewTemplateID: autoPreviewTemplateID)
         case .dispatch(let project, let context, let initialDraft):
             WorkspaceDispatchView(model: model, project: project, context: context, initialDraft: initialDraft)
         case .filePreview(let fileURL, let line):
@@ -30,15 +30,46 @@ struct WorkspaceToolRequest: Identifiable {
     }
 }
 
-/// Mount tool sheets on the window content so file previews and command-to-agent
-/// handoffs still present when the sidebar is hidden.
+/// Mount workspace sheets on the window content so command palette actions,
+/// file previews, and command-to-agent handoffs work even with the sidebar hidden.
 struct WorkspaceToolPresenter: ViewModifier {
     @ObservedObject var model: TerminalSidebarModel
 
     func body(content: Content) -> some View {
-        content.sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
-            request.content(model: model).interfaceLanguage()
+        content
+            .sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
+                request.content(model: model).interfaceLanguage()
+            }
+            .sheet(item: $model.newSessionRequest) { request in
+                WorkspaceNewSessionView(model: model, request: request)
+                    .interfaceLanguage()
+            }
+            .sheet(item: $model.groupRequest) { request in
+                WorkspaceGroupEditor(model: model, request: request)
+                    .interfaceLanguage()
+            }
+            .sheet(item: $model.historyProject) { project in
+                WorkspaceConversationView(model: model, initialProject: project)
+                    .interfaceLanguage()
+            }
+            .sheet(isPresented: $model.showsAgentOverview, onDismiss: restoreOverviewFocus) {
+                WorkspaceOverviewView(model: model)
+                    .interfaceLanguage()
+            }
+    }
+
+    private func restoreOverviewFocus() {
+        model.finishDispatch(fromOverview: true)
+        guard let target = model.overviewTarget else {
+            model.overviewReview = nil
+            // The parent can become key before the sheet finishes dismissing.
+            (model.current.window?.firstResponder as? Ghostty.SurfaceView)?.markWorkspaceReplyReadIfVisible()
+            return
         }
+        model.overviewTarget = nil
+        let review = model.overviewReview
+        model.overviewReview = nil
+        model.visitAgent(target, review: review)
     }
 }
 

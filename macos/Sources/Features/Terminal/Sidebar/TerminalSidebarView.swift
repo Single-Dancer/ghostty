@@ -45,37 +45,7 @@ struct TerminalSidebarView: View {
             // The terminal's native view otherwise intercepts clicks on the dividing line.
             .zIndex(1)
             .foregroundStyle(model.foreground)
-            .sheet(item: $model.newSessionRequest) { request in
-                WorkspaceNewSessionView(model: model, request: request)
-                    .interfaceLanguage()
-            }
-            .sheet(item: $model.groupRequest) { request in
-                WorkspaceGroupEditor(model: model, request: request)
-                    .interfaceLanguage()
-            }
-            .sheet(item: $model.historyProject) { project in
-                WorkspaceConversationView(model: model, initialProject: project)
-                    .interfaceLanguage()
-            }
-            .sheet(isPresented: $model.showsAgentOverview, onDismiss: restoreOverviewFocus) {
-                WorkspaceOverviewView(model: model)
-                    .interfaceLanguage()
-            }
         }
-    }
-
-    private func restoreOverviewFocus() {
-        model.finishDispatch(fromOverview: true)
-        guard let target = model.overviewTarget else {
-            model.overviewReview = nil
-            // The parent can become key before the sheet finishes dismissing.
-            (model.current.window?.firstResponder as? Ghostty.SurfaceView)?.markWorkspaceReplyReadIfVisible()
-            return
-        }
-        model.overviewTarget = nil
-        let review = model.overviewReview
-        model.overviewReview = nil
-        model.visitAgent(target, review: review)
     }
 
     private var tabList: some View {

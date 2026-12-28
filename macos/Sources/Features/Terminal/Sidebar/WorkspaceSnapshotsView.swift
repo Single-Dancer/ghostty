@@ -12,6 +12,11 @@ struct WorkspaceSnapshotsView: View {
     @State private var pending: Task<Void, Never>?
     @State private var request: Request?
 
+    init(model: TerminalSidebarModel, initialSelection: UUID? = nil) {
+        self.model = model
+        _selection = State(initialValue: initialSelection)
+    }
+
     private struct Request: Identifiable {
         let id = UUID()
         let snapshot: WorkspaceSnapshot

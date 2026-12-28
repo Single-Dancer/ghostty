@@ -5,6 +5,7 @@ struct CommandOption: Identifiable, Hashable {
         // The configuration may bind the same action more than once.
         case command(action: String, index: Int)
         case surface(UUID)
+        case workspace(String)
         case installUpdate
         case cancelUpdate
     }

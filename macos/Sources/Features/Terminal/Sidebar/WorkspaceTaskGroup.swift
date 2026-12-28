@@ -29,6 +29,7 @@ struct WorkspaceSessionRequest: Identifiable {
     let id = UUID()
     let project: WorkspaceProject
     var groupID: UUID?
+    var separateWorktree = false
 }
 
 extension WorkspaceSection {

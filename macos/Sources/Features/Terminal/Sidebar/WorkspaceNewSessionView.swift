@@ -23,6 +23,7 @@ struct WorkspaceNewSessionView: View {
         self.model = model
         project = request.project
         _groupID = State(initialValue: request.groupID)
+        _separate = State(initialValue: request.separateWorktree)
     }
 
     private var groups: [WorkspaceTaskGroup] {

@@ -1,8 +1,79 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Ghostty
 
 struct WorkspaceSessionContextTests {
+    private final class PaletteWindow: TerminalWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    @MainActor
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func paletteGitCommandsRequireTheSameReadyFocusedDirectory() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let handle = try #require(app.app)
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workingDirectory = "/dev/null"
+        config.command = "/usr/bin/true"
+        config.waitAfterCommand = true
+        let surface = Ghostty.SurfaceView(handle, baseConfig: config)
+        let controller = TerminalController(app, withSurfaceTree: .init(view: surface))
+        // Exercise the real preview guards without taking focus from another test.
+        let window = PaletteWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 560),
+                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.window = window
+        defer {
+            controller.closeGitPreview(restoreFocus: false)
+            window.close()
+        }
+        window.contentView = TerminalViewContainer { EmptyView() }
+        controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil))
+        controller.sidebar.applyLayout(mode: .workspace, visible: false, lightTabPosition: nil)
+        controller.bindFocusedSurface(surface)
+        controller.commandPaletteIsShowing = true
+
+        func gitOptions() -> [CommandOption] {
+            WorkspaceCommandPalette.options(for: surface, config: app.config).filter {
+                $0.id == .workspace("git-changes") || $0.id == .workspace("manage-worktrees")
+            }
+        }
+        func drainPaletteActions() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        try #require(controller.sidebar.current.location?.pending == true)
+        #expect(gitOptions().isEmpty)
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try surface.retryWorkspaceLaunch(in: folder)
+        let options = gitOptions()
+        try #require(options.count == 2)
+        controller.commandPaletteIsShowing = false
+        for option in options { option.action() }
+        surface.pwd = folder.appendingPathComponent("changed").path
+        await drainPaletteActions()
+        #expect(controller.sidebar.gitPreview == nil)
+        surface.pwd = folder.path
+        for option in options {
+            option.action()
+            await drainPaletteActions()
+            let preview = try #require(controller.sidebar.gitPreview)
+            #expect(preview.source == surface.id)
+            #expect(preview.directory.path == folder.path)
+            #expect(preview.openWorktreesAfterRefresh == (option.id == .workspace("manage-worktrees")))
+            controller.closeGitPreview(restoreFocus: false)
+        }
+        controller.bindFocusedSurface(nil)
+        #expect(gitOptions().isEmpty)
+        controller.bindFocusedSurface(surface)
+        surface.error = Ghostty.Error.apiFailed
+        #expect(gitOptions().isEmpty)
+    }
+
     @Test func unavailableAndPendingPathsNeverSelectTheLaunchRepository() {
         let id = UUID()
         for path in [nil, "", "relative/path", "/wrong\0folder"] {
