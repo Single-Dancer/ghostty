@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct TerminalWindowBackgroundTests {
     /// Load through the real config parser, including relative image paths.
-    private func background(_ settings: String, path: String = "wall.png") throws -> Ghostty.BackgroundImage? {
+    private func background(_ settings: String, path: String? = "wall.png") throws -> Ghostty.BackgroundImage? {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -19,7 +19,7 @@ struct TerminalWindowBackgroundTests {
         let data = try #require(bitmap.representation(using: .png, properties: [:]))
         try data.write(to: directory.appendingPathComponent("wall.png"))
         let file = directory.appendingPathComponent("config.ghostty")
-        let text = "background-image = \(path)\n\(settings)\n"
+        let text = (path.map { "background-image = \($0)\n" } ?? "") + settings + "\n"
         try text.write(to: file, atomically: true, encoding: .utf8)
         let config = Ghostty.Config(at: file.path)
         try #require(config.errors.isEmpty)
@@ -93,9 +93,38 @@ struct TerminalWindowBackgroundTests {
         #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_SURFACE)
     }
 
-    @Test func windIsOptInAndUsesOneSceneAcrossTheWindow() throws {
+    @Test func emptyConfigUsesBundledMoonlitScene() throws {
+        let scene = try #require(try background("", path: nil))
+        #expect(scene.hasMoonlitWind)
+        #expect(scene.image.width == 1586 && scene.image.height == 992)
+        #expect(abs(scene.opacity - 0.3) < 0.0001)
+        #expect(scene.fit == .cover)
+        let size = CGSize(width: 1200, height: 992)
+        #expect(scene.frame(in: size, displayScale: 2).maxX == size.width)
+        #expect(scene.shouldHide(in: CGSize(width: 390, height: 844), displayScale: 2))
+        #expect(!scene.shouldHide(in: size, displayScale: 2))
+    }
+
+    @Test func bundledSceneRespectsExplicitOverrides() throws {
+        let still = try #require(try background("""
+        background-image-animation = none
+        background-image-opacity = 1
+        background-image-fit = contain
+        background-image-position = center
+        """, path: nil))
+        #expect(!still.hasMoonlitWind)
+        #expect(still.opacity == 1)
+        #expect(still.fit == .contain)
+        #expect(still.frame(in: CGSize(width: 2000, height: 992), displayScale: 1).midX == 1000)
+        #expect(try background("background-image-opacity = 0", path: nil) == nil)
+    }
+
+    @Test func customArtworkOnlyAnimatesWhenRequested() throws {
         let still = try #require(try background(""))
         #expect(!still.hasMoonlitWind)
+        #expect(still.image.width == 8 && still.image.height == 4)
+        #expect(still.opacity == 1)
+        #expect(still.fit == .contain)
         let scene = try #require(try background("""
         background-image-animation = moonlit-pipa
         background-image-repeat = true
@@ -106,6 +135,18 @@ struct TerminalWindowBackgroundTests {
         #expect(!scene.repeats)
         #expect(scene.shouldHide(in: CGSize(width: 300, height: 300), displayScale: 2))
         #expect(!scene.shouldHide(in: CGSize(width: 600, height: 300), displayScale: 2))
+    }
+
+    @Test func themeReplayPreservesBackgroundSettingsBeforeThePath() throws {
+        let image = try #require(try background("""
+        theme = Catppuccin Mocha
+        background-image-fit = stretch
+        background-image-opacity = 0.6
+        background-image = wall.png
+        """, path: nil))
+        #expect(!image.hasMoonlitWind)
+        #expect(image.fit == .stretch)
+        #expect(abs(image.opacity - 0.6) < 0.0001)
     }
 
     @Test func windRespondsToVisibilityPowerAndAccessibility() {

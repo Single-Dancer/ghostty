@@ -614,6 +614,10 @@ foreground: Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
 /// support a local MP4 video. Videos loop silently across the entire window
 /// and show a still frame when Reduce Motion is enabled. Videos do not tile.
 ///
+/// The macOS app includes Moonlit Pipa by default. Set `background-image =`
+/// to clear it. A custom path replaces the artwork and uses the normal
+/// image defaults unless you specify your own settings.
+///
 /// On macOS, windows with a visible sidebar share one image across the
 /// sidebar and splits. Otherwise the image is drawn per terminal. Standard
 /// macOS windows hide a non-repeating image when less than 60% of its
@@ -629,9 +633,12 @@ foreground: Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
 
 /// Optional Metal animation for a still background in standard macOS windows.
 ///
-///   * `none` (default) leaves the image unchanged.
+///   * `none` (default for custom images) leaves the image unchanged.
+///     Set this to keep the bundled artwork still.
 ///   * `moonlit-pipa` animates moon phases, mist and silk on the Moonlit
-///     Pipa artwork. Shell integration also triggers silent string and
+///     Pipa artwork (enabled by default in the macOS app). The bundled
+///     image uses 0.3 opacity, cover fit and center-right positioning.
+///     Shell integration also triggers silent string and
 ///     note effects. Use the companion image without the two ribbon tails.
 ///     The scene spans the window, ignores tiling and freezes with Reduce
 ///     Motion. This option has no effect on MP4 playback.
@@ -4088,6 +4095,10 @@ pub fn default(alloc_gpa: Allocator) Allocator.Error!Config {
     errdefer result.deinit();
     const alloc = result._arena.?.allocator();
 
+    if (comptime builtin.os.tag == .macos and build_config.artifact == .lib) {
+        try result.loadBundledBackground(alloc);
+    }
+
     // Add our default keybindings
     try result.keybind.init(alloc);
 
@@ -4102,6 +4113,58 @@ pub fn default(alloc_gpa: Allocator) Allocator.Error!Config {
     });
 
     return result;
+}
+
+/// Resolve the artwork relative to this app, even if a parent terminal
+/// exported GHOSTTY_RESOURCES_DIR for a different Ghostty installation.
+fn loadBundledBackground(self: *Config, alloc: Allocator) Allocator.Error!void {
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = std.process.executablePath(global.io(), &buf) catch |err| {
+        log.warn("could not locate the app bundle: {}", .{err});
+        return;
+    };
+    const bin = std.fs.path.dirname(buf[0..len]) orelse return;
+    if (!std.mem.endsWith(u8, bin, ".app/Contents/MacOS")) return;
+    const contents = std.fs.path.dirname(bin) orelse return;
+    const path = try std.fs.path.joinZ(alloc, &.{ contents, "Resources", "moonlit-pipa.png" });
+    std.Io.Dir.accessAbsolute(global.io(), path, .{}) catch |err| {
+        log.warn("could not load bundled Moonlit Pipa artwork: {}", .{err});
+        return;
+    };
+    self.@"background-image" = .{ .required = path };
+    self.@"background-image-animation" = .@"moonlit-pipa";
+    self.@"background-image-opacity" = 0.3;
+    self.@"background-image-fit" = .cover;
+    self.@"background-image-position" = .@"center-right";
+}
+
+/// Changing the artwork also drops its preset. Keep explicit overrides
+/// regardless of whether they appear before or after the image path.
+fn restoreCustomImageDefaults(self: *Config) void {
+    const fields = .{
+        "background-image-animation",
+        "background-image-opacity",
+        "background-image-fit",
+        "background-image-position",
+    };
+    var configured: std.EnumSet(Key) = .{};
+    for (self._replay_steps.items) |step| {
+        const arg = switch (step) {
+            .arg => |arg| arg,
+            .conditional_arg => |item| item.arg,
+            .@"-e" => break,
+            else => continue,
+        };
+        if (!std.mem.startsWith(u8, arg, "--background-image")) continue;
+        if (std.mem.startsWith(u8, arg, "--background-image=")) configured.insert(.@"background-image");
+        inline for (fields) |field| {
+            if (std.mem.startsWith(u8, arg, "--" ++ field ++ "=")) configured.insert(@field(Key, field));
+        }
+    }
+    if (!configured.contains(.@"background-image")) return;
+    inline for (fields) |field| {
+        if (!configured.contains(@field(Key, field))) @field(self, field) = @field(Config{}, field);
+    }
 }
 
 /// Load configuration from an iterator that yields values that look like
@@ -4781,6 +4844,10 @@ pub fn finalize(self: *Config) !void {
             // Mark that we use a conditional theme
             self._conditional_set.insert(.theme);
         }
+    }
+
+    if (comptime builtin.os.tag == .macos and build_config.artifact == .lib) {
+        self.restoreCustomImageDefaults();
     }
 
     // Used for a variety of defaults. See the function docs as well the
