@@ -626,7 +626,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // window is moved around.
         //
         // There might be a better way to make the tab bar "un-lazy", but I can't find it.
-        if let window = window, !window.isOpaque {
+        if let window, !window.isOpaque, window.tabGroup?.isTabBarVisible == true {
             window.isOpaque = true
             window.isOpaque = false
         }
@@ -1338,7 +1338,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         super.windowDidBecomeKey(notification)
         sidebar.recordWorkspaceFocus(window?.firstResponder as? Ghostty.SurfaceView ?? focusedSurface)
         self.relabelTabs()
-        self.fixTabBar()
+        // Changing window opacity during deminiaturization can expose the
+        // window background before the terminal is composited.
+        window?.tabBarView?.needsDisplay = true
     }
 
     override func windowDidMove(_ notification: Notification) {
