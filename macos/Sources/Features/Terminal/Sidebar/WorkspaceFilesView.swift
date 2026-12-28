@@ -163,7 +163,7 @@ private struct WorkspaceFilesList: View {
                 ProgressView().controlSize(.small).padding(8)
             }
         }
-        .id(attempt)
+        // Sibling folders share retry counts. Keep ForEach's path identity and restart only the load.
         .task(id: "\(attempt)-\(query)") {
             failure = nil
             listing = nil

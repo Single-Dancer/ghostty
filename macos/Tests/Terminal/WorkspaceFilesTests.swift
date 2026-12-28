@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SwiftUI
 import Testing
 @testable import Ghostty
 
@@ -27,6 +28,91 @@ struct WorkspaceFilesFixture {
 }
 
 struct WorkspaceFilesTests {
+    @MainActor
+    @Test func expandingEarlierFoldersKeepsSelectedFileUnderItsParent() async throws {
+        let fixture = try WorkspaceFilesFixture()
+        defer { fixture.cleanUp() }
+        for path in ["Alpha/shared.txt", "Beta/shared.txt", "Gamma/selected.txt"] {
+            try fixture.write(path, path)
+        }
+
+        let directory = fixture.root.directory
+        let project = WorkspaceProject(id: UUID(), directory: directory, name: "Sample project")
+        let host = NSHostingView(rootView: WorkspaceFilesView(
+            model: TerminalSidebarModel(), project: project, directory: directory
+        ).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: host.fittingSize),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func scrollViews() -> [NSScrollView] {
+            host.accessibilityChildren()?.compactMap { $0 as? NSScrollView } ?? []
+        }
+
+        // SwiftUI exposes lazy rows through hit testing. Group hits by frame
+        // so duplicate paths in different rows stay visible to the assertion.
+        func rows() -> [(path: String, button: AnyObject)] {
+            guard let tree = scrollViews().first(where: { !($0.documentView is NSTextView) }) else { return [] }
+            let bounds = tree.accessibilityFrame()
+            var result: [(String, AnyObject)] = []
+            var previous: NSRect?
+            for rowY in stride(from: bounds.maxY, to: bounds.minY, by: -8) {
+                let point = NSPoint(x: bounds.midX, y: rowY)
+                guard let button = host.accessibilityHitTest(point) as AnyObject?,
+                      let path = button.accessibilityHelp?(),
+                      let frame = button.accessibilityFrame?(), frame != previous else { continue }
+                result.append((path, button))
+                previous = frame
+            }
+            return result
+        }
+
+        func check(_ paths: [String], preview: String? = nil, press: String? = nil) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while true {
+                host.layoutSubtreeIfNeeded()
+                let visible = rows()
+                let actual = visible.map(\.path)
+                let text = scrollViews().compactMap { $0.documentView as? NSTextView }.first?.string
+                if (actual != paths || text != preview) && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                    continue
+                }
+                try #require(actual == paths)
+                try #require(text == preview)
+                // The help string identifies the path even when the visible name is missing.
+                let labels = visible.compactMap { $0.button.accessibilityLabel?() }
+                let selectedPaths = visible.filter { $0.button.isAccessibilitySelected?() == true }.map(\.path)
+                #expect(labels == paths.map { ($0 as NSString).lastPathComponent })
+                #expect(selectedPaths == (preview.map { [$0] } ?? []))
+                guard let press else { return }
+                let button = try #require(visible.first { $0.path == press }?.button)
+                try #require(button.accessibilityPerformPress?() == true)
+                return
+            }
+        }
+
+        // Insert siblings *above* the selected row to expose reused child lists.
+        let selected = "Gamma/selected.txt"
+        let gamma = ["Alpha", "Beta", "Gamma", selected]
+        let betaAndGamma = ["Alpha", "Beta", "Beta/shared.txt", "Gamma", selected]
+        let all = ["Alpha", "Alpha/shared.txt", "Beta", "Beta/shared.txt", "Gamma", selected]
+        try await check(["Alpha", "Beta", "Gamma"], press: "Gamma")
+        try await check(gamma, press: selected)
+        try await check(gamma, preview: selected, press: "Beta")
+        try await check(betaAndGamma, preview: selected, press: "Alpha")
+        try await check(all, preview: selected, press: "Alpha/shared.txt")
+        try await check(all, preview: "Alpha/shared.txt", press: "Beta/shared.txt")
+        try await check(all, preview: "Beta/shared.txt", press: "Alpha")
+        try await check(betaAndGamma, preview: "Beta/shared.txt", press: "Alpha")
+        try await check(all, preview: "Beta/shared.txt")
+    }
+
     @Test func immediateChildrenAndBoundedRecursiveSearch() async throws {
         let fixture = try WorkspaceFilesFixture()
         defer { fixture.cleanUp() }
