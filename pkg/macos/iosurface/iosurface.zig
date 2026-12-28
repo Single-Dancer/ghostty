@@ -52,14 +52,9 @@ pub const IOSurface = opaque {
     }
 
     pub fn deinit(self: *IOSurface) void {
-        // We mark it purgeable so that it is immediately unloaded, so that we
-        // don't have to wait for CoreFoundation garbage collection to trigger.
-        _ = c.IOSurfaceSetPurgeable(
-            @ptrCast(self),
-            c.kIOSurfacePurgeableEmpty,
-            null,
-        );
-        foundation.CFRelease(self);
+        // A layer can still display this frame after the swap chain is freed.
+        // Marking it empty would discard the pixels for every remaining owner.
+        self.release();
     }
 
     pub fn retain(self: *IOSurface) void {
@@ -134,3 +129,26 @@ pub const IOSurface = opaque {
         return @fromBackingInt(c.IOSurfaceGetPixelFormat(@ptrCast(self)));
     }
 };
+
+test "deinit preserves an IOSurface retained by the display layer" {
+    const surface = try IOSurface.init(.{
+        .width = 64,
+        .height = 64,
+        .pixel_format = .@"32BGRA",
+        .bytes_per_element = 4,
+        .colorspace = null,
+    });
+
+    // Simulate the layer holding the last frame after swap chain teardown.
+    surface.retain();
+    defer surface.release();
+    surface.deinit();
+
+    var state: u32 = undefined;
+    try std.testing.expectEqual(0, c.IOSurfaceSetPurgeable(
+        @ptrCast(surface),
+        c.kIOSurfacePurgeableKeepCurrent,
+        &state,
+    ));
+    try std.testing.expectEqual(@as(u32, c.kIOSurfacePurgeableNonVolatile), state);
+}
