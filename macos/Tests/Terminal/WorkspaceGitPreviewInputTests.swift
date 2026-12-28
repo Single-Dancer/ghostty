@@ -207,11 +207,12 @@ struct WorkspaceGitPreviewInputTests {
         #expect(preview.showDetail && preview.focus == .code)
     }
 
-    @Test func tabMovesBetweenFilterAndCommitDraftWithoutSubmitting() async throws {
+    @Test(arguments: [true, false])
+    func tabMovesBetweenFilterAndCommitDraftWithoutSubmitting(staged: Bool) async throws {
         let repo = try WorkspaceGitChangesTests.Repository()
         defer { repo.cleanUp() }
         try repo.write("one", "one")
-        try repo.git("add", ".")
+        if staged { try repo.git("add", ".") }
         let (controller, window) = try makeWindow()
         defer { window.close() }
         let preview = WorkspaceGitPreview(source: UUID(), directory: repo.root)
@@ -226,14 +227,107 @@ struct WorkspaceGitPreviewInputTests {
         #expect(controller.handlePreviewKey(backTab))
         #expect(preview.focus == .files)
         preview.refresh()
-        for _ in 0..<200 where preview.loading { try await Task.sleep(for: .milliseconds(25)) }
-        try #require(preview.showsCommitPanel)
+        for _ in 0..<200 where preview.loading || (staged && !preview.canFind) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(preview.showsCommitPanel && preview.canFind == staged)
+        let tab = try key(48, "\t", in: window)
+        #expect(controller.handlePreviewKey(tab) == staged)
+        #expect(preview.focus == (staged ? .code : .files))
+        if staged { preview.showFileList() }
         #expect(controller.handlePreviewKey(backTab))
         #expect(preview.focus == .commit)
         preview.commitMessage = "draft"
-        let tab = try key(48, "\t", in: window)
+        #expect(!controller.handlePreviewKey(backTab))
+        #expect(preview.focus == .commit)
         #expect(controller.handlePreviewKey(tab))
         #expect(preview.focus == .files && preview.commitMessage == "draft" && !preview.busy)
+    }
+
+    @Test func sectionShortcutsPreserveTheDraftAndRespectComposition() async throws {
+        let repo = try WorkspaceGitChangesTests.Repository()
+        defer { repo.cleanUp() }
+        try repo.write("one", "one")
+        try repo.git("add", ".")
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let host = KeyReceiver()
+        let preview = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { preview.stop() }
+        controller.sidebar.gitPreview = preview
+        controller.terminalViewContainer?.showGitPreview(host)
+        preview.refresh()
+        for _ in 0..<200 where preview.loading { try await Task.sleep(for: .milliseconds(25)) }
+        let editor = NSTextView(frame: host.bounds)
+        host.addSubview(editor)
+        try #require(window.makeFirstResponder(editor))
+        preview.focus = .commit
+        preview.commitMessage = "draft"
+        try #require(preview.canCommit)
+        let changes = try key(33, "[", in: window, command: true)
+        let history = try key(30, "]", in: window, command: true)
+        let plain = try key(30, "]", in: window)
+        let held = try key(30, "]", in: window, command: true, repeating: true)
+        #expect(!controller.handlePreviewShortcut(plain))
+        #expect(controller.handlePreviewShortcut(held))
+        editor.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(editor.hasMarkedText())
+        #expect(!controller.handlePreviewShortcut(history))
+        #expect(!preview.showingHistory && preview.focus == .commit)
+        editor.unmarkText()
+        #expect(window.performKeyEquivalent(with: history))
+        #expect(preview.showingHistory && preview.focus == .files && !preview.canCommit)
+        #expect(window.performKeyEquivalent(with: changes))
+        #expect(!preview.showingHistory && preview.focus == .files && preview.canCommit)
+        #expect(preview.commitMessage == "draft" && !preview.busy)
+    }
+
+    @Test func historyKeysOpenTheSelectedCommitAndLeaveSHAFieldsAlone() async throws {
+        let repo = try WorkspaceGitChangesTests.Repository()
+        defer { repo.cleanUp() }
+        try repo.git("commit", "--allow-empty", "-m", "first")
+        try repo.git("commit", "--allow-empty", "-m", "second")
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let host = KeyReceiver()
+        let preview = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        defer { preview.stop() }
+        controller.sidebar.gitPreview = preview
+        controller.terminalViewContainer?.showGitPreview(host)
+        preview.refresh()
+        func wait() async throws {
+            for _ in 0..<200 where preview.loading || preview.history.loading {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(!preview.loading && preview.failure == nil && preview.history.error == nil)
+        }
+        try await wait()
+        try #require(preview.showingHistory && preview.history.graph.rows.count == 2)
+        let down = try key(125, "\u{f701}", in: window)
+        let enter = try key(36, "\r", in: window)
+        let escape = try key(53, "\u{1b}", in: window)
+        #expect(controller.handlePreviewKey(down))
+        #expect(controller.handlePreviewKey(down))
+        let first = try #require(preview.history.graph.rows.last?.id)
+        #expect(preview.history.selection == first)
+        #expect(controller.handlePreviewKey(enter))
+        try await wait()
+        #expect(preview.comparison == .commit(first) && !preview.showingHistory)
+        let changes = try key(33, "[", in: window, command: true)
+        #expect(!controller.handlePreviewShortcut(changes))
+        #expect(preview.comparison == .commit(first) && preview.section == .history)
+        #expect(controller.handlePreviewKey(escape))
+        try await wait()
+        #expect(preview.showingHistory && preview.history.selection == first)
+        preview.history.comparing = true
+        let field = NSTextField(frame: host.bounds)
+        host.addSubview(field)
+        try #require(window.makeFirstResponder(field))
+        #expect(!controller.handlePreviewKey(enter))
+        #expect(!controller.handlePreviewKey(down))
+        #expect(controller.handlePreviewKey(escape))
+        #expect(!preview.history.comparing && controller.sidebar.gitPreview === preview)
     }
 
     @Test func commitFieldKeepsEditingKeysAndEscapeReturnsToFiles() throws {

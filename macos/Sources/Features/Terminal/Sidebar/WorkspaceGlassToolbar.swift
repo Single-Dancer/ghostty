@@ -170,7 +170,7 @@ private struct WorkspaceToolbarTitle: View {
                 Text("Ghostty").fontWeight(.semibold)
                 if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
                     Divider().frame(height: 14)
-                    let title = model.gitPreview == nil ? tab.title : localized("Git Changes")
+                    let title = model.gitPreview == nil ? tab.title : "Git"
                     Text(verbatim: title).truncationMode(.middle).help(title)
                 }
             }

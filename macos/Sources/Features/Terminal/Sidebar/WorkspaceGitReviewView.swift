@@ -106,12 +106,11 @@ struct GitTrackingBranches: View {
 }
 
 /// The list is a convenience, not the limit on which commits can be compared.
-struct GitHistoryView: View {
+struct GitHistoryComparison: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
-    let entries: [GitHistoryEntry]
     let open: (GitRevisionComparison) -> Void
-    @State private var from = ""
-    @State private var to = ""
+    @Binding var from: String
+    @Binding var to: String
 
     private var comparison: GitRevisionComparison? {
         let base = from.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,62 +124,18 @@ struct GitHistoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 5) {
-                TextField("From SHA", text: $from)
-                Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                TextField("To SHA", text: $to)
-                Button(from.isEmpty != to.isEmpty ? localized("View") : localized("Compare")) {
-                    if let comparison { open(comparison) }
-                }
-                .disabled(comparison == nil)
-                .fixedSize()
+        HStack(spacing: 5) {
+            TextField("From SHA", text: $from)
+            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            TextField("To SHA", text: $to)
+            Button(from.isEmpty != to.isEmpty ? localized("View") : localized("Compare")) {
+                if let comparison { open(comparison) }
             }
-            .controlSize(.small)
-            .onSubmit { if let comparison { open(comparison) } }
-            .padding(12)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(entries) { entry in
-                        row(entry)
-                        Divider()
-                    }
-                }
-                .padding(.horizontal, 14)
-            }
+            .buttonStyle(.bordered).disabled(comparison == nil)
+            .fixedSize()
         }
-    }
-
-    private func row(_ entry: GitHistoryEntry) -> some View {
-        HStack(spacing: 6) {
-            Button { open(.commit(entry.id)) } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: entry.subject).fontWeight(.medium).lineLimit(2)
-                    HStack {
-                        Text(verbatim: String(entry.id.prefix(8))).monospaced()
-                        Text(verbatim: entry.author).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                        Text(verbatim: entry.date)
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("View Commit Changes").help(entry.subject)
-            Menu {
-                Button("Use as Base") { from = entry.id }
-                Button("Use as Tip") { to = entry.id }
-                Divider()
-                Button("Copy Commit ID") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(entry.id, forType: .string)
-                }
-            } label: { Image(systemName: "ellipsis.circle").frame(width: 28, height: 28) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("Commit Actions")
-        }
+        .controlSize(.small)
+        .onSubmit { if let comparison { open(comparison) } }
+        .padding(12)
     }
 }

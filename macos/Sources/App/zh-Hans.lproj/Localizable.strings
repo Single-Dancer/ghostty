@@ -640,8 +640,8 @@
 "⌘↩  Commit" = "⌘↩  提交";
 /* AppKit identifies this menu by its system title to add the tab controls. */
 "View" = "显示";
-"View Git Changes" = "查看 Git 变更";
-"View Git Changes (%@)" = "查看 Git 变更（%@）";
+"View Git Changes and History" = "查看 Git 变更与历史";
+"View Git Changes and History (%@)" = "查看 Git 变更与历史（%@）";
 "View GitHub Commit" = "查看 GitHub 提交";
 "View Release Notes" = "查看发行说明";
 "Waiting for session to start" = "会话等待启动";
@@ -1240,3 +1240,16 @@
 "Terminal output changed. Search again." = "终端输出已变化，请重新搜索。";
 
 "Prepare Repair Task…" = "创建修复任务…";
+"Changes" = "变更";
+"History" = "提交历史";
+"⌘[  Changes    ⌘]  History" = "⌘[  变更    ⌘]  提交历史";
+"Git Graph" = "提交图";
+"All Branches" = "所有分支";
+"Current Branch" = "当前分支";
+"Load More" = "加载更多";
+"Working tree clean" = "没有未提交的变更";
+"Cannot read commit history" = "无法读取提交历史";
+"Reading commit history…" = "正在读取提交历史…";
+"Esc  Commit History" = "Esc  返回提交历史";
+"Esc  Close Comparison" = "Esc  关闭对比";
+"Parent commits %@" = "父提交 %@";

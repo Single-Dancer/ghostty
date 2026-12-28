@@ -10,7 +10,9 @@ struct GitRepositoryMenu: View {
 
     var body: some View {
         Menu {
-            Button { page = .history } label: { Label("Commit History", systemImage: "clock") }
+            if !review.showingHistory {
+                Button { review.selectSection(.history) } label: { Label("Commit History", systemImage: "clock") }
+            }
             Button { page = .branches } label: { Label("Branches & Worktrees", systemImage: "arrow.triangle.branch") }
             Button { page = .worktrees } label: { Label("Manage Worktrees…", systemImage: "square.stack.3d.up") }
             Divider()
@@ -90,7 +92,7 @@ private struct GitConfirmation: Identifiable {
 
 struct GitReferenceSheet: View {
     enum Page: String, Identifiable {
-        case history, branches, worktrees
+        case branches, worktrees
         var id: String { rawValue }
     }
 
@@ -101,7 +103,6 @@ struct GitReferenceSheet: View {
     let availableSize: CGSize
     let open: (GitRevisionComparison) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var entries: [GitHistoryEntry] = []
     @State private var branches: [GitLocalBranch] = []
     @State private var worktrees: [WorkspaceWorktreeEntry] = []
     @State private var refresh = UUID()
@@ -147,7 +148,6 @@ struct GitReferenceSheet: View {
 
     private var pages: some View {
         Picker("Git Operations", selection: $page) {
-            Text("Commit History").tag(Page.history)
             Text("Branches").tag(Page.branches)
             Text("Worktrees").tag(Page.worktrees)
         }
@@ -176,12 +176,6 @@ struct GitReferenceSheet: View {
                     }
                 }.padding(.horizontal, 16)
             }.id(refresh)
-        } else if page == .history {
-            if entries.isEmpty {
-                Text("No commits yet").foregroundStyle(.secondary)
-            } else {
-                GitHistoryView(entries: entries, open: open)
-            }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -233,7 +227,6 @@ struct GitReferenceSheet: View {
         error = nil
         do {
             switch page {
-            case .history: entries = try await operations.history()
             case .branches: branches = try await operations.branches()
             case .worktrees: worktrees = try await operations.worktrees()
             }

@@ -41,7 +41,9 @@ struct WorkspaceGitPreviewView: View {
                 width: geometry.size.width, detail: review.showDetail, hideFiles: review.hideFiles
             )
             HStack(spacing: 0) {
-                if layout.filesWidth > 0 {
+                if review.showingHistory {
+                    history(geometry.size).background(background)
+                } else if layout.filesWidth > 0 {
                     files(layout, availableSize: geometry.size)
                         .frame(width: layout.filesWidth)
                         .background {
@@ -55,7 +57,7 @@ struct WorkspaceGitPreviewView: View {
                             }
                         }
                 }
-                if layout.contentWidth > 0 {
+                if !review.showingHistory && layout.contentWidth > 0 {
                     content(layout)
                         .frame(width: layout.contentWidth)
                         .background(background)
@@ -115,10 +117,14 @@ struct WorkspaceGitPreviewView: View {
         .onChange(of: review.search != nil) { active in
             if active { focused = .search }
         }
+        .onChange(of: review.showingHistory) { active in
+            focused = active ? nil : .files
+        }
     }
 
     private var backHint: String {
-        review.comparison == nil ? localized("Esc  Back to Terminal") : localized("Esc  Git Changes")
+        if review.comparison == nil { return localized("Esc  Back to Terminal") }
+        return review.section == .history ? localized("Esc  Commit History") : localized("Esc  Git Changes")
     }
 
     private var back: some View {
@@ -128,31 +134,69 @@ struct WorkspaceGitPreviewView: View {
         } label: {
             Image(systemName: "chevron.backward").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .accessibilityLabel(comparing ? localized("Git Changes") : localized("Back to Terminal"))
-        .help(backHint)
+        .accessibilityLabel(comparing ? review.section.title : localized("Back to Terminal"))
+        .help(review.showingHistory ? localized("Back to Terminal") : backHint)
     }
 
     private var refresh: some View {
         Button { review.refresh() } label: {
             Image(systemName: "arrow.clockwise").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .accessibilityLabel("Refresh Changes").help("Refresh Changes (⌘R)")
+        .accessibilityLabel("Refresh").help("⌘R  Refresh")
         .disabled(review.loading || review.busy)
+    }
+
+    private func header(_ size: CGSize) -> some View {
+        HStack(spacing: 4) {
+            back
+            if review.comparison == nil {
+                let hint = localized("⌘[  Changes    ⌘]  History")
+                Picker("Git", selection: Binding(get: { review.section }, set: review.selectSection)) {
+                    Text("Changes").tag(WorkspaceGitPreview.Section.changes)
+                    Text("History").tag(WorkspaceGitPreview.Section.history)
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                .frame(maxWidth: 160)
+                .accessibilityHint(hint).help(hint)
+                .disabled(review.operations == nil)
+            } else {
+                Text("Review Changes").font(.headline)
+            }
+            Spacer(minLength: 0)
+            if review.showingHistory && size.width >= 560 {
+                GitHistoryControls(review: review, history: review.history)
+            }
+            refresh
+            if review.comparison == nil {
+                GitRepositoryMenu(review: review, availableSize: size)
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 44)
+    }
+
+    private func history(_ size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            header(size)
+            if size.width < 560 {
+                GitHistoryControls(review: review, history: review.history)
+                    .padding(.horizontal, 14).padding(.bottom, 8)
+            }
+            Divider()
+            GitOperationNotice(review: review)
+            refreshNotice
+            if review.loading || review.failure != nil {
+                status
+            } else {
+                GitHistoryView(review: review, history: review.history, width: size.width)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func files(_ layout: WorkspaceGitPreviewLayout, availableSize: CGSize) -> some View {
         let compact = layout.compact
         return VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                back
-                Text(review.comparison == nil ? localized("Git Changes") : localized("Review Changes")).font(.headline)
-                Spacer()
-                refresh
-                if review.comparison == nil {
-                    GitRepositoryMenu(review: review, availableSize: availableSize)
-                }
-            }
-            .padding(.horizontal, 8).frame(height: 44)
+            header(availableSize)
             if compact {
                 WorkspaceGitPreviewTitle(review: review, width: layout.filesWidth - 24)
                     .padding(.bottom, 10)

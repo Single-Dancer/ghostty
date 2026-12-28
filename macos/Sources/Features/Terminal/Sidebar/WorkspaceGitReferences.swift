@@ -5,6 +5,8 @@ struct GitHistoryEntry: Identifiable, Sendable {
     let date: String
     let author: String
     let subject: String
+    var parents: [String] = []
+    var references = ""
 }
 
 struct GitLocalBranch: Identifiable, Equatable, Sendable {
@@ -56,7 +58,7 @@ extension WorkspaceGitOperations {
         return entries.compactMap { $0[1].isEmpty ? $0[0] : nil }
     }
 
-    private func fields(_ arguments: [String], count: Int) async throws -> [[String]] {
+    func fields(_ arguments: [String], count: Int, displayField: Int? = nil) async throws -> [[String]] {
         guard try WorkspaceCheckoutIdentity(snapshot.root) == identity else { throw WorkspaceGitError.invalidWorktree }
         let data = try await WorkspaceGit.preview(
             in: snapshot.root, WorkspaceGit.previewCheckout + arguments, maxBytes: 2 * 1_024 * 1_024
@@ -71,6 +73,11 @@ extension WorkspaceGitOperations {
             try (start..<(start + count)).map { index in
                 var bytes = values[index]
                 if index == start, bytes.first == 10 { bytes = bytes.dropFirst() }
+                if index - start == displayField {
+                    // Git emits raw ref bytes in %D. Only display labels may replace invalid UTF-8.
+                    // swiftlint:disable:next optional_data_string_conversion
+                    return String(decoding: bytes, as: UTF8.self)
+                }
                 guard let text = String(data: bytes, encoding: .utf8) else {
                     throw WorkspaceGitError.gitMessage("Cannot read Git output.")
                 }

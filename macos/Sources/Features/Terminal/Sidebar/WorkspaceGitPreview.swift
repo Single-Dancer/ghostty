@@ -11,10 +11,17 @@ final class WorkspaceGitPreview: ObservableObject {
     }
 
     enum Focus { case files, search, code, commit }
+    enum Section {
+        case changes, history
+        var title: String { self == .changes ? localized("Git Changes") : localized("Commit History") }
+    }
 
     let source: UUID
     let directory: URL
     let navigation = WorkspaceDiffNavigation()
+    let history = WorkspaceGitHistory()
+    @Published private(set) var section: Section = .changes
+    var showingHistory: Bool { section == .history && comparison == nil }
     var reviewOrigin: WorkspaceReviewTarget.Origin?
     @Published private(set) var reviewTarget: WorkspaceReviewTarget?
     @Published var notesSheet: NotesSheet?
@@ -51,7 +58,7 @@ final class WorkspaceGitPreview: ObservableObject {
         return scanError.localizedDescription
     }
     var canFind: Bool {
-        guard !loading, scanError == nil, case .diff(let diff) = detail else { return false }
+        guard !showingHistory, !loading, scanError == nil, case .diff(let diff) = detail else { return false }
         return diff.hunkCount > 0
     }
     var canCompare: Bool { text != nil }
@@ -115,6 +122,20 @@ final class WorkspaceGitPreview: ObservableObject {
         showComparison(nil)
     }
 
+    func selectSection(_ section: Section) {
+        guard section != self.section, let operations else { return }
+        showFileList()
+        self.section = section
+        switch section {
+        case .history:
+            read?.cancel()
+            history.load(operations, allBranches: history.allBranches)
+        case .changes:
+            history.stop()
+            applyFilter(reload: true)
+        }
+    }
+
     func showComparison(_ comparison: GitRevisionComparison?) {
         guard !busy, !stopped else { return }
         // Never expose the previous mode's list as writable while reloading.
@@ -129,17 +150,22 @@ final class WorkspaceGitPreview: ObservableObject {
         result = nil
         showFileList()
         self.comparison = comparison
-        refresh()
+        refresh(restoringHistory: showingHistory)
     }
 
     func stop() {
         stopped = true
         scan?.cancel()
         read?.cancel()
+        history.stop()
         watch = nil
     }
 
     func refresh() {
+        refresh(restoringHistory: false)
+    }
+
+    private func refresh(restoringHistory: Bool) {
         guard !busy else { return }
         let flushed = watch?.flush() ?? 0
         stop()
@@ -169,12 +195,26 @@ final class WorkspaceGitPreview: ObservableObject {
                 }
                 guard !Task.isCancelled, let self else { return }
                 if let root, snapshot.root.path != root.path { throw WorkspaceGitError.invalidWorktree }
+                if self.identity == nil, comparison == nil, reviewOrigin?.base == nil,
+                   snapshot.files.isEmpty, commitMessage.isEmpty {
+                    section = .history
+                }
+                if restoringHistory, showingHistory {
+                    // The detail view has no worktree watch. Recheck refs before
+                    // enabling actions on any rows saved from the previous visit.
+                    await history.restore(WorkspaceGitOperations(snapshot: snapshot, identity: checked))
+                    guard !Task.isCancelled else { return }
+                }
                 root = snapshot.root
                 self.identity = checked
                 self.isLinked = checked.gitDirectory != checked.commonDirectory
                 self.snapshot = snapshot
                 loading = false
-                applyFilter(reload: true)
+                if !showingHistory {
+                    applyFilter(reload: true)
+                } else if !restoringHistory, let operations {
+                    history.load(operations, allBranches: history.allBranches)
+                }
                 if openNotesAfterRefresh, let reviewTarget {
                     openNotesAfterRefresh = false
                     notesSheet = .init(target: reviewTarget)

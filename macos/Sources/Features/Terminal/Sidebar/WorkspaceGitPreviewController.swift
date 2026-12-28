@@ -65,7 +65,11 @@ extension TerminalController {
             if !event.isARepeat { review.commit() }
             return true
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        let shortcut = event.charactersIgnoringModifiers?.lowercased()
+        switch shortcut {
+        case "[", "]":
+            guard review.operations != nil, (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+            if !event.isARepeat { review.selectSection(shortcut == "[" ? .changes : .history) }
         case "f":
             if review.canFind {
                 review.showDetail = true
@@ -83,6 +87,9 @@ extension TerminalController {
         guard event.type == .keyDown, let review = sidebar.gitPreview, terminalViewContainer?.focusedGitPreviewHost != nil,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if review.showingHistory {
+            return handleHistoryKey(event, review: review)
+        }
         if review.focus == .commit {
             // AppKit normally submits a field on Return and selects the draft.
             // Reserve submission for Command-Return so the body stays editable.
@@ -90,7 +97,8 @@ extension TerminalController {
                 editor.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
-            guard event.keyCode == Ghostty.Input.Key.escape.keyCode || event.keyCode == Ghostty.Input.Key.tab.keyCode else { return false }
+            let forwardTab = event.keyCode == Ghostty.Input.Key.tab.keyCode && !event.modifierFlags.contains(.shift)
+            guard forwardTab || event.keyCode == Ghostty.Input.Key.escape.keyCode else { return false }
             review.showFileList()
             return true
         }
@@ -111,6 +119,9 @@ extension TerminalController {
             if event.modifierFlags.contains(.shift), !reading, review.focus == .files, review.showsCommitPanel, !review.busy {
                 review.showFileList()
                 review.focus = .commit
+            } else if !reading, review.focus == .files, !review.canFind, !review.showDetail, !review.hideFiles, review.operations != nil {
+                // With no diff to focus, let AppKit advance through the preview controls.
+                return false
             } else if reading || !review.canFind {
                 review.showFileList()
             } else {
@@ -128,6 +139,30 @@ extension TerminalController {
             review.showDetail = true
             review.focus = .code
             review.navigation.focus()
+        default: return false
+        }
+        return true
+    }
+
+    private func handleHistoryKey(_ event: NSEvent, review: WorkspaceGitPreview) -> Bool {
+        let history = review.history
+        if event.keyCode == Ghostty.Input.Key.escape.keyCode {
+            if history.comparing {
+                history.comparing = false
+            } else {
+                closeGitPreview()
+            }
+            return true
+        }
+        // SHA fields need their own Return, Tab and cursor keys.
+        guard (window?.firstResponder as? NSTextView)?.isFieldEditor != true,
+              review.operations != nil else { return false }
+        switch event.keyCode {
+        case Ghostty.Input.Key.arrowUp.keyCode: history.move(-1)
+        case Ghostty.Input.Key.arrowDown.keyCode: history.move(1)
+        case Ghostty.Input.Key.enter.keyCode:
+            if history.selection == nil { history.move(1) }
+            if let id = history.selection, !event.isARepeat { review.showComparison(.commit(id)) }
         default: return false
         }
         return true

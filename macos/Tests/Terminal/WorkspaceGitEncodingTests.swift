@@ -5,6 +5,46 @@ import Testing
 struct WorkspaceGitEncodingTests {
     private typealias Repository = WorkspaceGitChangesTests.Repository
 
+    private func packNonUTF8Refs(_ prefixes: [String], at commit: String, in repo: Repository) throws {
+        // Packed refs preserve arbitrary Git name bytes without filesystem normalization.
+        var refs = Data()
+        for prefix in prefixes {
+            refs.append(contentsOf: "\(commit) \(prefix)/r".utf8)
+            refs.append(0xe9)
+            refs.append(contentsOf: "lease\n".utf8)
+        }
+        try refs.write(to: repo.root.appendingPathComponent(".git/packed-refs"))
+        try repo.git("fsck", "--no-progress")
+    }
+
+    @Test func nonUTF8TagDoesNotHideCommitHistory() async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        try repo.git("commit", "--allow-empty", "-m", "base")
+        let base = try await WorkspaceGit.read(in: repo.root, "rev-parse", "HEAD")
+        try repo.git("commit", "--allow-empty", "-m", "tip")
+        try packNonUTF8Refs(["refs/tags"], at: base, in: repo)
+        let snapshot = try await WorkspaceGitChanges.snapshot(in: repo.root)
+        let operations = try WorkspaceGitOperations(snapshot: snapshot, identity: WorkspaceCheckoutIdentity(repo.root))
+        for allBranches in [true, false] {
+            let page = try await operations.historyPage(allBranches: allBranches)
+            #expect(page.rows.map(\.id) == [snapshot.head, base])
+            let tagged = try #require(page.rows.last?.commit)
+            #expect(tagged.references.contains("tag: r\u{fffd}lease"))
+        }
+    }
+
+    @Test func nonUTF8BranchNamesRemainInvalidForOperations() async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        try repo.git("commit", "--allow-empty", "-m", "base")
+        let snapshot = try await WorkspaceGitChanges.snapshot(in: repo.root)
+        try packNonUTF8Refs(["refs/heads", "refs/remotes/origin"], at: snapshot.head, in: repo)
+        let operations = try WorkspaceGitOperations(snapshot: snapshot, identity: WorkspaceCheckoutIdentity(repo.root))
+        await #expect(throws: WorkspaceGitError.self) { _ = try await operations.branches() }
+        await #expect(throws: WorkspaceGitError.self) { _ = try await operations.trackingBranches() }
+    }
+
     @Test func leadingByteOrderMarkIsPartOfTheGitPath() async throws {
         let repo = try Repository()
         defer { repo.cleanUp() }

@@ -15,12 +15,12 @@ extension WorkspaceGitPreview {
     }
 
     var showsCommitPanel: Bool {
-        guard comparison == nil, let snapshot, failure == nil else { return false }
+        guard comparison == nil, !showingHistory, let snapshot, failure == nil else { return false }
         return !snapshot.files.isEmpty || !commitMessage.isEmpty
     }
 
     var canCommit: Bool {
-        operations?.snapshot.canCommit == true && !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !showingHistory && operations?.snapshot.canCommit == true && !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func commit() {
@@ -69,7 +69,7 @@ extension WorkspaceGitPreview {
     }
 
     var hunkAction: WorkspaceDiffView.HunkAction? {
-        guard let file = selected, canApplyHunks, !ignoringWhitespace, operations != nil else { return nil }
+        guard !showingHistory, let file = selected, canApplyHunks, !ignoringWhitespace, operations != nil else { return nil }
         let label = file.group == .staged ? localized("Unstage Hunk") : localized("Stage Hunk")
         return .init(title: label) { [weak self, revision] index in
             self?.changeHunk(index, file: file, revision: revision)

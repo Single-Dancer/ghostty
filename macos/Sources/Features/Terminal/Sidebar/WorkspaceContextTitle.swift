@@ -171,7 +171,7 @@ private struct WorkspaceBranchButton: NSViewRepresentable {
         button.open = open
         button.title = name
         button.font = .systemFont(ofSize: compact ? 13 : 12)
-        button.toolTip = localized("View Git Changes (\(name))")
+        button.toolTip = localized("View Git Changes and History (\(name))")
         button.setAccessibilityLabel(button.toolTip)
     }
 

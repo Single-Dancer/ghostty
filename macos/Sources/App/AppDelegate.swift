@@ -329,7 +329,7 @@ class AppDelegate: NSObject,
         TerminalThemeStore.shared.installMenu(after: menuSessionSwitcher)
         if let menu = menuSessionSwitcher?.menu, let switcher = menuSessionSwitcher {
             menuGitChanges = menu.insertItem(
-                withTitle: "View Git Changes", action: #selector(TerminalController.showGitChanges(_:)),
+                withTitle: "View Git Changes and History", action: #selector(TerminalController.showGitChanges(_:)),
                 keyEquivalent: "", at: menu.index(of: switcher) + 1
             )
             if let menuGitChanges { InterfaceLanguageMenu.shared.register(menuGitChanges) }
