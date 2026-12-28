@@ -173,11 +173,15 @@ final class MoonlitRenderer {
 
         encoder.setRenderPipelineState(performance)
         encoder.setFragmentTexture(pitchAtlas, index: 0)
-        var illumination = scene.moonIllumination
-        encoder.setVertexBytes(&illumination, length: MemoryLayout.size(ofValue: illumination), index: 0)
-        // One moon, one string, one stop and a separate quad for each drifting name.
-        let instances = scene.notes.isEmpty ? 1 : 3 + scene.notes.count
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances)
+        var moonLight = scene.moonLight
+        encoder.setVertexBytes(&moonLight, length: MemoryLayout.size(ofValue: moonLight), index: 0)
+        // Skip expired string/stop pairs at the front. The moon stays at 4
+        // and each drifting name retains its own quad starting at 5.
+        let ringing = scene.notes.prefix(2).prefix { $0.age < 0.94 }.count
+        encoder.drawPrimitives(
+            type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+            instanceCount: 2 * ringing + 1 + scene.notes.count, baseInstance: 4 - 2 * ringing
+        )
 
         encoder.setRenderPipelineState(mist)
         encoder.setFragmentTexture(noise, index: 0)

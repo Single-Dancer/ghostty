@@ -12,44 +12,82 @@ struct MoonlitPerformance {
     // The score and any in-flight transition survive a narrow window's
     // Metal layer. All updates run on the renderer's serial queue.
     final class Progress {
-        private static let crescent: Float = 0.125
-        private static let returnDuration: Float = 0.6
+        // A 1/8-lit crescent is one score away from full. At the same angular
+        // speed the remaining arc to new moon takes about five more plucks.
+        private static let crescentAngle = acos(2.0 * 0.125 - 1)
+        private static let crescentToNew = 5
         private var plucks = 0
-        private var start = crescent
-        private var target = crescent
-        private var elapsed: Float = 1
-        private var interval: Float = 0
+        private var moonStep = -MoonlitPerformance.pitchNames.count
+        private var remainingSteps = 0.0
+        private var stepsPerSecond = 0.0
+        private var elapsed: TimeInterval = 0
+        private var interval: TimeInterval = 0
+        private var quickPhrase = Bool.random()
+        private var intervalsLeft = 0
 
         fileprivate var readyForPluck: Bool { elapsed >= interval }
 
-        fileprivate var illumination: Float {
-            let duration: Float = target < start ? Self.returnDuration : 0.56
-            let fraction = min(1, elapsed / duration)
-            let eased = fraction * fraction * (3 - 2 * fraction)
-            return start + (target - start) * eased
+        fileprivate var moonLight: SIMD2<Float> {
+            // Zero is full moon. The horizontal component changes sign only
+            // when the light points straight toward or away from the viewer.
+            let step = Double(moonStep) - remainingSteps
+            let distance = abs(step)
+            let score = Double(MoonlitPerformance.pitchNames.count)
+            let angle: Double
+            if distance <= score {
+                angle = Self.crescentAngle * (distance / score)
+            } else {
+                let remaining = (distance - score) / Double(Self.crescentToNew)
+                angle = Self.crescentAngle + (.pi - Self.crescentAngle) * remaining
+            }
+            let horizontal = step < 0 ? sin(angle) : -sin(angle)
+            return SIMD2(Float(horizontal), Float(cos(angle)))
         }
 
         fileprivate func nextPitch() -> Int {
             let count = MoonlitPerformance.pitchNames.count
             let pitch = plucks % count
-            // The first pass starts at a crescent. On later passes 黄钟
-            // returns to it, leaving the other fifteen notes to fill the disc.
-            let fraction = plucks < count ? Float(pitch + 1) / Float(count) : Float(pitch) / Float(count - 1)
-            start = illumination
-            target = Self.crescent + (1 - Self.crescent) * fraction
-            elapsed = 0
-            interval = .random(in: 0.76...1.06)
             plucks += 1
+            let newMoon = count + Self.crescentToNew
+            if moonStep == newMoon { moonStep = -newMoon }
+            moonStep += 1
+            // A short command can pluck again before the previous arc finishes.
+            // Carry that distance forward so the visible phase never jumps.
+            remainingSteps += 1
+            elapsed = 0
+            interval = nextInterval(after: pitch)
+            stepsPerSecond = remainingSteps / interval
             return pitch
         }
 
-        fileprivate func finishCommand() {
-            // A new command can pluck as soon as the moon settles and the name clears a column.
-            if interval > Self.returnDuration { interval = Self.returnDuration }
+        private func nextInterval(after pitch: Int) -> TimeInterval {
+            // Three fast gaps and one slow gap still give the oldest of four
+            // drifting seals its full 2.8 seconds to fade.
+            if intervalsLeft == 0 {
+                quickPhrase.toggle()
+                intervalsLeft = .random(in: quickPhrase ? 2...3 : 2...4)
+            }
+            intervalsLeft -= 1
+            return .random(in: Self.intervalRange(after: pitch, quickPhrase: quickPhrase))
         }
 
-        fileprivate func advance(by seconds: Float) {
+        static func intervalRange(after pitch: Int, quickPhrase: Bool) -> ClosedRange<TimeInterval> {
+            guard quickPhrase else { return 1.36...1.80 }
+            // Returning from string I to IV needs extra room between columns.
+            if pitch == MoonlitPerformance.pitchNames.count - 1 { return 0.85...1.05 }
+            return 0.48...0.65
+        }
+
+        fileprivate func finishCommand() {
+            // Independent commands keep the same debounce regardless of the phrase.
+            guard interval > 0, interval != 0.6 else { return }
+            interval = 0.6
+            stepsPerSecond = 1 / interval
+        }
+
+        fileprivate func advance(by seconds: TimeInterval) {
             if !readyForPluck { elapsed += seconds }
+            remainingSteps = max(0, remainingSteps - seconds * stepsPerSecond)
         }
     }
 
@@ -60,8 +98,9 @@ struct MoonlitPerformance {
         self.progress = progress
     }
 
-    /// Matches moonlit::Pluck. The newest pluck owns the vibrating string,
-    /// while up to three older names can still drift across the sky.
+    /// Newest first, matching moonlit::Pluck. A sustained command needs at most
+    /// four seals. Interruptions can shorten slow gaps, but at least 0.48 seconds
+    /// between plucks still limits the 2.8-second fade to six live seals.
     private(set) var notes: [Pluck] = []
 
     struct Pluck {
@@ -97,7 +136,8 @@ struct MoonlitPerformance {
         }
     }
 
-    var moonIllumination: Float { progress.illumination }
+    /// Unit light direction in the plane of the screen's horizontal axis and the viewer.
+    var moonLight: SIMD2<Float> { progress.moonLight }
 
     mutating func setPlaying(_ playing: Bool, animated: Bool) {
         guard active != playing else { return }
@@ -113,7 +153,7 @@ struct MoonlitPerformance {
         guard seconds > 0 else { return }
         let step = min(seconds, 0.25)
         // Finish even if the command ended between frames.
-        progress.advance(by: Float(step))
+        progress.advance(by: step)
         for index in notes.indices { notes[index].age += Float(step) }
         notes.removeAll { $0.age >= 2.8 }
         pluckIfReady()
@@ -125,7 +165,6 @@ struct MoonlitPerformance {
             return
         }
         guard progress.readyForPluck else { return }
-        if notes.count == 4 { notes.removeLast() }
         notes.insert(Pluck(pitch: progress.nextPitch()), at: 0)
     }
 }

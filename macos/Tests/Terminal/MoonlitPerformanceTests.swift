@@ -3,6 +3,10 @@ import Foundation
 import Testing
 @testable import Ghostty
 
+private extension MoonlitPerformance {
+    var moonIllumination: Float { (1 + moonLight.y) / 2 }
+}
+
 struct MoonlitPerformanceTests {
     @Test @MainActor func commandEndOverridesStaleProgressOnlyInItsOwnPane() {
         let shell = UUID()
@@ -18,7 +22,7 @@ struct MoonlitPerformanceTests {
         #expect(!MoonlitWindView.hasTask(commands: [:], progress: [other: busy]))
     }
 
-    @Test func moonWaitsAtCrescentAndEasesOncePerPluck() {
+    @Test func moonWaitsAtCrescentAndAdvancesOncePerPluck() {
         var scene = MoonlitPerformance()
         let crescent = scene.moonIllumination
         #expect(crescent == 0.125)
@@ -37,38 +41,66 @@ struct MoonlitPerformanceTests {
         for _ in 0..<3 { scene.advance(by: 0.2) }
         let settled = scene.moonIllumination
         #expect(partial < settled)
-        #expect(settled == crescent + (1 - crescent) / 16)
+        #expect(settled > 0.17 && settled < 0.19)
         for _ in 0..<400 { scene.advance(by: 0.25) }
         #expect(scene.moonIllumination == settled)
     }
 
-    @Test func moonHoldsAtFullUntilTheNextHuangzhongAndRepeats() {
+    @Test func moonWaxesAndWanesAtTheSamePaceAcrossPitchCycles() {
         var scene = MoonlitPerformance()
-        let crescent = scene.moonIllumination
-        for cycle in 0..<3 {
-            for pitch in MoonlitPerformance.pitchNames.indices {
-                let previous = scene.moonIllumination
-                scene.setPlaying(true, animated: true)
-                scene.setPlaying(false, animated: true)
-                #expect(scene.notes.first?.pitch == UInt16(pitch))
-                #expect(scene.moonIllumination == previous)
-                let returning = cycle > 0 && pitch == 0
-                for _ in 0..<4 {
-                    let before = scene.moonIllumination
-                    scene.advance(by: 1.0 / 6)
-                    let after = scene.moonIllumination
-                    #expect(returning ? after < before : after > before)
-                }
-                if returning { #expect(scene.moonIllumination == crescent) }
-                if pitch < 15 { #expect(scene.moonIllumination < 1) }
+        let count = MoonlitPerformance.pitchNames.count
+        var waxing = [scene.moonIllumination]
+        for step in 1...(2 * count) {
+            let previous = scene.moonIllumination
+            scene.setPlaying(true, animated: true)
+            scene.setPlaying(false, animated: true)
+            #expect(scene.notes.first?.pitch == UInt16((step - 1) % count))
+            #expect(scene.moonIllumination == previous)
+            for _ in 0..<4 {
+                let before = scene.moonIllumination
+                scene.advance(by: 1.0 / 6)
+                let after = scene.moonIllumination
+                #expect(step <= count ? after > before : after < before)
             }
-            #expect(scene.moonIllumination == 1)
-            for _ in 0..<40 { scene.advance(by: 0.25) }
-            #expect(scene.moonIllumination == 1)
+            if step <= count {
+                waxing.append(scene.moonIllumination)
+                #expect(scene.moonLight.x >= 0)
+            } else {
+                #expect(scene.moonLight.x < 0)
+                #expect(abs(scene.moonIllumination - waxing[2 * count - step]) < 0.00001)
+            }
+            if step == count {
+                for _ in 0..<40 { scene.advance(by: 0.25) }
+                #expect(scene.moonIllumination == 1)
+            }
+            if step == count + 1 { #expect(scene.moonIllumination > 0.99) }
+        }
+        #expect(abs(scene.moonIllumination - 0.125) < 0.00001)
+    }
+
+    @Test func moonCrossesNewMoonWithoutFlippingTheCrescentOrResettingTheScore() {
+        var scene = MoonlitPerformance()
+        let initial = scene.moonLight
+        let pitches = MoonlitPerformance.pitchNames.count
+        let orbit = 42
+        for step in 1...(2 * orbit) {
+            let before = scene.moonLight
+            scene.setPlaying(true, animated: true)
+            scene.setPlaying(false, animated: true)
+            #expect(scene.notes.first?.pitch == UInt16((step - 1) % pitches))
+            #expect(abs(scene.moonLight.x - before.x) < 0.00001)
+            #expect(scene.moonLight.y == before.y)
+            for _ in 0..<4 { scene.advance(by: 0.2) }
+            let light = scene.moonLight
+            // Each pluck rotates the light forward by about 8.5 degrees.
+            let turn = before.x * light.y - before.y * light.x
+            #expect(turn > 0.14 && turn < 0.16)
+            if step % orbit == pitches + orbit / 2 { #expect(scene.moonIllumination == 0) }
+            if step % orbit == 0 { #expect(light == initial) }
         }
     }
 
-    @Test func interruptedMoonReturnContinuesFromTheVisiblePhase() {
+    @Test func interruptedWaningContinuesFromTheVisiblePhase() {
         let progress = MoonlitPerformance.Progress()
         var scene = MoonlitPerformance(progress: progress)
         for _ in 0..<16 {
@@ -78,46 +110,52 @@ struct MoonlitPerformanceTests {
         }
         scene.setPlaying(true, animated: true)
         scene.advance(by: 0.2)
-        let partial = scene.moonIllumination
-        #expect(partial > 0.5 && partial < 1)
+        let partial = scene.moonLight
+        #expect(partial.x < 0 && partial.y > 0.99)
         scene.pause()
         var restored = MoonlitPerformance(progress: progress)
-        #expect(restored.moonIllumination == partial)
-        for _ in 0..<3 { restored.advance(by: 0.2) }
-        #expect(restored.moonIllumination == 0.125)
+        #expect(restored.moonLight == partial)
+        for _ in 0..<5 { restored.advance(by: 0.2) }
+        #expect(restored.moonLight.x < partial.x)
+        #expect(restored.moonIllumination > 0.99 && restored.moonIllumination < 1)
     }
 
     @Test(arguments: [6, 10, 20], [false, true])
-    func sustainedCommandResumesThroughBothMoonEndpoints(frameRate: Int, rebuild: Bool) throws {
+    func sustainedCommandResumesThroughFullMoon(frameRate: Int, rebuild: Bool) throws {
         let progress = MoonlitPerformance.Progress()
         var scene = MoonlitPerformance(progress: progress)
         let frame = 1.0 / Double(frameRate)
         scene.setPlaying(true, animated: true)
         for pitch: UInt16 in [15, 0] {
-            for _ in 0..<(20 * frameRate) {
+            for _ in 0..<(32 * frameRate) {
                 if scene.notes.first?.pitch == pitch { break }
                 scene.advance(by: frame)
             }
             try #require(scene.notes.first?.pitch == pitch)
             scene.advance(by: 0.2)
-            let partial = scene.moonIllumination
+            let partial = scene.moonLight
             scene.pause()
             if rebuild {
                 scene = MoonlitPerformance(progress: progress)
                 scene.setPlaying(true, animated: true)
             }
-            #expect(scene.moonIllumination == partial)
+            #expect(scene.moonLight == partial)
             #expect(scene.notes.isEmpty)
 
-            // At 0.7 visible seconds the moon has settled, before even the fastest next pluck.
-            for _ in 0..<(frameRate / 2) { scene.advance(by: frame) }
-            #expect(scene.moonIllumination == (pitch == 15 ? 1 : 0.125))
+            // At 0.4 visible seconds even a quick phrase is still on the same note.
+            scene.advance(by: 0.2)
+            #expect(scene.moonLight.x < partial.x)
             #expect(scene.notes.isEmpty)
-            for _ in 0..<Int(ceil(0.36 / frame)) {
+            for _ in 0..<Int(ceil(1.4 / frame)) {
                 scene.advance(by: frame)
                 if !scene.notes.isEmpty { break }
             }
             #expect(scene.notes.first?.pitch == (pitch == 15 ? 0 : 1))
+            if pitch == 15 {
+                #expect(scene.moonIllumination == 1)
+            } else {
+                #expect(scene.moonLight.x < 0 && scene.moonIllumination > 0.99)
+            }
         }
     }
 
@@ -134,8 +172,10 @@ struct MoonlitPerformanceTests {
         #expect(MoonlitPerformance().moonIllumination < partial)
         for _ in 0..<2 { restored.advance(by: 0.2) }
         #expect(restored.moonIllumination > partial)
+        let beforeNextPluck = restored.moonLight
         restored.setPlaying(true, animated: true)
         #expect(restored.notes.first?.pitch == 1)
+        #expect(restored.moonLight == beforeNextPluck)
     }
 
     @Test func commandsBetweenFramesStillPluckOnceThenFade() {
@@ -149,6 +189,33 @@ struct MoonlitPerformanceTests {
         #expect(scene.notes.count == 1)
         for _ in 0..<30 { scene.advance(by: 0.1) }
         #expect(scene.notes.isEmpty)
+    }
+
+    @Test func shortCommandsLetAnInterruptedQuickPhraseFade() throws {
+        var scene = MoonlitPerformance()
+        scene.setPlaying(true, animated: true)
+        // Even after four slow gaps the first pair of quick gaps fits in ten seconds.
+        for _ in 0..<(10 * 20) {
+            scene.advance(by: 0.05)
+            if scene.notes.count >= 3, scene.notes[2].age < 1.4 { break }
+        }
+        try #require(scene.notes.count >= 3)
+        let first = scene.notes[2]
+        try #require(first.age < 1.4)
+        scene.setPlaying(false, animated: true)
+        for _ in 0..<2 {
+            for _ in 0..<3 { scene.advance(by: 0.2) }
+            scene.setPlaying(true, animated: true)
+            scene.setPlaying(false, animated: true)
+        }
+
+        // The first seal is 2.2–2.5 seconds old when the fifth appears.
+        #expect(scene.notes.count == 5)
+        scene.advance(by: 0.2)
+        #expect(scene.notes.last?.pitch == first.pitch)
+        for _ in 0..<2 { scene.advance(by: 0.25) }
+        #expect(scene.notes.count == 4)
+        #expect(scene.notes.last?.pitch != first.pitch)
     }
 
     @Test func bundledSealFontCoversEveryPitchWithoutFallback() throws {
@@ -205,13 +272,47 @@ struct MoonlitPerformanceTests {
         #expect(MemoryLayout<Pluck>.offset(of: \.frequency) == 12)
     }
 
+    @Test func fastPhrasesLeaveExtraTimeToReturnToStringIV() {
+        typealias Progress = MoonlitPerformance.Progress
+        let lastPitch = MoonlitPerformance.pitchNames.count - 1
+        #expect(Progress.intervalRange(after: lastPitch - 1, quickPhrase: true) == 0.48...0.65)
+        #expect(Progress.intervalRange(after: lastPitch, quickPhrase: true) == 0.85...1.05)
+        #expect(Progress.intervalRange(after: lastPitch - 1, quickPhrase: false) == 1.36...1.80)
+        #expect(Progress.intervalRange(after: lastPitch, quickPhrase: false) == 1.36...1.80)
+    }
+
+    @Test(arguments: [6, 10, 20])
+    func sustainedCommandGroupsFastAndSlowPlucks(frameRate: Int) throws {
+        var scene = MoonlitPerformance()
+        scene.setPlaying(true, animated: true)
+        let frame = 1.0 / Double(frameRate)
+        var intervals: [TimeInterval] = []
+        var frames = 0
+        for _ in 0..<(32 * frameRate) {
+            frames += 1
+            let oldest = scene.notes.count == 4 ? scene.notes.last?.age : nil
+            scene.advance(by: frame)
+            guard scene.notes.first?.age == 0 else { continue }
+            if let oldest { #expect(oldest + Float(frame) >= 2.799) }
+            intervals.append(Double(frames) * frame)
+            frames = 0
+            if intervals.count == 16 { break }
+        }
+        try #require(intervals.count == 16)
+        let pairs = zip(intervals, intervals.dropFirst())
+        #expect(pairs.contains { $0 < 0.75 && $1 < 0.75 })
+        #expect(pairs.contains { $0 > 1.2 && $1 > 1.2 })
+        // Crossing from string I to IV shifts the next seal toward the previous one.
+        #expect(intervals[15] >= 0.8)
+    }
+
     @Test(arguments: [6, 10, 20])
     func sustainedCommandUsesAllStringsAndBoundsParticles(frameRate: Int) {
         var scene = MoonlitPerformance()
         scene.setPlaying(true, animated: true)
         let lastPitch = MoonlitPerformance.pitchNames.count - 1
         let frame = 1.0 / Double(frameRate)
-        let maxFramesPerPitch = Int(ceil(1.06 / frame))
+        let maxFramesPerPitch = Int(ceil(1.8 / frame))
         var strings = Set<UInt8>()
         for _ in 0..<(lastPitch * maxFramesPerPitch) {
             scene.advance(by: frame)
@@ -238,7 +339,10 @@ struct MoonlitPerformanceTests {
         scene.advance(by: 3600)
         #expect(scene.moonIllumination < illumination + 1.0 / 16)
         #expect(scene.notes.isEmpty)
-        for _ in 0..<9 { scene.advance(by: 0.1) }
+        for _ in 0..<16 {
+            scene.advance(by: 0.1)
+            if !scene.notes.isEmpty { break }
+        }
         #expect(scene.notes.count == 1)
         #expect(scene.notes.first?.pitch == 1)
         scene.pause()
