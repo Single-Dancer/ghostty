@@ -1,3 +1,4 @@
+import IOSurface
 import Metal
 import QuartzCore
 
@@ -24,6 +25,8 @@ final class MoonlitRenderer {
     private let performance: MTLRenderPipelineState
     private let pitchAtlas: MTLTexture
     private let noise: MTLTexture
+    private let initialWind = MoonlitWind()
+    @MainActor private var initialFrame: IOSurfaceRef?
     private static let segments = 80
     private var points = [SIMD4<Float>](repeating: .zero, count: 2 * (segments + 1))
 
@@ -70,6 +73,71 @@ final class MoonlitRenderer {
                 withBytes: buffer.baseAddress!, bytesPerRow: 64, bytesPerImage: 64 * 64
             )
         }
+        worker.async { [weak self] in self?.makeInitialFrame() }
+    }
+
+    // A single transparent overlay for tabs that have never drawn. It uses
+    // the same artwork coordinates at every window size and no swap chain.
+    private func makeInitialFrame() {
+        let width = 800
+        let height = 407
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false
+        )
+        descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        descriptor.usage = .renderTarget
+        guard let surface = IOSurfaceCreate([
+            kIOSurfaceWidth: width, kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: 0x42475241 // BGRA
+        ] as CFDictionary),
+              let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0),
+              let command = encode(initialWind, performance: MoonlitPerformance(), into: texture) else {
+            Ghostty.logger.warning("Could not prepare the shared Moonlit frame")
+            return
+        }
+        command.addCompletedHandler { [weak self] buffer in
+            guard buffer.status == .completed else { return }
+            DispatchQueue.main.async { self?.initialFrame = surface }
+        }
+        command.commit()
+    }
+
+    /// Keep the Metal layer visible so presentation callbacks still fire.
+    /// A dropped drawable must not uncover the bare artwork underneath.
+    @MainActor struct FirstFrame {
+        private var placeholder: CALayer? = CALayer()
+        private var retried = false
+
+        mutating func takeRetryIfNeeded(staticFrameVisible: Bool) -> Bool {
+            guard staticFrameVisible, placeholder != nil, !retried else { return false }
+            retried = true
+            return true
+        }
+
+        func show(_ frame: IOSurfaceRef?, on layer: CALayer) -> Bool {
+            guard let placeholder, let frame, placeholder.superlayer == nil else { return false }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            // AppKit can resize the tab in a separate transaction. The
+            // placeholder must track its bounds without a second animation.
+            placeholder.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+            placeholder.contents = frame
+            placeholder.frame = layer.bounds
+            placeholder.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            layer.addSublayer(placeholder)
+            return true
+        }
+
+        mutating func didPresent(at time: CFTimeInterval) -> Bool {
+            guard time > 0 else { return false }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            placeholder?.removeFromSuperlayer()
+            placeholder = nil
+            return true
+        }
     }
 
     /// The layer is hosted by AppKit. All animation state and Metal work
@@ -78,12 +146,15 @@ final class MoonlitRenderer {
         let layer = CAMetalLayer()
         private let renderer: MoonlitRenderer
         private var wind = MoonlitWind()
+        private var waitingForPresentation = true
+        @MainActor private var firstFrame = FirstFrame()
+        @MainActor var staticFrameVisible = false
         private var performance: MoonlitPerformance
         private var previousTime: CFTimeInterval?
         private var timer: DispatchSourceTimer?
         private var frameRate = 0
 
-        init(renderer: MoonlitRenderer, progress: MoonlitPerformance.Progress) {
+        @MainActor init(renderer: MoonlitRenderer, progress: MoonlitPerformance.Progress) {
             self.renderer = renderer
             self.performance = MoonlitPerformance(progress: progress)
             layer.device = renderer.device
@@ -96,6 +167,11 @@ final class MoonlitRenderer {
             timer?.cancel()
         }
 
+        @MainActor func prepareFrame() {
+            let showing = firstFrame.show(renderer.initialFrame, on: layer)
+            schedule(rate: 0, redraw: true, matchInitialWind: showing)
+        }
+
         func setPlaying(_ playing: Bool) {
             renderer.worker.async { [weak self] in
                 guard let self else { return }
@@ -103,9 +179,10 @@ final class MoonlitRenderer {
             }
         }
 
-        func schedule(rate: Int, redraw: Bool) {
+        func schedule(rate: Int, redraw: Bool, matchInitialWind: Bool = false) {
             renderer.worker.async { [weak self] in
                 guard let self else { return }
+                if matchInitialWind && waitingForPresentation { wind = renderer.initialWind }
                 if frameRate != rate { setFrameRate(rate) }
                 if rate == 0 && redraw { render() }
             }
@@ -138,19 +215,43 @@ final class MoonlitRenderer {
                 }
                 previousTime = now
             }
-            renderer.draw(wind, performance: performance, on: layer)
+            guard let drawable = layer.nextDrawable(),
+                  let command = renderer.encode(wind, performance: performance, into: drawable.texture) else {
+                if waitingForPresentation { checkPresentation(at: 0) }
+                return
+            }
+            if waitingForPresentation {
+                drawable.addPresentedHandler { [weak self] frame in
+                    self?.checkPresentation(at: frame.presentedTime)
+                }
+            }
+            command.present(drawable)
+            command.commit()
+        }
+
+        private func checkPresentation(at time: CFTimeInterval) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if firstFrame.didPresent(at: time) {
+                    renderer.worker.async { self.waitingForPresentation = false }
+                } else if firstFrame.takeRetryIfNeeded(staticFrameVisible: staticFrameVisible) {
+                    // Static scenes have no timer to recover a skipped drawable.
+                    schedule(rate: 0, redraw: true)
+                }
+            }
         }
     }
 
-    private func draw(_ wind: MoonlitWind, performance scene: MoonlitPerformance, on layer: CAMetalLayer) {
-        guard let drawable = layer.nextDrawable() else { return }
+    private func encode(
+        _ wind: MoonlitWind, performance scene: MoonlitPerformance, into texture: MTLTexture
+    ) -> MTLCommandBuffer? {
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
         guard let command = queue.makeCommandBuffer(),
-              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         command.label = "Moonlit Wind"
         var motion = wind.motion
         if scene.notes.isEmpty {
@@ -199,7 +300,6 @@ final class MoonlitRenderer {
         encoder.setVertexBytes(&segments, length: MemoryLayout<UInt32>.size, index: 2)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: points.count, instanceCount: 2)
         encoder.endEncoding()
-        command.present(drawable)
-        command.commit()
+        return command
     }
 }

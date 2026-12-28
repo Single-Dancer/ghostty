@@ -1,5 +1,7 @@
 import CoreText
 import Foundation
+import IOSurface
+import QuartzCore
 import Testing
 @testable import Ghostty
 
@@ -8,6 +10,41 @@ private extension MoonlitPerformance {
 }
 
 struct MoonlitPerformanceTests {
+    @Test @MainActor func firstFrameSurvivesSkippedDrawablesAndIsNotReusedAfterPresentation() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 4, kIOSurfaceHeight: 4, kIOSurfaceBytesPerElement: 4,
+        ] as CFDictionary))
+        let layer = CALayer()
+        var first = MoonlitRenderer.FirstFrame()
+        #expect(!first.show(nil, on: layer))
+        #expect(first.show(surface, on: layer))
+        layer.bounds.size = CGSize(width: 1200, height: 564)
+        layer.layoutIfNeeded()
+        let overlay = try #require(layer.sublayers?.first)
+        #expect(overlay.bounds.size == layer.bounds.size)
+        #expect(overlay.animationKeys()?.isEmpty != false)
+        let skipped = first.didPresent(at: 0)
+        #expect(!skipped)
+        #expect(layer.sublayers?.count == 1)
+        let presented = first.didPresent(at: 1)
+        #expect(presented)
+        let lateRetry = first.takeRetryIfNeeded(staticFrameVisible: true)
+        #expect(!lateRetry)
+        #expect(overlay.animationKeys()?.isEmpty != false)
+        #expect(!first.show(surface, on: layer))
+        #expect(layer.sublayers?.isEmpty != false)
+    }
+
+    @Test @MainActor func aSkippedStaticFrameOnlyRetriesOnceWhileVisible() {
+        var first = MoonlitRenderer.FirstFrame()
+        let hidden = first.takeRetryIfNeeded(staticFrameVisible: false)
+        #expect(!hidden)
+        let retry = first.takeRetryIfNeeded(staticFrameVisible: true)
+        #expect(retry)
+        let repeated = first.takeRetryIfNeeded(staticFrameVisible: true)
+        #expect(!repeated)
+    }
+
     @Test @MainActor func commandEndOverridesStaleProgressOnlyInItsOwnPane() {
         let shell = UUID()
         let other = UUID()

@@ -12,6 +12,10 @@ class TerminalWindow: NSWindow {
     /// Posted when a terminal window will close
     static let terminalWillCloseNotification = Notification.Name("TerminalWindowWillClose")
 
+    /// Posted before AppKit orders a background tab to the front.
+    static let willSelectTab = Notification.Name("TerminalWindowWillSelectTab")
+    private(set) var isSelectingTab = false
+
     /// This is the key in UserDefaults to use for the default `level` value. This is
     /// used by the manual float on top menu item feature.
     static let defaultLevelKey: String = "TerminalDefaultLevel"
@@ -277,6 +281,21 @@ class TerminalWindow: NSWindow {
         tabTitleEditor.finishEditing(commit: true)
         NotificationCenter.default.post(name: Self.terminalWillCloseNotification, object: self)
         super.close()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        guard let selected = tabGroup?.selectedWindow, selected !== self, !isSelectingTab else {
+            super.makeKeyAndOrderFront(sender)
+            return
+        }
+
+        // AppKit may resize and display a restored tab before sending key,
+        // main and occlusion notifications. Prepare only the incoming window.
+        isSelectingTab = true
+        defer { isSelectingTab = false }
+        terminalController?.sidebar.showWindowTabs()
+        NotificationCenter.default.post(name: Self.willSelectTab, object: self)
+        super.makeKeyAndOrderFront(sender)
     }
 
     override func becomeKey() {

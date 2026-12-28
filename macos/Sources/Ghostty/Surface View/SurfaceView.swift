@@ -63,6 +63,7 @@ extension Ghostty {
                         SurfaceResizeOverlay(
                             geoSize: geo.size,
                             size: surfaceSize,
+                            isSelectingTab: (surfaceView.window as? TerminalWindow)?.isSelectingTab == true,
                             overlay: ghostty.config.resizeOverlay,
                             position: ghostty.config.resizeOverlayPosition,
                             duration: ghostty.config.resizeOverlayDuration,
@@ -226,6 +227,7 @@ extension Ghostty {
     struct SurfaceResizeOverlay: View {
         let geoSize: CGSize
         let size: ghostty_surface_size_s
+        let isSelectingTab: Bool
         let overlay: Ghostty.Config.ResizeOverlay
         let position: Ghostty.Config.ResizeOverlayPosition
         let duration: UInt
@@ -244,8 +246,7 @@ extension Ghostty {
 
         // This computed boolean is set to true when the overlay should be hidden.
         private var hidden: Bool {
-            // If we aren't ready yet then we wait...
-            if !ready { return true; }
+            if !ready || isSelectingTab { return true }
 
             // Hidden if we already processed this size.
             if lastSize == geoSize { return true; }
@@ -305,6 +306,11 @@ extension Ghostty {
             }
             .allowsHitTesting(false)
             .opacity(hidden ? 0 : 1)
+            // Only one split receives focus. Record each split's restored size
+            // before its async surface metrics arrive after tab selection.
+            .onChange(of: isSelectingTab ? geoSize : nil) { selectionSize in
+                if let selectionSize { lastSize = selectionSize }
+            }
             .task {
                 // Sleep chosen arbitrarily... a better long term solution would be to detect
                 // when the size stabilizes (coalesce a value) for the first time and then after
@@ -319,10 +325,11 @@ extension Ghostty {
 
                 // We only sleep if we're ready. If we're not ready then we want to set
                 // our last size right away to avoid a flash.
-                if ready {
+                if ready && !isSelectingTab {
                     try? await Task.sleep(nanoseconds: UInt64(duration) * 1_000_000)
                 }
 
+                guard !Task.isCancelled else { return }
                 lastSize = geoSize
             }
         }

@@ -80,6 +80,10 @@ struct MoonlitWindView: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
+            center.removeObserver(self, name: TerminalWindow.willSelectTab, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(prepareFrame), name: TerminalWindow.willSelectTab, object: window)
+            }
             for name in [
                 NSWindow.didChangeOcclusionStateNotification,
                 NSWindow.didBecomeKeyNotification,
@@ -94,6 +98,13 @@ struct MoonlitWindView: NSViewRepresentable {
             }
             updatePlayback()
             observeCommands()
+        }
+
+        @objc private func prepareFrame() {
+            // A restored tab can reach the screen before its occlusion notification.
+            // Draw once without starting its animation timer.
+            guard !visible, !screensAsleep else { return }
+            scene.prepareFrame()
         }
 
         private func observeCommands() {
@@ -145,6 +156,7 @@ struct MoonlitWindView: NSViewRepresentable {
                 visible: visible, key: window?.isKeyWindow == true, reduceMotion: reduceMotion,
                 lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState
             )
+            scene.staticFrameVisible = visible && frameRate == 0
             scene.schedule(rate: frameRate, redraw: visible && (!wasVisible || (wasPlaying && frameRate == 0)))
         }
 
@@ -153,7 +165,8 @@ struct MoonlitWindView: NSViewRepresentable {
             let size = MoonlitWindView.drawableSize(for: bounds.size)
             guard size != scene.layer.drawableSize, size.width > 0, size.height > 0 else { return }
             scene.layer.drawableSize = size
-            if visible && frameRate == 0 {
+            let selecting = (window as? TerminalWindow)?.isSelectingTab == true
+            if frameRate == 0 && (visible || (selecting && !screensAsleep)) {
                 scene.schedule(rate: 0, redraw: true)
             }
         }

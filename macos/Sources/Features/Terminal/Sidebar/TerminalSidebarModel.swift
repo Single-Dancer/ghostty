@@ -341,6 +341,11 @@ final class TerminalSidebarModel: ObservableObject {
             if !tabs.isEmpty { tabs = [] }
             return
         }
+        showWindowTabs()
+    }
+
+    func showWindowTabs() {
+        guard isVisible else { return }
         let ordered = windowTabs
         if !tabs.elementsEqual(ordered, by: { $0 === $1 }) { tabs = ordered }
     }

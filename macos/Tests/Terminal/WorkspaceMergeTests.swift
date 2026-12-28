@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Testing
 @testable import Ghostty
 
@@ -20,6 +21,53 @@ struct WorkspaceMergeTests {
         controller.window = window
         controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
         return controller
+    }
+
+    private func waitForSidebarRefresh() async {
+        // Tab group KVO queues its refresh on the main queue.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test func sidebarHasRowsBeforeAppKitPresentsAnInactiveTab() async throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        let first = try makeTab(identifier: identifier, defaults: defaults)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults)
+        defer { second.window?.close() }
+        let parent = try #require(first.window)
+        let child = try #require(second.window as? TerminalWindow)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        first.sidebar.refresh()
+        second.sidebar.refresh()
+        await waitForSidebarRefresh()
+        let expected = [first.sidebar.current, second.sidebar.current]
+        try #require(first.sidebar.tabs.elementsEqual(expected, by: { $0 === $1 }))
+        try #require(second.sidebar.tabs.isEmpty)
+
+        var prepared = false
+        let observer = NotificationCenter.default.publisher(for: TerminalWindow.willSelectTab, object: child)
+            .sink { _ in
+                #expect(group.selectedWindow === parent)
+                #expect(child.isSelectingTab)
+                #expect(second.sidebar.tabs.elementsEqual(expected, by: { $0 === $1 }))
+                prepared = true
+            }
+        defer { observer.cancel() }
+
+        second.sidebar.current.select()
+
+        #expect(prepared)
+        #expect(!child.isSelectingTab)
+        #expect(group.selectedWindow === child)
+        await waitForSidebarRefresh()
+        #expect(first.sidebar.tabs.isEmpty)
+        #expect(second.sidebar.tabs.elementsEqual(expected, by: { $0 === $1 }))
     }
 
     @Test func sidebarWidthsFollowTabsAndPersistSeparatelyByMode() throws {
