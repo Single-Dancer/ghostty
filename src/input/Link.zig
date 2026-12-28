@@ -49,6 +49,19 @@ pub const Highlight = union(enum) {
     /// detected.
     always_mods: Mods,
     hover_mods: Mods,
+
+    /// Built-in links additionally support Option-Command for file preview.
+    hover_open,
+
+    /// Hit testing and rendering must accept the same modifier combinations.
+    pub fn matchesMods(self: Highlight, mods: Mods) bool {
+        return switch (self) {
+            .always, .hover => true,
+            .always_mods, .hover_mods => |required| required.equal(mods),
+            .hover_open => mods.equal(@import("key.zig").ctrlOrSuper(.{})) or
+                (@import("builtin").os.tag == .macos and mods.equal(.{ .super = true, .alt = true })),
+        };
+    }
 };
 
 /// Returns a new oni.Regex that can be used to match the link.

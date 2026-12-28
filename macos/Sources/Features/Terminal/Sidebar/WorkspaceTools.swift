@@ -7,6 +7,7 @@ struct WorkspaceToolRequest: Identifiable {
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
         case dispatch(WorkspaceProject, context: String = "", initialDraft: WorkspaceTaskDraft? = nil)
+        case filePreview(URL, line: Int?)
     }
 
     let id = UUID()
@@ -21,6 +22,8 @@ struct WorkspaceToolRequest: Identifiable {
             WorkspaceTemplatesView(model: model, project: project)
         case .dispatch(let project, let context, let initialDraft):
             WorkspaceDispatchView(model: model, project: project, context: context, initialDraft: initialDraft)
+        case .filePreview(let fileURL, let line):
+            WorkspaceQuickFilePreviewView(model: model, fileURL: fileURL, initialLine: line)
         case .files(let project, let tree), .commands(let project, let tree):
             WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
         }

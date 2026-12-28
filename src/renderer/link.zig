@@ -28,11 +28,10 @@ pub const Link = struct {
         mouse_viewport: ?point.Coordinate,
         mouse_mods: inputpkg.Mods,
     ) bool {
+        if (!self.highlight.matchesMods(mouse_mods)) return false;
         return switch (self.highlight) {
-            .always => true,
-            .always_mods => |v| mouse_mods.equal(v),
-            .hover => mouse_viewport != null,
-            .hover_mods => |v| mouse_viewport != null and mouse_mods.equal(v),
+            .always, .always_mods => true,
+            .hover, .hover_mods, .hover_open => mouse_viewport != null,
         };
     }
 };
@@ -128,7 +127,7 @@ pub const Set = struct {
 
                 switch (link.highlight) {
                     .always, .always_mods => {},
-                    .hover, .hover_mods => if (mouse_viewport) |vp| {
+                    .hover, .hover_mods, .hover_open => if (mouse_viewport) |vp| {
                         for (map.items[start..end]) |pt| {
                             if (pt.eql(vp)) break;
                         } else continue;
@@ -388,4 +387,27 @@ test "renderCellMap mods no match" {
     try testing.expect(!result.contains(.{ .x = 3, .y = 0 }));
     try testing.expect(!result.contains(.{ .x = 1, .y = 1 }));
     try testing.expect(!result.contains(.{ .x = 1, .y = 2 }));
+}
+
+test "default link modifiers agree for hit testing and hover" {
+    const testing = std.testing;
+    const Config = @import("../config/Config.zig");
+    var config = try Config.default(testing.allocator);
+    defer config.deinit();
+    var set = try Set.fromConfig(testing.allocator, config.link.links.items);
+    defer set.deinit(testing.allocator);
+    const link = set.links[0];
+    const open = inputpkg.ctrlOrSuper(.{});
+    const preview = inputpkg.ctrlOrSuper(.{ .alt = true });
+    const mac = @import("builtin").os.tag == .macos;
+    const position: point.Coordinate = .{ .x = 0, .y = 0 };
+    try testing.expect(link.active(position, open));
+    try testing.expectEqual(mac, link.active(position, preview));
+    try testing.expectEqual(mac, link.highlight.matchesMods(preview));
+    try testing.expect(!link.active(null, preview));
+    try testing.expect(!link.active(position, .{}));
+    try testing.expect(!link.active(position, .{ .alt = true }));
+    try testing.expect(!link.active(position, inputpkg.ctrlOrSuper(.{ .shift = true })));
+    const custom: inputpkg.Link.Highlight = .{ .hover_mods = open };
+    try testing.expect(!custom.matchesMods(preview));
 }

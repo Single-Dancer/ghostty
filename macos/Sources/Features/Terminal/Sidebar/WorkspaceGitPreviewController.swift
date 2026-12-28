@@ -16,6 +16,18 @@ extension TerminalController {
         presentGitPreview(WorkspaceGitPreview(source: location.id, directory: URL(fileURLWithPath: path), root: root))
     }
 
+    func openGitCommitPreview(sha: String, in repoRoot: URL, for source: Ghostty.SurfaceView) {
+        guard window?.attachedSheet == nil, !commandPaletteIsShowing,
+              surfaceTree.contains(source), GitRevisionComparison.isCommitID(sha) else { return }
+        if sidebar.gitPreview != nil { closeGitPreview(restoreFocus: false) }
+        presentGitPreview(WorkspaceGitPreview(
+            source: source.id,
+            directory: repoRoot,
+            root: repoRoot,
+            comparison: .commit(sha)
+        ))
+    }
+
     // The overview refers to the checkout where the agent started, even if
     // the terminal now reports a different current directory.
     func openAgentReview(_ request: WorkspaceReviewRequest, source: Ghostty.SurfaceView) {

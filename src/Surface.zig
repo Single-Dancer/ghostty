@@ -4524,10 +4524,9 @@ fn linkAtPin(
 
     for (self.config.links) |link| {
         // Skip highlight/mods check when mouse_mods is null (double-click mode)
-        if (mouse_mods) |mods| switch (link.highlight) {
-            .always, .hover => {},
-            .always_mods, .hover_mods => |v| if (!v.equal(mods)) continue,
-        };
+        if (mouse_mods) |mods| {
+            if (!link.highlight.matchesMods(mods)) continue;
+        }
 
         var it = strmap.searchIterator(link.regex);
         while (true) {

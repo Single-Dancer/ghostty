@@ -759,7 +759,7 @@ extension Ghostty {
                 checkForUpdates(app)
 
             case GHOSTTY_ACTION_OPEN_URL:
-                return openURL(action.action.open_url)
+                return openURL(action.action.open_url, target: target)
 
             case GHOSTTY_ACTION_UNDO:
                 return undo(app, target: target)
@@ -833,7 +833,8 @@ extension Ghostty {
         }
 
         private static func openURL(
-            _ v: ghostty_action_open_url_s
+            _ v: ghostty_action_open_url_s,
+            target: ghostty_target_s? = nil
         ) -> Bool {
             let action = Ghostty.Action.OpenURL(c: v)
 
@@ -841,7 +842,23 @@ extension Ghostty {
             // out of the unrestricted generic opener so unsafe local files and
             // deceptive targets cannot reach Launch Services directly.
             if action.kind == .osc8 {
-                return openUntrustedURL(action.url)
+                return openUntrustedURL(UntrustedURL(action.url))
+            }
+
+            if action.kind == .unknown, Thread.isMainThread {
+                let sourceSurface: SurfaceView? = if let target,
+                                                     target.tag == GHOSTTY_TARGET_SURFACE,
+                                                     let surface = target.target.surface {
+                    self.surfaceView(from: surface)
+                } else {
+                    nil
+                }
+                let handled = MainActor.assumeIsolated {
+                    WorkspaceSmartLink.open(action.url, from: sourceSurface)
+                }
+                if handled {
+                    return true
+                }
             }
 
             // If the URL doesn't have a valid scheme we assume its a file path. The URL
@@ -867,7 +884,7 @@ extension Ghostty {
                 let target = hasScheme || UntrustedURL.containsUnsafeCharacters(action.url)
                     ? action.url
                     : url.absoluteString
-                return openUntrustedURL(target)
+                return openUntrustedURL(UntrustedURL(target))
             }
 
             switch action.kind {
@@ -893,8 +910,7 @@ extension Ghostty {
             return true
         }
 
-        private static func openUntrustedURL(_ value: String) -> Bool {
-            let target = UntrustedURL(value)
+        static func openUntrustedURL(_ target: UntrustedURL) -> Bool {
             switch target.decision {
             case .allow(let url):
                 _ = NSWorkspace.shared.open(url)

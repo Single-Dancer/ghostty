@@ -1267,4 +1267,6 @@
 "Inspect Command Output" = "排查命令输出";
 "Investigate why this command failed based on the shared terminal output and fix the root cause." = "根据共享的终端输出排查该命令失败原因并修复根因。";
 "Inspect the shared terminal command output and summarize key findings or next steps." = "查看共享的终端命令输出，总结关键发现或下一步建议。";
+"Open Externally" = "在外部应用中打开";
+"Reveal in Finder" = "在访达中显示";
 "Switch to workspace mode before assigning agent tasks." = "请先切换到工作区模式，再分配 Agent 任务。";

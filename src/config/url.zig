@@ -106,12 +106,35 @@ const bare_relative_path_branch =
     path_chars ++ "+" ++
     no_trailing_colon;
 
+// Branch 4: Bare local dev servers such as localhost:3000 or 127.0.0.1:8080/api.
+// Match the entire port (1...65535). A partial match could open a
+// different server before the application gets a chance to validate it.
+const local_port =
+    \\(?=[0-9]{1,5}(?![\w-]))0*(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})(?![\w-])
+;
+
+const local_web_branch =
+    \\(?<![\w/.:-])(?:localhost|127\.0\.0\.1|\[::1\]):
+++ local_port ++ "(?:[/?#]" ++ scheme_url_chars ++ "*)?(?<![,.:])";
+
+const file_location_suffix =
+    \\(?:\([0-9]+(?:,[0-9]+)?\))?
+;
+
+// Branch 5: Git commit hashes (7-40 lowercase hex chars containing both digits and a-f).
+const commit_hash_branch =
+    \\(?<![\w#:/-])(?<!\w\.)(?=[0-9a-f]{7,40}(?!\.\w)(?![\w/:-]))(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}
+;
+
 pub const regex =
     scheme_url_branch ++
     "|" ++
-    rooted_or_relative_path_branch ++
+    "(?:" ++ rooted_or_relative_path_branch ++ "|" ++ bare_relative_path_branch ++ ")" ++
+    file_location_suffix ++
     "|" ++
-    bare_relative_path_branch;
+    local_web_branch ++
+    "|" ++
+    commit_hash_branch;
 
 test "url regex" {
     const testing = std.testing;
@@ -474,6 +497,41 @@ test "url regex" {
             .input = "./Downloads: Operation not permitted",
             .expect = "./Downloads",
         },
+        .{ .input = "./lib/foo.rs(18,4): error", .expect = "./lib/foo.rs(18,4)" },
+        .{ .input = "src/foo.swift(42)", .expect = "src/foo.swift(42)" },
+        .{ .input = "/tmp/foo.rs(18,4)", .expect = "/tmp/foo.rs(18,4)" },
+        .{ .input = "localhost:8080?hello=1", .expect = "localhost:8080?hello=1" },
+        .{ .input = "[::1]:65535#section", .expect = "[::1]:65535#section" },
+        // bare localhost / loopback ports
+        .{
+            .input = "Server listening on localhost:3000 ready",
+            .expect = "localhost:3000",
+        },
+        .{
+            .input = "Open localhost:8080/api/v1?ok=1.",
+            .expect = "localhost:8080/api/v1?ok=1",
+        },
+        .{
+            .input = "Bound to 127.0.0.1:5173: ok",
+            .expect = "127.0.0.1:5173",
+        },
+        .{
+            .input = "Listening on [::1]:4000/status",
+            .expect = "[::1]:4000/status",
+        },
+        // git commit hashes
+        .{
+            .input = "commit 673ee8a9b feat(terminal): report command",
+            .expect = "673ee8a9b",
+        },
+        .{
+            .input = "HEAD is now at f35093ab89aff3e42e5ec202cf79073b5d40a763.",
+            .expect = "f35093ab89aff3e42e5ec202cf79073b5d40a763",
+        },
+        .{
+            .input = "range (673ee8a9b..f35093ab8)",
+            .expect = "673ee8a9b",
+        },
     };
 
     for (cases) |case| {
@@ -506,6 +564,20 @@ test "url regex" {
         // double-slash comments are not paths
         "// foo bar",
         "//foo",
+        "localhost:123456/path",
+        "localhost:3000abc",
+        "localhost:0",
+        "localhost:65536",
+        "127.0.0.1:99999",
+        // hex colors, pure numbers, pure letters, short hex, UUIDs are not commit hashes
+        "#a1b2c3d",
+        "12345678",
+        "decafbad",
+        "a1b2c3",
+        "0xdeadbeef",
+        "a1b2c3d4-1234-5678-9abc-def012345678",
+        "a1b2c3d.txt",
+        "foo.a1b2c3d",
     };
     for (no_match_cases) |input| {
         var result = re.search(input, .{});

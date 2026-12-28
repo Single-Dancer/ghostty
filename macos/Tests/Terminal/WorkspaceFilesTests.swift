@@ -180,6 +180,46 @@ struct WorkspaceFilesTests {
         }
     }
 
+    @MainActor
+    @Test func markdownOpenedAtLineCanSwitchToPreviewAndBack() async throws {
+        let fixture = try WorkspaceFilesFixture()
+        defer { fixture.cleanUp() }
+        try fixture.write("README.md", "# Title\n\nBody")
+        let file = WorkspaceFilesEntry(path: "README.md", folder: false)
+        let host = NSHostingView(rootView: WorkspaceFilesPreview(root: fixture.root, file: file, initialLine: 3))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func find<ViewType: NSView>(_ type: ViewType.Type, in view: NSView) -> ViewType? {
+            if let match = view as? ViewType { return match }
+            return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        }
+        func waitForSource(_ visible: Bool) async throws {
+            for _ in 0..<100 {
+                window.displayIfNeeded()
+                if (find(NSTextView.self, in: host) != nil) == visible { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            Issue.record("Unexpected Markdown source visibility")
+        }
+        try await waitForSource(true)
+        let picker = try #require(find(NSSegmentedControl.self, in: host))
+        #expect(picker.selectedSegment == 1)
+        for segment in [0, 1] {
+            picker.selectedSegment = segment
+            try #require(picker.sendAction(picker.action, to: picker.target))
+            try await waitForSource(segment == 1)
+        }
+    }
+
     @Test func renderedMarkdownPreservesHeadingsAndListsWithoutActiveLinksOrImages() async throws {
         let rendered = try await WorkspaceFilesPreview.render("""
         # Sample
