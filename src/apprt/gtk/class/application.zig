@@ -797,6 +797,7 @@ pub const Application = extern struct {
             .toggle_command_palette => return Action.toggleCommandPalette(target),
             .toggle_split_zoom => return Action.toggleSplitZoom(target),
             .show_on_screen_keyboard => return Action.showOnScreenKeyboard(target),
+            .command_started, .command_reset => return false,
             .command_finished => return Action.commandFinished(target, value),
             .readonly => return Action.setReadonly(target, value),
 

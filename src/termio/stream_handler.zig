@@ -93,6 +93,8 @@ pub const StreamHandler = struct {
     /// this to determine if we need to default the window title.
     seen_title: bool = false,
 
+    command_state: CommandState = .{},
+
     pub const Stream = terminal.Stream(StreamHandler);
 
     /// True if we have tmux control mode built in.
@@ -101,6 +103,7 @@ pub const StreamHandler = struct {
     pub fn deinit(self: *StreamHandler) void {
         self.apc.deinit();
         self.dcs.deinit();
+        self.command_state.deinit(self.alloc);
         self.kittyClipboardWriteAbort();
         self.kitty_clipboard_grants.deinit(self.alloc);
         if (comptime tmux_enabled) tmux: {
@@ -1476,32 +1479,8 @@ pub const StreamHandler = struct {
         self: *StreamHandler,
         cmd: Stream.Action.SemanticPrompt,
     ) !void {
-        switch (cmd.action) {
-            .end_input_start_output => {
-                self.surfaceMessageWriter(.start_command);
-            },
-
-            .end_command => {
-                // The specification seems to not specify the type but
-                // other terminals accept 32-bits, but exit codes are really
-                // bytes, so we just do our best here.
-                const code: u8 = code: {
-                    const raw: i32 = cmd.readOption(.exit_code) orelse 0;
-                    break :code std.math.cast(u8, raw) orelse 1;
-                };
-
-                self.surfaceMessageWriter(.{ .stop_command = code });
-            },
-
-            // Handled by Terminal, no special handling by us
-            .end_prompt_start_input,
-            .end_prompt_start_input_terminate_eol,
-            .fresh_line,
-            .fresh_line_new_prompt,
-            .new_command,
-            .prompt_start,
-            => {},
-        }
+        if (try self.command_state.update(self.alloc, cmd)) |msg|
+            self.surfaceMessageWriter(msg);
 
         // We do this last so failures are still processed correctly
         // above.
@@ -1948,6 +1927,113 @@ pub const StreamHandler = struct {
         self.surfaceMessageWriter(.{ .progress_report = report });
     }
 };
+
+/// Track the one command timed by Surface. Bash and Elvish put the aid
+/// on A and omit it on C. Keep the next prompt separate so a nested
+/// prompt can't replace the identity of a still-running command.
+const CommandState = struct {
+    // OSC 133 uses the parser's fixed buffer, which is reused on each OSC.
+    // Copy only the two bounded IDs, never the command line.
+    prompt_aid: std.ArrayList(u8) = .empty,
+    running_aid: std.ArrayList(u8) = .empty,
+    running: bool = false,
+
+    fn deinit(self: *CommandState, alloc: Allocator) void {
+        self.prompt_aid.deinit(alloc);
+        self.running_aid.deinit(alloc);
+    }
+
+    fn update(
+        self: *CommandState,
+        alloc: Allocator,
+        cmd: terminal.osc.Command.SemanticPrompt,
+    ) !?apprt.surface.Message {
+        switch (cmd.action) {
+            .fresh_line_new_prompt, .new_command => {
+                if ((cmd.readOption(.prompt_kind) orelse .initial) != .initial) return null;
+                const aid = cmd.readOption(.aid) orelse "";
+                try self.prompt_aid.replaceRange(alloc, 0, self.prompt_aid.items.len, aid);
+                if (!self.running or !std.mem.eql(u8, self.running_aid.items, aid)) return null;
+
+                // An exec'd shell may emit the next prompt without D.
+                // No exit status or completion notification can be inferred.
+                self.running = false;
+                return .reset_command;
+            },
+            .end_input_start_output => {
+                const aid = cmd.readOption(.aid) orelse self.prompt_aid.items;
+                try self.running_aid.replaceRange(alloc, 0, self.running_aid.items.len, aid);
+                self.running = true;
+                return .start_command;
+            },
+            .end_command => {
+                self.running = false;
+                // Other terminals accept 32-bit codes, but exit codes
+                // are bytes. Preserve the failure fallback for overflow.
+                const raw = cmd.readOption(.exit_code) orelse 0;
+                return .{ .stop_command = std.math.cast(u8, raw) orelse 1 };
+            },
+            .end_prompt_start_input,
+            .end_prompt_start_input_terminate_eol,
+            .fresh_line,
+            .prompt_start,
+            => return null,
+        }
+    }
+};
+
+fn expectCommandMessages(steps: []const struct { []const u8, ?apprt.surface.Message }) !void {
+    var state: CommandState = .{};
+    defer state.deinit(std.testing.allocator);
+    var parser: terminal.osc.Parser = .init(null);
+    defer parser.deinit();
+    for (steps) |step| {
+        parser.reset();
+        parser.nextSlice(step[0]);
+        const cmd = parser.end(null).?.semantic_prompt;
+        try std.testing.expectEqualDeep(step[1], try state.update(std.testing.allocator, cmd));
+    }
+}
+
+test "OSC 133 command state: explicit completion keeps the exit status" {
+    try expectCommandMessages(&.{
+        .{ "133;C", .start_command },
+        .{ "133;D;7", .{ .stop_command = 7 } },
+        .{ "133;A", null },
+        .{ "133;C", .start_command },
+        .{ "133;D", .{ .stop_command = 0 } },
+        .{ "133;N", null },
+    });
+}
+
+test "OSC 133 command state: exec returns to the primary prompt without D" {
+    try expectCommandMessages(&.{
+        .{ "133;C", .start_command },
+        .{ "133;A;cl=line", .reset_command },
+        .{ "133;B", null },
+        .{ "133;A;cl=line", null },
+        .{ "133;C", .start_command },
+        .{ "133;N", .reset_command },
+    });
+}
+
+test "OSC 133 command state: only a primary prompt with a matching aid resets" {
+    try expectCommandMessages(&.{
+        .{ "133;A;aid=one", null },
+        .{ "133;C", .start_command },
+        .{ "133;P;k=i", null },
+        .{ "133;A;k=r;aid=one", null },
+        .{ "133;A;k=c;aid=one", null },
+        .{ "133;N;k=s;aid=one", null },
+        .{ "133;N;aid=two", null },
+        .{ "133;A;aid=two", null },
+        .{ "133;N", null },
+        .{ "133;N;aid=one", .reset_command },
+        .{ "133;C;aid=two", .start_command },
+        .{ "133;A;aid=one", null },
+        .{ "133;A;k=i;aid=two", .reset_command },
+    });
+}
 
 test "kitty clipboard read: targets-only never consumes a one-time grant" {
     const testing = std.testing;

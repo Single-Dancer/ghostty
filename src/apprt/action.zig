@@ -370,6 +370,14 @@ pub const Action = union(Key) {
     /// Preview local changes for the target surface's working directory.
     show_git_changes,
 
+    /// The shell reported a command starting (OSC 133 C). No command text
+    /// is exposed.
+    command_started,
+
+    /// The shell returned to a primary prompt without reporting a result.
+    /// Clear running state without issuing a command-finished notification.
+    command_reset,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -444,6 +452,8 @@ pub const Action = union(Key) {
         resize_window,
         show_session_switcher,
         show_git_changes,
+        command_started,
+        command_reset,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");

@@ -32,6 +32,9 @@ extension Ghostty {
             }
         }
 
+        /// Nil until shell integration has reported a command on this surface.
+        @Published var commandRunning: Bool?
+
         // The progress report (if any)
         override var progressReport: Action.ProgressReport? {
             didSet {
