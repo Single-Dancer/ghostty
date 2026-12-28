@@ -33,6 +33,22 @@ struct WorkspaceDependencyQueueTests {
         #expect(host.queue.batches.isEmpty && host.queue.pendingDirectories.isEmpty)
     }
 
+    @Test func lightModeReportsRejectedDispatchWithoutStartingTasks() async throws {
+        let host = try Host()
+        defer { host.cleanUp() }
+        host.sidebar.setMode(.light)
+        var rejected = false
+        await host.queue.start(host.fixture.dispatch, from: host.sidebar) { _, opened, error in
+            #expect(opened == 0)
+            #expect(error as? WorkspaceDispatchError == .workspaceRequired)
+            rejected = true
+            return false
+        }
+        #expect(rejected)
+        #expect(host.attempts.isEmpty)
+        #expect(host.queue.batches.isEmpty && host.queue.pendingDirectories.isEmpty)
+    }
+
     @Test func retryAfterPartialCreationNeverResendsSuccessfulAssignments() async throws {
         let host = try Host(parallel: true)
         defer { host.cleanUp() }

@@ -6,7 +6,7 @@ struct WorkspaceToolRequest: Identifiable {
         case templates(WorkspaceProject)
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
-        case dispatch(WorkspaceProject)
+        case dispatch(WorkspaceProject, context: String = "", initialDraft: WorkspaceTaskDraft? = nil)
     }
 
     let id = UUID()
@@ -19,10 +19,22 @@ struct WorkspaceToolRequest: Identifiable {
             WorkspaceSnapshotsView(model: model)
         case .templates(let project):
             WorkspaceTemplatesView(model: model, project: project)
-        case .dispatch(let project):
-            WorkspaceDispatchView(model: model, project: project)
+        case .dispatch(let project, let context, let initialDraft):
+            WorkspaceDispatchView(model: model, project: project, context: context, initialDraft: initialDraft)
         case .files(let project, let tree), .commands(let project, let tree):
             WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
+        }
+    }
+}
+
+/// Mount tool sheets on the window content so file previews and command-to-agent
+/// handoffs still present when the sidebar is hidden.
+struct WorkspaceToolPresenter: ViewModifier {
+    @ObservedObject var model: TerminalSidebarModel
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
+            request.content(model: model).interfaceLanguage()
         }
     }
 }

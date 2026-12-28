@@ -2245,6 +2245,7 @@ pub fn semanticPrompt(
 
         .end_input_start_output => {
             // "End of input, and start of output."
+            self.screens.active.semantic_prompt.submitted = true;
             self.screens.active.cursorSetSemanticContent(.output);
 
             // If our current row is marked as a prompt and we're
@@ -17548,4 +17549,44 @@ test "Terminal: eraseDisplay complete at prompt not on last row scrolls" {
     t.eraseDisplay(.complete, false);
 
     try testing.expect(t.screens.active.pages.total_rows > t.screens.active.pages.rows);
+}
+
+test "Terminal: lastCommandBlock distinguishes a silent command from unsubmitted input" {
+    const alloc = testing.allocator;
+    var terminal = try init(testing.io, alloc, .{ .cols = 40, .rows = 10 });
+    defer terminal.deinit(alloc);
+    var stream = terminal.vtStream();
+    defer stream.deinit();
+
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    const start = "\r\n\x1b]133;C\x07";
+    const finish = "\x1b]133;D;0\x07";
+    stream.nextSlice(prompt ++ "echo previous" ++ start ++ "previous\r\n" ++ finish ++ prompt ++ "sleep 10");
+    const previous = (try terminal.screens.active.lastCommandBlock(alloc, 1024)).?;
+    defer previous.deinit(alloc);
+    try testing.expectEqualStrings("previous", previous.output);
+
+    for ([_][]const u8{ start, finish, prompt }) |event| {
+        stream.nextSlice(event);
+        const block = (try terminal.screens.active.lastCommandBlock(alloc, 1024)).?;
+        defer block.deinit(alloc);
+        try testing.expectEqualStrings("sleep 10", block.command);
+        try testing.expectEqualStrings("", block.output);
+    }
+}
+
+test "Terminal: lastCommandBlock omits secondary prompts and preserves hard and soft wraps" {
+    const alloc = testing.allocator;
+    var terminal = try init(testing.io, alloc, .{ .cols = 12, .rows = 10 });
+    defer terminal.deinit(alloc);
+    var stream = terminal.vtStream();
+    defer stream.deinit();
+
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07echo abc \\\r\n" ++
+        "\x1b]133;P;k=s\x07cont> \x1b]133;B\x07你好e\u{301}defghi\r\n" ++
+        "\x1b]133;C\x07result\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+    const block = (try terminal.screens.active.lastCommandBlock(alloc, 1024)).?;
+    defer block.deinit(alloc);
+    try testing.expectEqualStrings("echo abc \\\n你好e\u{301}defghi", block.command);
+    try testing.expectEqualStrings("result", block.output);
 }

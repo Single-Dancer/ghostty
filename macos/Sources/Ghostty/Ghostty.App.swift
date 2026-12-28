@@ -791,6 +791,11 @@ extension Ghostty {
                       let view = surfaceView(from: surface) else { return false }
                 let running = action.tag == GHOSTTY_ACTION_COMMAND_STARTED
                 if view.commandRunning != running { view.commandRunning = running }
+                if running {
+                    view.commandState.markStarted()
+                } else {
+                    view.commandState.markReset()
+                }
 
             case GHOSTTY_ACTION_COMMAND_FINISHED:
                 commandFinished(app, target: target, v: action.action.command_finished)
@@ -1691,6 +1696,12 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
 
                 surfaceView.commandRunning = false
+                let commandDuration = Duration.nanoseconds(v.duration)
+                surfaceView.commandState.markFinished(
+                    exitCode: Int32(v.exit_code),
+                    duration: commandDuration,
+                    focused: surfaceView.focused
+                )
 
                 // Determine if we even care about command finish notifications
                 guard let config = (NSApplication.shared.delegate as? AppDelegate)?.ghostty.config else { return }
@@ -1912,6 +1923,7 @@ extension Ghostty {
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
                 surfaceView.commandRunning = false
+                surfaceView.commandState.markReset()
                 // An undoable pane can still exit while detached from its window.
                 if let agent = surfaceView.workspaceAgent {
                     let failed = v.exit_code != 0

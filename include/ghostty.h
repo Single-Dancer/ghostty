@@ -1251,6 +1251,13 @@ GHOSTTY_API bool ghostty_output_reader_next(ghostty_output_reader_t, ghostty_str
 GHOSTTY_API void ghostty_output_reader_free(ghostty_output_reader_t);
 // Search and reveal the newest result once it is available.
 GHOSTTY_API bool ghostty_surface_search_latest(ghostty_surface_t, const char*, uintptr_t);
+// Read the most recent command and its output using OSC 133 prompt marks.
+// Returns false if no prompt block exists or password input is active.
+// Free each non-null output string with ghostty_string_free.
+GHOSTTY_API bool ghostty_surface_read_last_command_output(
+    ghostty_surface_t,
+    ghostty_string_s*,
+    ghostty_string_s*);
 GHOSTTY_API bool ghostty_surface_read_selection(ghostty_surface_t, ghostty_text_s*);
 GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                               ghostty_selection_s,

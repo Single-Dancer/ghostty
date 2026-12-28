@@ -55,11 +55,17 @@ struct WorkspaceTaskDraft: Identifiable {
     }
 }
 
+extension TerminalSidebarMode {
+    var canDispatchAgentTasks: Bool { self == .workspace }
+}
+
 enum WorkspaceDispatchError: LocalizedError {
+    case workspaceRequired
     case missingInstruction, invalidPrompt, invalidDependencies
 
     var errorDescription: String? {
         switch self {
+        case .workspaceRequired: return localized("Switch to workspace mode before assigning agent tasks.")
         case .missingInstruction: return localized("Enter an instruction for each agent.")
         case .invalidPrompt: return localized("Each task must fit in 32 KiB including context and contain no null characters.")
         case .invalidDependencies: return localized("Choose tasks in this batch without creating a dependency cycle.")
@@ -223,6 +229,11 @@ extension TerminalSidebarModel {
             await WorkspaceDependencyQueue.shared.start(dispatch, from: self) { source, count, error in
                 guard let window = source.current.window?.tabGroup?.selectedWindow ?? source.current.window,
                       window.contentView != nil else { return false }
+                if !source.mode.canDispatchAgentTasks {
+                    _ = await LocalizedAlert(message: WorkspaceDispatchError.workspaceRequired.localizedDescription)
+                        .beginSheetModal(for: window)
+                    return false
+                }
                 let response = await LocalizedAlert(
                     message: localized("Opened \(count) of \(dispatch.recipients.count) agent tabs."),
                     detail: error.localizedDescription, buttons: ["Retry Launch", "Cancel Queued Tasks"]

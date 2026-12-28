@@ -207,6 +207,9 @@ struct WorkspaceDispatchView: View {
     private func send(_ dispatch: WorkspaceDispatch) {
         guard model.pendingDispatch == nil else { return }
         perform {
+            // Worktree provisioning has persistent side effects. Check the
+            // launch mode before provisioning and again after awaiting Git.
+            guard model.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
             try dispatch.check(in: catalog)
             guard let controller = model.current.window?.terminalController else { throw WorkspaceLaunchError.cannotCreateTab }
             if let style = controller.fullscreenStyle, style.isFullscreen && !style.supportsTabs {
@@ -220,6 +223,7 @@ struct WorkspaceDispatchView: View {
                 try await ready.captureBases()
             }
             try Task.checkCancellation()
+            guard model.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
             try ready.check(in: catalog)
             guard model.pendingDispatch == nil else { throw WorkspaceLaunchError.cannotCreateTab }
             model.pendingDispatch = ready

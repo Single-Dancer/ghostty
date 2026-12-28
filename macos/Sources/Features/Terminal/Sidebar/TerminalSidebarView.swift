@@ -45,9 +45,6 @@ struct TerminalSidebarView: View {
             // The terminal's native view otherwise intercepts clicks on the dividing line.
             .zIndex(1)
             .foregroundStyle(model.foreground)
-            .sheet(item: $model.toolRequest, onDismiss: model.finishDispatch) { request in
-                request.content(model: model).interfaceLanguage()
-            }
             .sheet(item: $model.newSessionRequest) { request in
                 WorkspaceNewSessionView(model: model, request: request)
                     .interfaceLanguage()

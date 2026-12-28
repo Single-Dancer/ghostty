@@ -38,6 +38,7 @@ struct WorkspaceSessionRow: View {
     @State private var hovered = false
     @State private var title = ""
     @State private var directory: String?
+    @State private var commandState = SurfaceCommandState()
 
     private var surface: Ghostty.SurfaceView { entry.surface }
     private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
@@ -62,6 +63,9 @@ struct WorkspaceSessionRow: View {
                 if let status {
                     if !model.usesGlass { Spacer(minLength: 0) }
                     WorkspaceAgentBadge(status: status, compact: model.usesGlass)
+                } else if commandState.isRunning || commandState.failedExitCode != nil {
+                    if !model.usesGlass { Spacer(minLength: 0) }
+                    WorkspaceCommandBadge(state: commandState, compact: model.usesGlass)
                 }
             }
             .padding(.horizontal, model.usesGlass ? 9 : 12)
@@ -93,10 +97,20 @@ struct WorkspaceSessionRow: View {
         // Avoid invalidating the sidebar for unrelated surface changes such as mouse movement.
         .onReceive(surface.$title) { title = $0 }
         .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
+        .onReceive(surface.$commandState) { commandState = $0 }
         .contextMenu {
             Button("Rename Session…") {
                 model.selectSession(surface)
                 surface.promptTitle()
+            }
+            if surface.workspaceAgent == nil, !surface.passwordInput {
+                Button("Copy Last Command Output") {
+                    surface.copyLastCommandOutput(nil)
+                }
+                Button("Send Last Command Output to Agent…") {
+                    model.selectSession(surface)
+                    surface.sendLastCommandOutputToAgent(nil)
+                }
             }
             if let focused = model.focusedSession {
                 let layout = WorkspaceLayout(id: focused.id)
@@ -151,7 +165,8 @@ struct WorkspaceSessionRow: View {
 
     private var helpText: String {
         let position = model.usesGlass ? entry.location.detail(directory: nil, project: nil, title: title) : nil
-        return [surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.title, position]
+        let shellSummary = surface.workspaceAgent == nil ? commandState.summary() : nil
+        return [surface.pwd, surface.workspaceAgent?.worktree?.directory.path, status?.phase.title, shellSummary, position]
             .compactMap { $0 }.joined(separator: "\n")
     }
 

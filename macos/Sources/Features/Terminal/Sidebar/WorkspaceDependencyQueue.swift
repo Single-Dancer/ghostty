@@ -44,10 +44,13 @@ final class WorkspaceDependencyQueue: ObservableObject {
         defer { starting[id] = nil }
         var opened = [UUID: Ghostty.SurfaceView]()
         var source = model
-        while source.mode == .workspace && source.current.window?.contentView != nil {
+        while source.current.window?.contentView != nil {
             do {
+                // Mode may change while the sheet detaches or Git validates the checkout.
+                guard source.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
                 let unsent = dispatch.selecting { opened[$0.id] == nil }
                 try await unsent.validateLaunch(in: catalog)
+                guard source.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
                 for task in unsent.recipients where task.prerequisites.isEmpty {
                     let tab = try launch(task, from: source, prompt: task.prompt, dispatch: unsent)
                     opened[task.id] = tab.surface
@@ -56,7 +59,7 @@ final class WorkspaceDependencyQueue: ObservableObject {
                 if opened.count < dispatch.recipients.count { enqueue(dispatch, opened: opened) }
                 return
             } catch {
-                guard !Task.isCancelled, source.mode == .workspace, await retry(source, opened.count, error) else { return }
+                guard !Task.isCancelled, await retry(source, opened.count, error), source.mode.canDispatchAgentTasks else { return }
             }
         }
     }

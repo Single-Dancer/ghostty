@@ -106,6 +106,10 @@ pub const SemanticPrompt = struct {
     /// we've never seen them.
     seen: bool,
 
+    /// OSC 133 C commits the input even if the command never prints.
+    /// Keep it committed through D until the next primary prompt.
+    submitted: bool = false,
+
     /// This is set on any `cl` or `click_events` option set on the
     /// most recent OSC 133 commands to specify how click handling in a
     /// prompt is handling.
@@ -3041,6 +3045,7 @@ pub fn cursorSetSemanticContent(self: *Screen, t: union(enum) {
 
         .prompt => |kind| {
             self.semantic_prompt.seen = true;
+            if (kind == .initial) self.semantic_prompt.submitted = false;
             cursor.semantic_content = .prompt;
             cursor.semantic_content_clear_eol = false;
             cursor.page_row.semantic_prompt = switch (kind) {
@@ -3174,6 +3179,18 @@ fn selectionStringImpl(
     // just becomes an OOM.
     formatter.format(&aw.writer) catch return error.OutOfMemory;
     return try aw.toOwnedSliceSentinel(0);
+}
+
+pub const CommandBlock = @import("command_block.zig").CommandBlock;
+
+/// Read the most recent submitted command. A nonzero limit keeps only
+/// the UTF-8 tail of the output, where build failures usually appear.
+pub fn lastCommandBlock(
+    self: *Screen,
+    alloc: Allocator,
+    max_output_bytes: usize,
+) Allocator.Error!?CommandBlock {
+    return CommandBlock.read(self, alloc, max_output_bytes);
 }
 
 pub const SelectLine = struct {
@@ -12934,4 +12951,109 @@ test "Screen: scrollClear cursor page pruned keeps per-page hyperlink id" {
         const list_cell = s.pages.getCell(.{ .active = .{ .x = 0, .y = 0 } }).?;
         try testing.expect(list_cell.cell.hyperlink);
     }
+}
+
+test "Screen: lastCommandBlock returns null without semantic prompts" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var s = try init(io, alloc, .{ .cols = 40, .rows = 10 });
+    defer s.deinit();
+    try s.testWriteString("plain output without prompts\n");
+
+    try testing.expect((try s.lastCommandBlock(alloc, 1024)) == null);
+}
+
+test "Screen: lastCommandBlock reads completed command between prompts" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var s = try init(io, alloc, .{ .cols = 40, .rows = 10 });
+    defer s.deinit();
+
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ ");
+    s.cursorSetSemanticContent(.{ .input = .clear_explicit });
+    try s.testWriteString("zig build test");
+    s.cursorSetSemanticContent(.output);
+    try s.testWriteString("\nerror: failed\nline 2\n");
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ ");
+
+    const block = (try s.lastCommandBlock(alloc, 1024)).?;
+    defer block.deinit(alloc);
+    try testing.expectEqualStrings("zig build test", block.command);
+    try testing.expectEqualStrings("error: failed\nline 2", block.output);
+}
+
+test "Screen: lastCommandBlock reads running command without trailing prompt" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var s = try init(io, alloc, .{ .cols = 40, .rows = 10 });
+    defer s.deinit();
+
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ ");
+    s.cursorSetSemanticContent(.{ .input = .clear_explicit });
+    try s.testWriteString("tail -f log");
+    s.semantic_prompt.submitted = true;
+    s.cursorSetSemanticContent(.output);
+    try s.testWriteString("\nstarted\nstill running");
+
+    const block = (try s.lastCommandBlock(alloc, 1024)).?;
+    defer block.deinit(alloc);
+    try testing.expectEqualStrings("tail -f log", block.command);
+    try testing.expectEqualStrings("started\nstill running", block.output);
+}
+
+test "Screen: lastCommandBlock skips empty prompt and truncates tail on UTF-8 boundary" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var s = try init(io, alloc, .{ .cols = 40, .rows = 10 });
+    defer s.deinit();
+
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ ");
+    s.cursorSetSemanticContent(.{ .input = .clear_explicit });
+    try s.testWriteString("echo hi");
+    s.cursorSetSemanticContent(.output);
+    try s.testWriteString("\nabc你好world\n");
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ \n");
+    s.cursorSetSemanticContent(.{ .prompt = .initial });
+    try s.testWriteString("$ ");
+
+    const block = (try s.lastCommandBlock(alloc, 7)).?;
+    defer block.deinit(alloc);
+    try testing.expectEqualStrings("echo hi", block.command);
+    // "你好world" is 11 bytes, tail of 7 bytes lands inside '好' so advances to "world".
+    try testing.expectEqualStrings("world", block.output);
+}
+
+test "Screen: lastCommandBlock bounds temporary memory for a long wrapped log" {
+    var screen = try init(std.testing.io, std.testing.allocator, .{ .cols = 80, .rows = 60 });
+    defer screen.deinit();
+    screen.cursorSetSemanticContent(.{ .prompt = .initial });
+    try screen.testWriteString("$ ");
+    screen.cursorSetSemanticContent(.{ .input = .clear_explicit });
+    try screen.testWriteString("log");
+    screen.cursorSetSemanticContent(.output);
+    try screen.testWriteString("\n");
+    for (0..320) |_| try screen.testWriteString("xxxxxxxxxx");
+    try screen.testWriteString("\n你好e\u{301}\n\nend\n");
+    screen.cursorSetSemanticContent(.{ .prompt = .initial });
+    try screen.testWriteString("$ ");
+
+    var buffer: [1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+    const alloc = fixed.allocator();
+    const block = (try screen.lastCommandBlock(alloc, 19)).?;
+    defer block.deinit(alloc);
+    try std.testing.expectEqualStrings("xxxx\n你好e\u{301}\n\nend", block.output);
 }

@@ -2031,6 +2031,35 @@ pub const CAPI = struct {
         return true;
     }
 
+    const max_command_block_output_bytes: usize = 256 * 1024;
+
+    export fn ghostty_surface_read_last_command_output(
+        surface: *Surface,
+        command_out: *String,
+        output_out: *String,
+    ) bool {
+        command_out.* = .empty;
+        output_out.* = .empty;
+
+        const state = &surface.core_surface.renderer_state;
+        state.mutex.lockUncancelable(global.io());
+        defer state.mutex.unlock(global.io());
+
+        if (state.terminal.flags.password_input) return false;
+        const screen = state.terminal.screens.active;
+        const block = (screen.lastCommandBlock(
+            global.alloc(),
+            max_command_block_output_bytes,
+        ) catch |err| {
+            log.warn("error reading last command block err={}", .{err});
+            return false;
+        }) orelse return false;
+
+        command_out.* = .fromSlice(block.command);
+        output_out.* = .fromSlice(block.output);
+        return true;
+    }
+
     /// Same as ghostty_surface_read_text but reads from the user selection,
     /// if any.
     export fn ghostty_surface_read_selection(

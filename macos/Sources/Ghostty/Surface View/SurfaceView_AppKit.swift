@@ -35,6 +35,9 @@ extension Ghostty {
         /// Nil until shell integration has reported a command on this surface.
         @Published var commandRunning: Bool?
 
+        /// Detailed shell command lifecycle state for sidebar badges and handoff.
+        @Published var commandState = SurfaceCommandState()
+
         // The progress report (if any)
         override var progressReport: Action.ProgressReport? {
             didSet {
@@ -614,6 +617,7 @@ extension Ghostty {
 
                 // We unset our bell state if we gained focus
                 bell = false
+                commandState.markRead()
 
                 // Remove any notifications for this surface once we gain focus.
                 if !notificationIdentifiers.isEmpty {
@@ -1787,6 +1791,24 @@ extension Ghostty {
                 menu.addItem(withTitle: localized("Copy"), action: #selector(copy(_:)), keyEquivalent: "")
             }
             menu.addItem(withTitle: localized("Paste"), action: #selector(paste(_:)), keyEquivalent: "")
+            if !passwordInput {
+                menu.addItem(.separator())
+                item = menu.addItem(
+                    withTitle: localized("Copy Last Command Output"),
+                    action: #selector(copyLastCommandOutput(_:)),
+                    keyEquivalent: ""
+                )
+                item.setImageIfDesired(systemSymbolName: "doc.on.doc")
+                if let owner = BaseTerminalController.controller(owning: self) as? TerminalController,
+                   owner.sidebar.mode.canDispatchAgentTasks {
+                    item = menu.addItem(
+                        withTitle: localized("Send Last Command Output to Agent…"),
+                        action: #selector(sendLastCommandOutputToAgent(_:)),
+                        keyEquivalent: ""
+                    )
+                    item.setImageIfDesired(systemSymbolName: "sparkles")
+                }
+            }
 
             menu.addItem(.separator())
             item = menu.addItem(withTitle: localized("Split Right"), action: #selector(splitRight(_:)), keyEquivalent: "")
@@ -2020,8 +2042,14 @@ extension Ghostty {
             let id = notification.request.identifier
             guard self.notificationIdentifiers.remove(id) != nil else { return }
             if focus {
-                self.window?.makeKeyAndOrderFront(self)
-                Ghostty.moveFocus(to: self)
+                NSApp.activate(ignoringOtherApps: true)
+                if let owner = BaseTerminalController.controller(owning: self) as? TerminalController,
+                   owner.sidebar.mode == .workspace {
+                    owner.sidebar.selectSession(self)
+                } else {
+                    self.window?.makeKeyAndOrderFront(self)
+                    Ghostty.moveFocus(to: self)
+                }
             }
         }
 

@@ -1253,3 +1253,18 @@
 "Esc  Commit History" = "Esc  返回提交記錄";
 "Esc  Close Comparison" = "Esc  關閉比較";
 "Parent commits %@" = "父提交 %@";
+
+"Running · %@" = "執行中 · %@";
+"Exited with code %d" = "結束碼 %d";
+"Exited with code %d · %@" = "結束碼 %d · %@";
+"Copy Last Command Output" = "拷貝上一條指令輸出";
+"Send Last Command Output to Agent…" = "將上一條指令輸出傳送給 Agent…";
+"No recent command output is available on this terminal." = "目前終端沒有可讀取的最近指令輸出。";
+"Assign this terminal to a project in the workspace sidebar before sending command output to an agent." = "請先在工作區側邊欄將此終端歸屬到某個專案，再傳送指令輸出給 Agent。";
+"Fix: %@" = "修復：%@";
+"Inspect: %@" = "排查：%@";
+"Fix Failed Command" = "修復失敗指令";
+"Inspect Command Output" = "排查指令輸出";
+"Investigate why this command failed based on the shared terminal output and fix the root cause." = "根據共享的終端輸出排查該指令失敗原因並修復根因。";
+"Inspect the shared terminal command output and summarize key findings or next steps." = "檢視共享的終端指令輸出，總結關鍵發現或下一步建議。";
+"Switch to workspace mode before assigning agent tasks." = "請先切換到工作區模式，再指派 Agent 任務。";
