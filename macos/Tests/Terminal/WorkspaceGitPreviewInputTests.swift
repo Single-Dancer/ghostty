@@ -153,7 +153,7 @@ struct WorkspaceGitPreviewInputTests {
             window.sendEvent(release)
         }
         #expect(input.received.isEmpty)
-        #expect(!window.consumePreviewKeyContinuation(release))
+        #expect(!window.consumeShortcutKeyContinuation(release))
     }
 
     @Test func losingTheCloseKeyReleaseDoesNotSwallowAFreshPress() throws {

@@ -1294,6 +1294,7 @@ extension AppDelegate {
         syncMenuShortcut(config, action: "toggle_window_float_on_top", menuItem: self.menuFloatOnTop)
         syncMenuShortcut(config, action: "inspector:toggle", menuItem: self.menuTerminalInspector)
         syncMenuShortcut(config, action: "toggle_command_palette", menuItem: self.menuCommandPalette)
+        TerminalController.syncSidebarShortcut(config, in: menuSessionSwitcher?.menu)
         syncMenuShortcut(config, action: TerminalController.sessionSwitcherAction, menuItem: menuSessionSwitcher)
         syncMenuShortcut(config, action: "show_git_changes", menuItem: menuGitChanges)
         TerminalController.all.forEach { $0.sidebar.syncSessionSwitcherShortcut(config) }

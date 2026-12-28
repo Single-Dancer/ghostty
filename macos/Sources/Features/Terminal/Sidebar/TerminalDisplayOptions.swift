@@ -13,19 +13,38 @@ extension TerminalWindow {
 
 struct TerminalDisplayOptions: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
-    static let accessoryWidth: CGFloat = 40
+    static let accessoryWidth: CGFloat = 74
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var store: TerminalThemeStore
 
     var body: some View {
+        HStack(spacing: 4) {
+            let action = model.isVisible ? localized("Hide Sidebar") : localized("Show Sidebar")
+            Button { model.current.window?.terminalController?.toggleTerminalSidebar(nil) } label: {
+                Image(systemName: "sidebar.left")
+                    .frame(width: 30, height: 25)
+                    .contentShape(Rectangle())
+            }
+            .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
+            .help(action)
+            .accessibilityLabel(action)
+            .disabled(model.gitPreview != nil)
+
+            displayOptionsButton
+        }
+        .font(.system(size: 14, weight: .medium))
+        .buttonStyle(.plain)
+        .focusable(false)
+        .interfaceLanguage()
+        .frame(width: Self.accessoryWidth, height: titleHeight, alignment: .leading)
+    }
+
+    private var displayOptionsButton: some View {
         Button { model.showsDisplayOptions.toggle() } label: {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .medium))
                 .frame(width: 30, height: 25)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .focusable(false)
         .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
         .help(localized("Display Options (\(currentOptions))"))
         .accessibilityLabel("Display Options")
@@ -58,8 +77,6 @@ struct TerminalDisplayOptions: View {
             .onExitCommand { isPresented.wrappedValue = false }
             .interfaceLanguage()
         }
-        .interfaceLanguage()
-        .frame(width: Self.accessoryWidth, height: titleHeight, alignment: .leading)
     }
 
     // Reserve the same label column as the popover adds or removes the position row.

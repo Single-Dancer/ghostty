@@ -11,6 +11,23 @@ struct TerminalWorkspaceTests {
         #expect(actions == ["toggleTerminalSidebar:", "showLightSidebar:", "showProjectWorkspace:", "showSessionSwitcher:"])
     }
 
+    @Test func commandSTogglesSidebar() throws {
+        let menu = NSMenu()
+        TerminalController.installSidebarMenuItem(in: menu)
+        let toggle = try #require(menu.items.first { $0.action == #selector(TerminalController.toggleTerminalSidebar(_:)) })
+        let config = try TemporaryConfig("")
+        for binding in ["show_session_switcher", "ignore", "new_tab"] {
+            try config.reload("keybind=clear\nkeybind=super+s=\(binding)")
+            TerminalController.syncSidebarShortcut(config, in: menu)
+            #expect(toggle.keyEquivalent.isEmpty)
+            #expect(toggle.keyEquivalentModifierMask.isEmpty)
+        }
+        try config.reload("")
+        TerminalController.syncSidebarShortcut(config, in: menu)
+        #expect(toggle.keyEquivalent == "s")
+        #expect(toggle.keyEquivalentModifierMask == .command)
+    }
+
     @Test func sessionSwitcherShortcutTracksConfigurationChanges() throws {
         let menu = NSMenu()
         let item = try #require(TerminalController.installSidebarMenuItem(in: menu))

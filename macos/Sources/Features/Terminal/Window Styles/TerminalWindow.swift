@@ -211,31 +211,35 @@ class TerminalWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if consumePreviewKeyContinuation(event) { return true }
+        if consumeShortcutKeyContinuation(event) { return true }
         if terminalController?.handlePreviewShortcut(event) == true {
-            consumedPreviewKeys.insert(event.keyCode)
+            consumeShortcutPress(event)
             return true
         }
         return super.performKeyEquivalent(with: event)
     }
 
-    private var consumedPreviewKeys: Set<UInt16> = []
+    private var consumedShortcutKeys: Set<UInt16> = []
+
+    func consumeShortcutPress(_ event: NSEvent) {
+        consumedShortcutKeys.insert(event.keyCode)
+    }
 
     // A shortcut can restore terminal focus before its repeats or release.
     // Command releases arrive through SurfaceView's monitor instead of sendEvent.
-    func consumePreviewKeyContinuation(_ event: NSEvent) -> Bool {
+    func consumeShortcutKeyContinuation(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown || event.type == .keyUp,
-              consumedPreviewKeys.contains(event.keyCode) else { return false }
+              consumedShortcutKeys.contains(event.keyCode) else { return false }
         if event.type == .keyDown && event.isARepeat { return true }
         // A fresh press supersedes a lost key-up, even if modifiers changed.
-        consumedPreviewKeys.remove(event.keyCode)
+        consumedShortcutKeys.remove(event.keyCode)
         return event.type == .keyUp
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if consumeDisplayOptionsEscape(event) || consumePreviewKeyContinuation(event) { return }
+        if consumeDisplayOptionsEscape(event) || consumeShortcutKeyContinuation(event) { return }
         if event.type == .keyDown, terminalController?.handlePreviewKey(event) == true {
-            if event.keyCode == Ghostty.Input.Key.escape.keyCode { consumedPreviewKeys.insert(event.keyCode) }
+            if event.keyCode == Ghostty.Input.Key.escape.keyCode { consumeShortcutPress(event) }
             return
         }
         if tabTitleEditor.handleMouseDown(event) {

@@ -334,7 +334,7 @@ extension TerminalController {
         let item = NSMenuItem(
             title: "Show Sidebar",
             action: #selector(toggleTerminalSidebar(_:)),
-            keyEquivalent: ""
+            keyEquivalent: "s"
         )
         item.setImageIfDesired(systemSymbolName: "sidebar.left")
         menu.insertItem(item, at: 0)
@@ -344,6 +344,22 @@ extension TerminalController {
         menu.items.prefix(4).forEach(InterfaceLanguageMenu.shared.register)
         menu.insertItem(.separator(), at: 4)
         return switcher
+    }
+
+    // A configured binding owns this key even when its action has no menu item.
+    static func syncSidebarShortcut(_ config: Ghostty.Config, in menu: NSMenu?) {
+        guard let item = menu?.items.first(where: { $0.action == #selector(toggleTerminalSidebar(_:)) }),
+              let handle = config.config else { return }
+        let physicalKey = Ghostty.Input.Key.allCases.first { key in
+            guard let code = key.keyCode else { return false }
+            return KeyboardLayout.character(for: code, modifiers: .command) == "s"
+        }
+        let shortcut = Ghostty.Input.KeyEvent(
+            key: physicalKey ?? .s, text: "s", mods: .super, unshiftedCodepoint: Unicode.Scalar("s").value
+        )
+        let conflict = shortcut.withCValue { ghostty_config_key_is_binding(handle, $0) }
+        item.keyEquivalent = conflict ? "" : "s"
+        item.keyEquivalentModifierMask = conflict ? [] : .command
     }
 
     var canShowSessionSwitcher: Bool {
@@ -358,6 +374,12 @@ extension TerminalController {
     }
 
     @IBAction func toggleTerminalSidebar(_ sender: Any?) {
+        guard sidebar.isAvailable else { return }
+        if sender is NSMenuItem, let event = NSApp.currentEvent,
+           event.type == .keyDown, event.modifierFlags.contains(.command) {
+            guard !event.isARepeat else { return }
+            (window as? TerminalWindow)?.consumeShortcutPress(event)
+        }
         if sidebar.mode == .light {
             setLightTabPosition(sidebar.isVisible ? .top : .left)
             return

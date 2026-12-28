@@ -25,6 +25,60 @@ struct TerminalDisplayOptionsTests {
         }
     }
 
+    @Test(arguments: [TerminalSidebarMode.light, .workspace])
+    func sidebarButtonAndShortcutToggleTwice(mode: TerminalSidebarMode) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let sidebar = controller.sidebar
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+        sidebar.setMode(mode)
+        let host = try #require(window.displayOptionsView as? NonDraggableHostingView<TerminalDisplayOptions>)
+        let controls = NSHostingView(rootView: host.rootView)
+        window.contentView = controls
+        window.orderFront(nil)
+        controls.layoutSubtreeIfNeeded()
+        for visible in [false, true] {
+            let leading = controls.bounds.midX - TerminalDisplayOptions.accessoryWidth / 2
+            let point = NSPoint(x: leading + 15, y: controls.bounds.midY)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                ))
+                window.sendEvent(event)
+            }
+            await Task.yield()
+            #expect(sidebar.isVisible == visible)
+        }
+
+        let menu = NSMenu()
+        TerminalController.installSidebarMenuItem(in: menu)
+        let toggle = try #require(menu.items.first)
+        toggle.target = controller
+        func key(_ type: NSEvent.EventType, repeatKey: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: repeatKey, keyCode: 1
+            ))
+        }
+        for visible in [false, true] {
+            let press = try key(.keyDown)
+            // AppKit sets currentEvent when it dequeues the shortcut, before menu dispatch.
+            NSApp.postEvent(press, atStart: true)
+            let event = try #require(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
+            #expect(menu.performKeyEquivalent(with: event))
+            try #require(sidebar.isVisible == visible)
+            #expect(window.performKeyEquivalent(with: try key(.keyDown, repeatKey: true)))
+            #expect(sidebar.isVisible == visible)
+            #expect(window.consumeShortcutKeyContinuation(try key(.keyUp)))
+            #expect(sidebar.mode == mode)
+        }
+    }
+
     @Test(arguments: [false, true])
     func displayOptionsSwitchSidebarAndThemeIndependently(supportsLiquidGlass: Bool) async throws {
         let suite = UUID().uuidString
@@ -54,6 +108,7 @@ struct TerminalDisplayOptionsTests {
         #expect(sidebar.mode == .workspace)
         controller.toggleTerminalSidebar(nil)
         #expect(!sidebar.isVisible)
+        #expect(window.displayOptionsView === button)
         await choose(options.sidebarMode, .light)
         #expect(sidebar.isVisible && sidebar.mode == .light)
         #expect(sidebar.theme == expected)
