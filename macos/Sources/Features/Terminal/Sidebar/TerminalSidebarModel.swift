@@ -84,15 +84,19 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private(set) var tabs: [TerminalSidebarTab] = []
     @Published private(set) var isVisible = true
     @Published private(set) var mode: TerminalSidebarMode = .light
+    private static let modeKey = "TerminalSidebarMode"
+    private var hasExplicitMode = false
     private static let lightTabPositionKey = "TerminalLightTabPosition"
     private var tabDefaults: UserDefaults?
-    private var rememberedPosition: TerminalTabPosition?
-    var lightTabPosition: TerminalTabPosition { rememberedPosition ?? .left }
+    private var preferredPosition: TerminalTabPosition = .left
+    private var explicitPosition: TerminalTabPosition?
+    var lightTabPosition: TerminalTabPosition { explicitPosition ?? preferredPosition }
     @Published private(set) var background = Color.clear
     @Published private var configuredForeground = Color.primary
     @Published private(set) var theme: TerminalInterfaceTheme = .classic
     @Published private(set) var showsGlassToolbar = false
     @Published private(set) var windowWidth: CGFloat = 0
+    private var hasInheritedWidths = false
     @Published private var preferredWidths: [TerminalSidebarMode: CGFloat] = [:] {
         didSet {
             guard preferredWidths[mode] != oldValue[mode] else { return }
@@ -187,6 +191,7 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func inheritLayout(from source: TerminalSidebarModel) {
+        hasInheritedWidths = !source.preferredWidths.isEmpty
         if preferredWidths != source.preferredWidths { preferredWidths = source.preferredWidths }
         applyLayout(mode: source.mode, visible: source.isVisible, lightTabPosition: source.lightTabPosition)
     }
@@ -194,8 +199,8 @@ final class TerminalSidebarModel: ObservableObject {
     /// Light mode derives the position from visibility, including for older saved windows.
     /// A workspace can hide its sidebar independently of its remembered light layout.
     func applyLayout(mode: TerminalSidebarMode, visible: Bool, lightTabPosition: TerminalTabPosition?) {
-        if mode == .workspace, let lightTabPosition, rememberedPosition != lightTabPosition {
-            rememberedPosition = lightTabPosition
+        if mode == .workspace, let lightTabPosition, explicitPosition != lightTabPosition {
+            explicitPosition = lightTabPosition
             // When merging identical workspaces neither setter will invalidate the saved state.
             if self.mode == mode && isVisible == visible { current.window?.invalidateRestorableState() }
         }
@@ -204,6 +209,8 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func setMode(_ mode: TerminalSidebarMode) {
+        // Restored tabs can explicitly select light mode before the window loads.
+        hasExplicitMode = true
         guard self.mode != mode else { return }
         if mode == .light { current.window?.terminalController?.closeGitPreview() }
         self.mode = mode
@@ -225,20 +232,7 @@ final class TerminalSidebarModel: ObservableObject {
         // windows and the hidden-titlebar style don't support native tabs.
         isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
-        // Tabs inherit the group's widths before attachment. Reload only for
-        // a fresh window or when switching preference stores.
-        if preferredWidths.isEmpty || (tabDefaults != nil && tabDefaults !== defaults) {
-            for mode in TerminalSidebarMode.allCases {
-                let width = CGFloat(defaults.double(forKey: mode.widthKey))
-                preferredWidths[mode] = width.isFinite && width >= Self.minimumWidth ? width : Self.defaultWidth(for: mode)
-            }
-        }
-        tabDefaults = defaults
-        // A restored window or a new tab can already have an explicit position.
-        if rememberedPosition == nil {
-            rememberedPosition = defaults.string(forKey: Self.lightTabPositionKey).flatMap(TerminalTabPosition.init(rawValue:))
-        }
-        isVisible = isAvailable && (mode == .light ? lightTabPosition == .left : isVisible)
+        loadPreferences(from: defaults)
         tabs = [current]
         guard isAvailable else { return }
         updateWindowWidth(window.frame.width)
@@ -250,6 +244,29 @@ final class TerminalSidebarModel: ObservableObject {
             guard let self, self.theme != selection else { return }
             self.theme = selection
             self.syncInterfaceTheme()
+        }
+    }
+
+    func loadPreferences(from defaults: UserDefaults) {
+        // Only a live tab group supplies widths. Restored windows still use
+        // the store's widths even when they specify a mode and tab position.
+        let switchingStores = tabDefaults != nil && tabDefaults !== defaults
+        tabDefaults = defaults
+        if preferredWidths.isEmpty || (switchingStores && !hasInheritedWidths) {
+            for mode in TerminalSidebarMode.allCases {
+                let width = CGFloat(defaults.double(forKey: mode.widthKey))
+                preferredWidths[mode] = width.isFinite && width >= Self.minimumWidth ? width : Self.defaultWidth(for: mode)
+            }
+        }
+        preferredPosition = defaults.string(forKey: Self.lightTabPositionKey).flatMap(TerminalTabPosition.init(rawValue:)) ?? .left
+        if isAvailable, !hasExplicitMode {
+            mode = defaults.string(forKey: Self.modeKey).flatMap(TerminalSidebarMode.init(rawValue:)) ?? .light
+        }
+        switch mode {
+        case .light:
+            isVisible = isAvailable && lightTabPosition == .left
+        case .workspace:
+            isVisible = isAvailable && (!hasExplicitMode || isVisible)
         }
     }
 
@@ -276,6 +293,10 @@ final class TerminalSidebarModel: ObservableObject {
         if configuredForeground != newForeground { configuredForeground = newForeground }
     }
 
+    fileprivate func saveMode() {
+        tabDefaults?.set(mode.rawValue, forKey: Self.modeKey)
+    }
+
     func saveLightTabPosition(_ position: TerminalTabPosition) {
         tabDefaults?.set(position.rawValue, forKey: Self.lightTabPositionKey)
     }
@@ -283,7 +304,7 @@ final class TerminalSidebarModel: ObservableObject {
     func setVisible(_ visible: Bool) {
         // New tabs inherit their parent's setting before their nib is loaded.
         guard current.window == nil || isAvailable else { return }
-        if mode == .light { rememberedPosition = visible ? .left : .top }
+        if mode == .light { explicitPosition = visible ? .left : .top }
         guard isVisible != visible else { return }
         isVisible = visible
         guard let window = current.window else { return }
@@ -394,11 +415,11 @@ extension TerminalController {
     }
 
     @IBAction func showLightSidebar(_ sender: Any?) {
-        updateSidebars(visible: sidebar.lightTabPosition == .left, mode: .light)
+        updateSidebars(visible: sidebar.lightTabPosition == .left, mode: .light, rememberMode: true)
     }
 
     @IBAction func showProjectWorkspace(_ sender: Any?) {
-        updateSidebars(visible: true, mode: .workspace)
+        updateSidebars(visible: true, mode: .workspace, rememberMode: true)
     }
 
     /// The window receiving Merge All Windows owns the resulting sidebar,
@@ -407,9 +428,10 @@ extension TerminalController {
         updateSidebars(visible: sidebar.isVisible, mode: sidebar.mode)
     }
 
-    private func updateSidebars(visible: Bool, mode: TerminalSidebarMode) {
+    private func updateSidebars(visible: Bool, mode: TerminalSidebarMode, rememberMode: Bool = false) {
         guard let window, sidebar.isAvailable else { return }
         sidebar.setMode(mode)
+        if rememberMode { sidebar.saveMode() }
         sidebar.setVisible(visible)
         for tab in window.tabGroup?.windows ?? [] where tab !== window {
             guard let model = (tab.windowController as? TerminalController)?.sidebar, model.isAvailable else { continue }

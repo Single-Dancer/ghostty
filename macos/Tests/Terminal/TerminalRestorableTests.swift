@@ -40,6 +40,7 @@ struct TerminalRestorableTests {
         original.showProjectWorkspace(nil)
         let other = makeWindow()
         defer { other.window?.close() }
+        other.showLightSidebar(nil)
         other.setLightTabPosition(.left)
         let data = try JSONEncoder().encode(TerminalRestorableState(from: original))
         let state = try JSONDecoder().decode(TerminalRestorableState.self, from: data)
@@ -103,7 +104,7 @@ struct TerminalRestorableTests {
         snapshot.tabGroup = group
         snapshot.restoreSidebar(restored)
         #expect(restored.mode == .workspace && !restored.isVisible && restored.lightTabPosition == .left)
-        survivor.showLightSidebar(nil)
+        survivor.sidebar.applyLayout(mode: .light, visible: true, lightTabPosition: .left)
         snapshot.restoreSidebar(restored)
         #expect(restored.mode == .light && restored.isVisible && restored.lightTabPosition == .left)
     }

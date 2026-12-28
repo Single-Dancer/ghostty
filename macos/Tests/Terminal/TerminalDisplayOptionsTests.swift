@@ -25,6 +25,75 @@ struct TerminalDisplayOptionsTests {
         }
     }
 
+    @Test func changingPreferenceStoresReloadsOnlyImplicitLayoutValues() throws {
+        let firstSuite = UUID().uuidString
+        let secondSuite = UUID().uuidString
+        let first = try #require(UserDefaults(suiteName: firstSuite))
+        let second = try #require(UserDefaults(suiteName: secondSuite))
+        defer {
+            first.removePersistentDomain(forName: firstSuite)
+            second.removePersistentDomain(forName: secondSuite)
+        }
+        first.set("top", forKey: "TerminalLightTabPosition")
+        second.set("workspace", forKey: "TerminalSidebarMode")
+        second.set(212, forKey: "TerminalSidebarWidth.light")
+        second.set(284, forKey: "TerminalSidebarWidth.workspace")
+        let config = Ghostty.Config(config: nil)
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let sidebar = controller.sidebar
+        sidebar.attach(to: window, config: config, defaults: first)
+        #expect(sidebar.mode == .light && !sidebar.isVisible && sidebar.lightTabPosition == .top)
+        sidebar.loadPreferences(from: second)
+        #expect(sidebar.mode == .workspace && sidebar.isVisible && sidebar.lightTabPosition == .left)
+        #expect(sidebar.preferredLayoutWidth == 284)
+        sidebar.applyLayout(mode: .workspace, visible: false, lightTabPosition: .left)
+        sidebar.loadPreferences(from: first)
+        #expect(sidebar.mode == .workspace && !sidebar.isVisible && sidebar.lightTabPosition == .left)
+
+        let (light, lightWindow) = try makeWindow()
+        defer { lightWindow.close() }
+        light.sidebar.attach(to: lightWindow, config: config, defaults: first)
+        light.sidebar.setMode(.light)
+        light.sidebar.loadPreferences(from: second)
+        #expect(light.sidebar.mode == .light && light.sidebar.isVisible && light.sidebar.lightTabPosition == .left)
+        #expect(light.sidebar.preferredLayoutWidth == 212)
+    }
+
+    @Test func newWindowsRememberOnlyExplicitModeSelections() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = Ghostty.Config(config: nil)
+        let (first, firstWindow) = try makeWindow()
+        first.sidebar.attach(to: firstWindow, config: config, defaults: defaults)
+        #expect(first.sidebar.mode == .light)
+        first.setLightTabPosition(.top)
+        first.showProjectWorkspace(nil)
+        firstWindow.close()
+
+        let (second, secondWindow) = try makeWindow()
+        defer { secondWindow.close() }
+        second.sidebar.attach(to: secondWindow, config: config, defaults: try #require(UserDefaults(suiteName: suite)))
+        #expect(second.sidebar.mode == .workspace && second.sidebar.isVisible)
+
+        let (restored, restoredWindow) = try makeWindow()
+        defer { restoredWindow.close() }
+        restored.sidebar.applyLayout(mode: .light, visible: true, lightTabPosition: .left)
+        restored.sidebar.attach(to: restoredWindow, config: config, defaults: defaults)
+        #expect(restored.sidebar.mode == .light && restored.sidebar.isVisible)
+        restored.syncMergedSidebars()
+        let (fresh, freshWindow) = try makeWindow()
+        defer { freshWindow.close() }
+        fresh.sidebar.attach(to: freshWindow, config: config, defaults: defaults)
+        #expect(fresh.sidebar.mode == .workspace)
+        second.showLightSidebar(nil)
+        let (last, lastWindow) = try makeWindow()
+        defer { lastWindow.close() }
+        last.sidebar.attach(to: lastWindow, config: config, defaults: defaults)
+        #expect(last.sidebar.mode == .light && !last.sidebar.isVisible)
+    }
+
     @Test(arguments: [TerminalSidebarMode.light, .workspace])
     func sidebarButtonAndShortcutToggleTwice(mode: TerminalSidebarMode) async throws {
         let suite = UUID().uuidString
@@ -147,7 +216,7 @@ struct TerminalDisplayOptionsTests {
 
         let (restored, restoredWindow) = try makeWindow()
         defer { restoredWindow.close() }
-        restored.sidebar.setVisible(true)
+        restored.sidebar.applyLayout(mode: .light, visible: true, lightTabPosition: .left)
         restored.sidebar.attach(to: restoredWindow, config: config, themeStore: store, defaults: defaults)
         #expect(restored.sidebar.isVisible)
         let (fresh, freshWindow) = try makeWindow()

@@ -50,8 +50,7 @@ struct WorkspaceMergeTests {
         let saved = try #require(UserDefaults(suiteName: identifier))
         let fresh = try makeTab(identifier: identifier, defaults: saved)
         defer { fresh.window?.close() }
-        #expect(fresh.sidebar.layoutWidth == 222)
-        fresh.showProjectWorkspace(nil)
+        #expect(fresh.sidebar.mode == .workspace)
         #expect(fresh.sidebar.layoutWidth == 320)
         second.sidebar.resetWidth()
         #expect(first.sidebar.layoutWidth == 236)
@@ -59,6 +58,7 @@ struct WorkspaceMergeTests {
         #expect(second.sidebar.layoutWidth == 222)
         let restored = try makeTab(identifier: identifier, defaults: saved)
         defer { restored.window?.close() }
+        #expect(restored.sidebar.mode == .light)
         #expect(restored.sidebar.layoutWidth == 222)
         restored.showProjectWorkspace(nil)
         #expect(restored.sidebar.layoutWidth == 236)
@@ -75,6 +75,7 @@ struct WorkspaceMergeTests {
         destination.showProjectWorkspace(nil)
         let incoming = try makeTab(identifier: identifier, defaults: defaults)
         defer { incoming.window?.close() }
+        incoming.showLightSidebar(nil)
         incoming.setLightTabPosition(.left)
         incoming.showProjectWorkspace(nil)
         if !visible {

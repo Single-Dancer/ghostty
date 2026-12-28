@@ -93,26 +93,35 @@ struct WorkspaceLayoutTests {
     private func changeLightPosition(in controller: TerminalController) -> TerminalTabPosition {
         // Keep the host preference unchanged so a fresh tab would pick the opposite position.
         let sidebar = controller.sidebar
-        sidebar.setMode(.light)
-        sidebar.setVisible(sidebar.lightTabPosition == .top)
-        controller.showProjectWorkspace(nil)
-        return sidebar.lightTabPosition
+        let position: TerminalTabPosition = sidebar.lightTabPosition == .top ? .left : .top
+        sidebar.applyLayout(mode: .workspace, visible: true, lightTabPosition: position)
+        return position
     }
 
     @Test(arguments: [true, false])
     func newWorkspaceTabInheritsLightPosition(visible: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let current = try makeTab()
         defer { current.window?.close() }
         let position = changeLightPosition(in: current)
+        current.sidebar.loadPreferences(from: defaults)
+        // Switching the write destination must not replace the inherited tab layout.
+        defaults.set(position == .top ? "left" : "top", forKey: "TerminalLightTabPosition")
+        defaults.set(current.sidebar.preferredLayoutWidth + 32, forKey: "TerminalSidebarWidth.workspace")
         if !visible { current.toggleTerminalSidebar(nil) }
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = "/dev/null" // Placeholder without a child process.
         let child = try #require(TerminalController.newTab(current.ghostty, from: current.window, withBaseConfig: config))
         defer { child.window?.close() }
+        child.sidebar.loadPreferences(from: defaults)
         #expect(child.sidebar.mode == .workspace)
         #expect(child.sidebar.isVisible == visible)
         #expect(child.sidebar.lightTabPosition == position)
+        #expect(child.sidebar.preferredLayoutWidth == current.sidebar.preferredLayoutWidth)
         child.showLightSidebar(nil)
+        #expect(defaults.string(forKey: "TerminalSidebarMode") == TerminalSidebarMode.light.rawValue)
         #expect(child.sidebar.isVisible == (position == .left))
         #expect(current.sidebar.lightTabPosition == position)
         #expect(current.sidebar.mode == .light)
