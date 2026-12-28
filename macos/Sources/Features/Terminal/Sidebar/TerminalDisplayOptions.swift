@@ -50,44 +50,63 @@ struct TerminalDisplayOptions: View {
         .accessibilityLabel("Display Options")
         .accessibilityValue(currentOptions)
         .popover(isPresented: isPresented, arrowEdge: .top) {
-            VStack(spacing: 12) {
-                option("Mode", selection: sidebarMode) {
-                    Text("Compact").tag(TerminalSidebarMode.light)
-                    Text("Standard").tag(TerminalSidebarMode.workspace)
-                }
-                .help("Compact mode shows tabs. Standard mode groups sessions by project.")
-                if model.mode == .light {
-                    option("Tabs", selection: tabPosition) {
-                        Text("Left Sidebar").tag(TerminalTabPosition.left)
-                        Text("Top Bar").tag(TerminalTabPosition.top)
-                    }
-                    .help("Show a list of tabs on the left or use the native tab bar at the top.")
-                }
-                if store.supportsLiquidGlass {
-                    option("Theme", selection: theme) {
-                        ForEach(TerminalInterfaceTheme.allCases, id: \.self) { theme in
-                            Text(verbatim: theme.title).tag(theme)
-                        }
-                    }
-                }
-            }
-            .pickerStyle(.segmented)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(16)
-            .onExitCommand { isPresented.wrappedValue = false }
-            .interfaceLanguage()
+            optionRows
+                .onExitCommand { isPresented.wrappedValue = false }
+                .interfaceLanguage()
         }
     }
 
-    // Reserve the same label column as the popover adds or removes the position row.
+    var optionRows: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 0) {
+            option("Mode", selection: sidebarMode) {
+                Text("Compact").tag(TerminalSidebarMode.light)
+                Text("Standard").tag(TerminalSidebarMode.workspace)
+            }
+            .help("Compact mode shows tabs. Standard mode groups sessions by project.")
+
+            let tabs = option("Tabs", selection: tabPosition) {
+                Text("Left Sidebar").tag(TerminalTabPosition.left)
+                Text("Top Bar").tag(TerminalTabPosition.top)
+            }
+            if model.mode == .light {
+                tabs
+                    .padding(.top, 12)
+                    .help("Show a list of tabs on the left or use the native tab bar at the top.")
+            } else {
+                // Keep both columns at their localized widths so the popover doesn't recenter.
+                tabs.hidden().frame(height: 0)
+            }
+
+            if store.supportsLiquidGlass {
+                option("Theme", selection: theme) {
+                    ForEach(TerminalInterfaceTheme.allCases, id: \.self) { theme in
+                        Text(LocalizedStringKey(theme.titleKey)).tag(theme)
+                    }
+                }
+                .padding(.top, 12)
+            }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .padding(16)
+    }
+
     private func option<Value: Hashable, Content: View>(
         _ title: LocalizedStringKey,
         selection: Binding<Value>,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        HStack(spacing: 10) {
-            Text(title).frame(width: 54, alignment: .trailing).accessibilityHidden(true)
-            Picker(title, selection: selection, content: content).labelsHidden().frame(minWidth: 156, maxWidth: .infinity)
+        GridRow {
+            Text(title)
+                .fixedSize()
+                .frame(minWidth: 54, alignment: .trailing)
+                .gridColumnAlignment(.trailing)
+                .accessibilityHidden(true)
+
+            Picker(title, selection: selection, content: content)
+                .labelsHidden()
+                .frame(minWidth: 156, alignment: .leading)
+                .fixedSize()
         }
     }
 

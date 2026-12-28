@@ -20,6 +20,10 @@ struct TerminalDisplayOptionsTests {
 
     private func choose<Value>(_ selection: Binding<Value>, _ value: Value) async {
         selection.wrappedValue = value
+        await waitForDeferredSelection()
+    }
+
+    private func waitForDeferredSelection() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
@@ -145,6 +149,96 @@ struct TerminalDisplayOptionsTests {
             #expect(sidebar.isVisible == visible)
             #expect(window.consumeShortcutKeyContinuation(try key(.keyUp)))
             #expect(sidebar.mode == mode)
+        }
+    }
+
+    private struct DisplayOptionsPanel: View {
+        @ObservedObject var sidebar: TerminalSidebarModel
+        let store: TerminalThemeStore
+        let recordTitles: ([NSRect]) -> Void
+
+        var body: some View {
+            TerminalDisplayOptions(model: sidebar, store: store).optionRows
+                .font(.system(size: 14, weight: .medium))
+                .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                    GeometryReader { geometry in
+                        let frames = layouts.flatMap { anchored in
+                            let origin = geometry[anchored.origin]
+                            return anchored.layout.map { $0.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y) }
+                        }
+                        Color.clear.onChange(of: frames, initial: true) { recordTitles(frames) }
+                    }
+                }
+        }
+    }
+
+    @Test(arguments: [InterfaceLanguage.simplifiedChinese, .traditionalChinese, .english], [false, true])
+    func modePickerKeepsItsSizeAndPositionAcrossModeChanges(
+        language: InterfaceLanguage,
+        supportsLiquidGlass: Bool
+    ) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults, supportsLiquidGlass: supportsLiquidGlass)
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        let sidebar = controller.sidebar
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        var titleFrames: [NSRect] = []
+        let panel = DisplayOptionsPanel(sidebar: sidebar, store: store) { titleFrames = $0 }
+        let host = NSHostingController(rootView: panel.environment(\.locale, language.locale))
+        let bundle = language.bundle
+
+        func pickers(in view: NSView) -> [NSSegmentedControl] {
+            if let picker = view as? NSSegmentedControl { return [picker] }
+            return view.subviews.flatMap { pickers(in: $0) }
+        }
+
+        func frame(of picker: NSSegmentedControl) -> NSRect {
+            picker.convert(picker.bounds, to: host.view)
+        }
+
+        // The open popover proposes its previous size when the tabs row comes back.
+        func layout(in proposal: NSSize, mode: TerminalSidebarMode) throws -> (picker: NSSegmentedControl, frame: NSRect) {
+            host.view.setFrameSize(host.sizeThatFits(in: proposal))
+            host.view.layoutSubtreeIfNeeded()
+            let controls = pickers(in: host.view).sorted { frame(of: $0).minY < frame(of: $1).minY }
+            let rows = controls.map { picker in
+                (0..<picker.segmentCount).compactMap { picker.label(forSegment: $0) }
+            }
+            var keys = [["Compact", "Standard"]]
+            if mode == .light { keys.append(["Left Sidebar", "Top Bar"]) }
+            if supportsLiquidGlass { keys.append(["Classic", "Liquid Glass"]) }
+            let expected = keys.map { row in row.map { bundle.localizedString(forKey: $0, value: nil, table: nil) } }
+            #expect(rows == expected)
+            let picker = try #require(controls.first)
+            #expect(sidebar.mode == mode)
+            #expect(picker.selectedSegment == (mode == .light ? 0 : 1))
+            let bounds = frame(of: picker)
+            // Hidden sizing labels also contribute layouts. Only compare text on the mode row.
+            let titles = titleFrames.filter { $0.minY <= bounds.midY && bounds.midY <= $0.maxY }
+            let title = try #require(titles.max(by: { $0.maxX < $1.maxX }))
+            #expect(title.maxX < bounds.minX)
+            return (picker, bounds)
+        }
+
+        var current = try layout(in: NSSize(width: 400, height: 400), mode: .light)
+        let initial = current.frame
+        let compactSize = host.view.frame.size
+        for mode in [TerminalSidebarMode.workspace, .light, .workspace, .light] {
+            let picker = current.picker
+            picker.selectedSegment = mode == .light ? 0 : 1
+            try #require(picker.sendAction(picker.action, to: picker.target))
+            await waitForDeferredSelection()
+            current = try layout(in: host.view.frame.size, mode: mode)
+            #expect(current.frame == initial)
+            #expect(host.view.frame.width == compactSize.width)
+            if mode == .light {
+                #expect(host.view.frame.height == compactSize.height)
+            } else {
+                #expect(host.view.frame.height < compactSize.height)
+            }
         }
     }
 
