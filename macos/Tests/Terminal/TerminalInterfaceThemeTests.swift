@@ -155,7 +155,7 @@ struct TerminalInterfaceThemeTests {
 
 #if compiler(>=6.2)
     @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass), arguments: [false, true])
-    func glassBackdropPreservesColorsAndLabelContrast(dark: Bool) throws {
+    func glassBackdropPreservesTitleColorsAndUnshadedSidebar(dark: Bool) throws {
         guard #available(macOS 27.0, *) else { return }
         let backdrop = WorkspaceGlassBackdrop(frame: NSRect(x: 0, y: 0, width: 900, height: 480))
         let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
@@ -176,13 +176,12 @@ struct TerminalInterfaceThemeTests {
         #expect(actual == matching.withAlphaComponent(0.86).cgColor)
 
         let glass = try #require(backdrop.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+        #expect(glass.style == .regular)
         #expect(glass.tintColor == nil)
-        let contrast = try #require(backdrop.layer?.sublayers?.first {
-            $0.frame == glass.frame && $0.zPosition > 0
+        let layers = try #require(backdrop.layer?.sublayers)
+        #expect(!layers.contains {
+            $0 !== glass.layer && $0.frame.contains(glass.frame) && ($0.backgroundColor?.alpha ?? 0) > 0
         })
-        let shade = try #require(contrast.backgroundColor)
-        #expect(shade.alpha > 0 && shade.alpha < 1)
-        #expect(shade == matching.withAlphaComponent(shade.alpha).cgColor)
     }
 
     @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
