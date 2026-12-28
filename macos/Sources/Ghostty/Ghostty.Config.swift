@@ -460,6 +460,9 @@ extension Ghostty {
             return v
         }
 
+        // One decoded image per configuration, shared by all windows and splits.
+        @MainActor private(set) lazy var backgroundImage = BackgroundImage(config: self)
+
         var backgroundColor: Color {
             var color: ghostty_config_color_s = .init()
             let bg_key = "background"

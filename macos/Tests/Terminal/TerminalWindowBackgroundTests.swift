@@ -1,0 +1,216 @@
+import AppKit
+import AVFoundation
+import GhosttyKit
+import SwiftUI
+import Testing
+@testable import Ghostty
+
+@MainActor
+struct TerminalWindowBackgroundTests {
+    /// Load through the real config parser, including relative image paths.
+    private func background(_ settings: String, path: String = "wall.png") throws -> Ghostty.BackgroundImage? {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let data = try #require(bitmap.representation(using: .png, properties: [:]))
+        try data.write(to: directory.appendingPathComponent("wall.png"))
+        let file = directory.appendingPathComponent("config.ghostty")
+        let text = "background-image = \(path)\n\(settings)\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let config = Ghostty.Config(at: file.path)
+        try #require(config.errors.isEmpty)
+        return config.backgroundImage
+    }
+
+    @Test func coverHidesBelowSixtyPercentAndReturnsWhenWidened() throws {
+        let image = try #require(try background("""
+        background-image-fit = cover
+        background-image-position = center-right
+        background-image-opacity = 0.3
+        """))
+        #expect(abs(image.opacity - 0.3) < 0.0001)
+        let size = CGSize(width: 300, height: 300)
+        #expect(image.frame(in: size, displayScale: 2) == CGRect(x: -300, y: 0, width: 600, height: 300))
+        for width in [600, 360, 359, 240, 360, 800] {
+            #expect(image.shouldHide(in: CGSize(width: width, height: 300), displayScale: 2) == (width < 360))
+        }
+        // A shorter window of the same width can still show the full composition.
+        #expect(!image.shouldHide(in: CGSize(width: 240, height: 120), displayScale: 1))
+    }
+
+    @Test func completeAndTiledImagesStayVisible() throws {
+        let size = CGSize(width: 120, height: 300)
+        let contained = try #require(try background("background-image-position = bottom-left"))
+        #expect(contained.frame(in: size, displayScale: 2) == CGRect(x: 0, y: 240, width: 120, height: 60))
+        #expect(!contained.shouldHide(in: size, displayScale: 2))
+        let stretched = try #require(try background("background-image-fit = stretch"))
+        #expect(stretched.frame(in: size, displayScale: 2) == CGRect(origin: .zero, size: size))
+        #expect(!stretched.shouldHide(in: size, displayScale: 2))
+        let tiled = try #require(try background("background-image-fit = cover\nbackground-image-repeat = true"))
+        #expect(!tiled.shouldHide(in: size, displayScale: 2))
+    }
+
+    @Test func unscaledImageUsesPhysicalPixels() throws {
+        let image = try #require(try background("background-image-fit = none"))
+        let size = CGSize(width: 4, height: 8)
+        #expect(image.frame(in: size, displayScale: 2) == CGRect(x: 0, y: 3, width: 4, height: 2))
+        #expect(!image.shouldHide(in: size, displayScale: 2))
+        #expect(image.shouldHide(in: size, displayScale: 1))
+    }
+
+    @Test func unavailableImageDoesNotTakeOverTheSurface() throws {
+        #expect(Ghostty.Config(config: nil).backgroundImage == nil)
+        #expect(try background("", path: "") == nil)
+        #expect(try background("", path: "?missing.png") == nil)
+        #expect(try background("background-image-opacity = 0") == nil)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func quickTerminalSelectsItsOwnImageWhenTheViewAttaches() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workingDirectory = "/dev/null" // Keep the test surface detached from a PTY.
+        let view = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        #expect(!ghostty_surface_config_new().defer_background_image)
+        #expect(config.withCValue(view: view) { $0.defer_background_image })
+        #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_HIDDEN)
+        // Quick Terminal has no window wallpaper modifier. Its first update
+        // must switch away from the deferred mode even with animation enabled.
+        let size = CGSize(width: 800, height: 400)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Ghostty.SurfaceRepresentable(view: view, size: size))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_SURFACE)
+    }
+
+    @Test func windIsOptInAndUsesOneSceneAcrossTheWindow() throws {
+        let still = try #require(try background(""))
+        #expect(!still.hasMoonlitWind)
+        let scene = try #require(try background("""
+        background-image-animation = moonlit-pipa
+        background-image-repeat = true
+        background-image-fit = cover
+        """))
+        #expect(scene.hasMoonlitWind)
+        #expect(scene.movie == nil)
+        #expect(!scene.repeats)
+        #expect(scene.shouldHide(in: CGSize(width: 300, height: 300), displayScale: 2))
+        #expect(!scene.shouldHide(in: CGSize(width: 600, height: 300), displayScale: 2))
+    }
+
+    @Test func windRespondsToVisibilityPowerAndAccessibility() {
+        func rate(
+            visible: Bool = true, key: Bool = true, reduced: Bool = false,
+            lowPower: Bool = false, thermal: ProcessInfo.ThermalState = .nominal
+        ) -> Int {
+            MoonlitWindView.frameRate(
+                visible: visible, key: key, reduceMotion: reduced, lowPower: lowPower, thermal: thermal
+            )
+        }
+        #expect(rate() == 20)
+        #expect(rate(key: false) == 10)
+        #expect(rate(thermal: .fair) == 10)
+        #expect(rate(lowPower: true) == 6)
+        #expect(rate(visible: false) == 0)
+        #expect(rate(reduced: true, lowPower: true) == 0)
+        #expect(rate(thermal: .serious) == 0)
+        #expect(rate(thermal: .critical) == 0)
+        for size in [CGSize(width: 7000, height: 4100), CGSize(width: 800, height: 1400)] {
+            let pixels = MoonlitWindView.drawableSize(for: size)
+            #expect(pixels.width <= 1200 && pixels.height <= 564)
+        }
+    }
+
+    @Test func cloudDriftContinuesPastTheMoviePeriodAndKnotsStayFixed() {
+        var wind = MoonlitWind()
+        let start = wind.motion
+        var points = [SIMD4<Float>](repeating: .zero, count: 162)
+        for _ in 0..<240 { wind.advance(by: 0.05) }
+        #expect(abs(wind.motion.z - start.z) > 1)
+        wind.writeRibbon(&points, lower: false)
+        wind.writeRibbon(&points, lower: true)
+        #expect(points[0].x == 1335 && points[0].y == 490)
+        #expect(points[81].x == 1333 && points[81].y == 495)
+        for index in 1..<points.count where index != 81 {
+            let delta = points[index] - points[index - 1]
+            let projected = hypot(delta.x, delta.y)
+            let length: Float = index < 81 ? 242 : 262
+            #expect(abs(projected / cos(points[index].w) - length / 80) < 0.001)
+        }
+        let beforeSleep = wind.motion
+        wind.advance(by: 3600)
+        #expect(abs(wind.motion.z - beforeSleep.z) < 0.14 || beforeSleep.z > 255)
+    }
+
+    @Test func movieUsesOnePosterAndTheSameCropRules() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("config.ghostty")
+        try """
+        background-image = wind.MP4
+        background-image-fit = cover
+        background-image-position = center-right
+        background-image-repeat = true
+        background-image-opacity = 0.3
+        """.write(to: file, atomically: true, encoding: .utf8)
+        try await writeMovie(to: directory.appendingPathComponent("wind.MP4"))
+        let config = Ghostty.Config(at: file.path)
+        #expect(config.backgroundImage == nil)
+        let loaded = await Ghostty.BackgroundImage.loadMovie(config: config)
+        let movie = try #require(loaded)
+        let asset = try #require(movie.movie)
+        #expect(!movie.repeats)
+        #expect(!movie.hasMoonlitWind)
+        #expect(abs(movie.opacity - 0.3) < 0.0001)
+        #expect(movie.image.width == 128 && movie.image.height == 64)
+        #expect(movie.shouldHide(in: CGSize(width: 300, height: 300), displayScale: 1))
+        #expect(!movie.shouldHide(in: CGSize(width: 600, height: 300), displayScale: 1))
+        let view = TerminalBackgroundMovie.PlaybackView(asset: asset)
+        let layer = try #require(view.layer as? AVPlayerLayer)
+        #expect(layer.player?.isMuted == true)
+        #expect(layer.player?.rate == 0)
+        #expect(view.hitTest(.zero) == nil)
+    }
+
+    @Test func unavailableMovieLeavesTheTerminalBackgroundAlone() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).ghostty")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "background-image = ?\(UUID()).mp4\n".write(to: file, atomically: true, encoding: .utf8)
+        let config = Ghostty.Config(at: file.path)
+        #expect(config.backgroundImage == nil)
+        let movie = await Ghostty.BackgroundImage.loadMovie(config: config)
+        #expect(movie == nil)
+    }
+
+    /// A small local clip avoids bundling an external movie in the test target.
+    private func writeMovie(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 64,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var pixels: CVPixelBuffer?
+        let result = CVPixelBufferCreate(nil, 128, 64, kCVPixelFormatType_32BGRA, nil, &pixels)
+        try #require(result == kCVReturnSuccess)
+        let buffer = try #require(pixels)
+        try #require(adaptor.append(buffer, withPresentationTime: .zero))
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+        input.markAsFinished()
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
+    }
+}

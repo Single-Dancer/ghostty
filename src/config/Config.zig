@@ -610,12 +610,14 @@ foreground: Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
 
 /// Background image for the terminal.
 ///
-/// This should be a path to a PNG or JPEG file, other image formats are
-/// not yet supported.
+/// Set this to the path of a PNG or JPEG file. Standard macOS windows also
+/// support a local MP4 video. Videos loop silently across the entire window
+/// and show a still frame when Reduce Motion is enabled. Videos do not tile.
 ///
-/// The background image is currently per-terminal, not per-window. If
-/// you are a heavy split user, the background image will be repeated across
-/// splits. A future improvement to Ghostty will address this.
+/// On macOS, windows with a visible sidebar share one image across the
+/// sidebar and splits. Otherwise the image is drawn per terminal. Standard
+/// macOS windows hide a non-repeating image when less than 60% of its
+/// width fits and restore it when the window is wide enough.
 ///
 /// WARNING: Background images are currently duplicated in VRAM per-terminal.
 /// For sufficiently large images, this could lead to a large increase in
@@ -624,6 +626,16 @@ foreground: Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
 ///
 /// Available since: 1.2.0
 @"background-image": ?Path = null,
+
+/// Optional Metal animation for a still background in standard macOS windows.
+///
+///   * `none` (default) leaves the image unchanged.
+///   * `moonlit-pipa` animates moon phases, mist and silk on the Moonlit
+///     Pipa artwork. Shell integration also triggers silent string and
+///     note effects. Use the companion image without the two ribbon tails.
+///     The scene spans the window, ignores tiling and freezes with Reduce
+///     Motion. This option has no effect on MP4 playback.
+@"background-image-animation": BackgroundImageAnimation = .none,
 
 /// Background image opacity.
 ///
@@ -9911,6 +9923,12 @@ pub const BackgroundImageFit = enum {
     cover,
     stretch,
     none,
+};
+
+/// See background-image-animation
+pub const BackgroundImageAnimation = enum {
+    none,
+    @"moonlit-pipa",
 };
 
 /// See freetype-load-flag

@@ -1177,6 +1177,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 TerminalSidebarView(model: sidebar)
                 TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
             }
+            .modifier(TerminalWindowBackground(ghostty: ghostty, sidebar: sidebar))
             .modifier(WorkspaceOverviewBackdrop(model: sidebar))
             .modifier(WorkspaceSessionSwitcherPresenter(model: sidebar))
         }

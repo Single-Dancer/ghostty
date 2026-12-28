@@ -211,12 +211,8 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
         /// Background image, if we have one.
         bg_image: ?imagepkg.Image = null,
-        /// Set whenever the background image changes, signalling
-        /// that the new background image needs to be uploaded to
-        /// the GPU.
-        ///
-        /// This is initialized as true so that we load the image
-        /// on renderer initialization, not just on config change.
+        bg_image_mode: renderer.Message.BackgroundImageMode,
+        /// Resolve mode and path changes together on the render thread.
         bg_image_changed: bool = true,
         /// Background image vertex buffer.
         bg_image_buffer: shaderpkg.BgImage,
@@ -813,6 +809,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     .selection_background_color = @splat(0),
                     .selection_foreground_color = @splat(0),
                 },
+                // SwiftUI supplies the owner once the view has joined a
+                // window. Avoid decoding a copy for every split before then.
+                .bg_image_mode = if (builtin.target.os.tag == .macos and
+                    apprt.runtime == apprt.embedded and options.rt_surface.defer_background_image)
+                    .hidden
+                else
+                    .surface,
                 .bg_image_buffer = undefined,
 
                 // Fonts
@@ -1647,6 +1650,12 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 self.draw_mutex.lockUncancelable(global.io());
                 defer self.draw_mutex.unlock(global.io());
 
+                // A synchronous draw can run on the main thread. Keep file
+                // I/O here, after processing queued config and mode changes.
+                self.prepBackgroundImage() catch |err| {
+                    log.warn("error preparing background image err={}", .{err});
+                };
+
                 // Build our GPU cells
                 self.rebuildCells(
                     critical.preedit,
@@ -1672,24 +1681,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     self.scrollbar_dirty = true;
                 }
 
-                // Update our background color
-                self.uniforms.bg_color = .{
-                    self.terminal_state.colors.background.r,
-                    self.terminal_state.colors.background.g,
-                    self.terminal_state.colors.background.b,
-                    @intFromFloat(@round(self.config.background_opacity * 255.0)),
-                };
-
-                // If we're on macOS and have glass styles, we remove
-                // the background opacity because the glass effect handles
-                // it.
-                if (comptime builtin.target.os.tag == .macos) switch (self.config.background_blur) {
-                    .@"macos-glass-regular",
-                    .@"macos-glass-clear",
-                    => self.uniforms.bg_color[3] = 0,
-
-                    else => {},
-                };
+                self.updateBackgroundColor(self.terminal_state.colors.background);
 
                 // Prepare our overlay image for upload (or unload). This
                 // has to use our general allocator since it modifies
@@ -1938,7 +1930,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                         .draw = .{ .type = .triangle, .vertex_count = 3 },
                     }),
                     else => {},
-                } else {
+                } else if (self.windowBackground() != .shared) {
                     pass.step(.{
                         .pipeline = self.shaders.pipelines.bg_color,
                         .uniforms = frame.uniforms.buffer,
@@ -2066,15 +2058,187 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             self.swap_chain.?.releaseFrame();
         }
 
-        /// Call this any time the background image path changes.
-        ///
+        fn updateBackgroundColor(self: *Self, color: terminal.color.RGB) void {
+            self.uniforms.bg_color = .{
+                color.r,
+                color.g,
+                color.b,
+                @intFromFloat(@round(self.config.background_opacity * 255.0)),
+            };
+
+            // Native glass supplies the default color. A pane override and
+            // the surface image shader both need the configured alpha.
+            if (comptime builtin.target.os.tag == .macos) switch (self.config.background_blur) {
+                .@"macos-glass-regular", .@"macos-glass-clear" => {
+                    const draws_image = self.bg_image_mode == .surface and
+                        self.config.bg_image_opacity > 0 and
+                        if (self.bg_image) |img| !img.isUnloading() else false;
+                    if (!draws_image and self.windowBackground() != .overridden)
+                        self.uniforms.bg_color[3] = 0;
+                },
+                else => {},
+            };
+        }
+
+        fn windowBackground(self: *const Self) enum { inactive, shared, overridden } {
+            if (self.bg_image_mode != .window or self.config.bg_image == null) return .inactive;
+
+            // The uniform is the draw-locked snapshot of the effective color,
+            // including reverse video and OSC 11. Only the default color is
+            // supplied by the shared wallpaper behind all panes.
+            const bg = self.uniforms.bg_color;
+            return if (self.config.background.eql(.{ .r = bg[0], .g = bg[1], .b = bg[2] }))
+                .shared
+            else
+                .overridden;
+        }
+
+        test "window background respects DEC reverse video and OSC 11 per pane" {
+            const testing = std.testing;
+            const alloc = testing.allocator;
+            var term: Terminal = try .init(testing.io, alloc, .{ .cols = 2, .rows = 1 });
+            defer term.deinit(alloc);
+            const background: terminal.color.RGB = .{ .r = 0x10, .g = 0x20, .b = 0x30 };
+            term.colors.background.default = background;
+            term.colors.foreground.default = .{ .r = 0xfe, .g = 0xef, .b = 0xfa };
+            var stream = term.vtStream();
+            defer stream.deinit();
+            var state: terminal.RenderState = .empty;
+            defer state.deinit(alloc);
+
+            var surface: Self = undefined;
+            surface.bg_image_mode = .window;
+            surface.config.bg_image = .{ .required = "wall.png" };
+            surface.config.background = background;
+            surface.config.background_blur = .@"macos-glass-regular";
+            surface.config.background_opacity = 0.9;
+            for ([_]struct { input: []const u8, shared: bool }{
+                .{ .input = "", .shared = true },
+                .{ .input = "\x1b[?5h", .shared = false },
+                .{ .input = "\x1b[?5l", .shared = true },
+                .{ .input = "\x1b]11;rgb:00/aa/00\x07", .shared = false },
+                .{ .input = "\x1b]111\x07", .shared = true },
+                .{ .input = "\x1b]11;rgb:10/20/30\x07", .shared = true },
+            }) |step| {
+                stream.nextSlice(step.input);
+                try state.update(alloc, &term);
+                surface.updateBackgroundColor(state.colors.background);
+                try testing.expectEqual(step.shared, surface.windowBackground() == .shared);
+                const glass = builtin.target.os.tag == .macos and step.shared;
+                try testing.expectEqual(@as(u8, if (glass) 0 else 230), surface.uniforms.bg_color[3]);
+            }
+            surface.bg_image_mode = .hidden;
+            try testing.expectEqual(.inactive, surface.windowBackground());
+            surface.bg_image_mode = .window;
+            surface.config.bg_image = null;
+            try testing.expectEqual(.inactive, surface.windowBackground());
+        }
+
+        test "window background leaves animated stills available to surface hosts" {
+            const testing = std.testing;
+            const alloc = testing.allocator;
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(testing.io, .{
+                .sub_path = "wall.png",
+                .data = @embedFile("../terminal/kitty/testdata/image-png-none-50x76-2147483647-raw.data"),
+            });
+            const path = try tmp.dir.realPathFileAlloc(testing.io, "wall.png", alloc);
+            defer alloc.free(path);
+            var config: configpkg.Config = try .default(alloc);
+            defer config.deinit();
+            config.@"background-image" = .{ .required = path };
+            config.@"background-image-animation" = .@"moonlit-pipa";
+
+            var surface: Self = undefined;
+            surface.alloc = alloc;
+            surface.draw_mutex = .init;
+            surface.config = try .init(alloc, &config);
+            defer surface.config.deinit();
+            surface.config.background_blur = .@"macos-glass-regular";
+            surface.config.background_opacity = 0.9;
+            surface.bg_image = null;
+            defer if (surface.bg_image) |image| image.deinit(alloc);
+            surface.bg_image_mode = .hidden;
+            surface.bg_image_changed = true;
+            try surface.prepBackgroundImage();
+            try testing.expect(surface.bg_image == null);
+            surface.setBackgroundImageMode(.window);
+            surface.invalidateBackgroundImage();
+            try surface.prepBackgroundImage();
+            try testing.expect(surface.bg_image == null);
+
+            surface.setBackgroundImageMode(.surface);
+            try surface.prepBackgroundImage();
+            try testing.expect(surface.bg_image != null);
+            // The background shader multiplies the image by the uniform alpha.
+            surface.updateBackgroundColor(surface.config.background);
+            try testing.expectEqual(@as(u8, 230), surface.uniforms.bg_color[3]);
+            const pixels = surface.bg_image.?.pending.data;
+
+            // Rapid changes before drawing should reuse the pending still.
+            surface.setBackgroundImageMode(.hidden);
+            surface.setBackgroundImageMode(.surface);
+            try surface.prepBackgroundImage();
+            try testing.expectEqual(pixels, surface.bg_image.?.pending.data);
+
+            // Changing the path invalidates the previous image even when
+            // the new background cannot be loaded by the surface.
+            surface.config.bg_image = null;
+            surface.invalidateBackgroundImage();
+            try surface.prepBackgroundImage();
+            try surface.uploadBackgroundImage();
+            try testing.expect(surface.bg_image == null);
+            if (builtin.target.os.tag == .macos) {
+                surface.updateBackgroundColor(surface.config.background);
+                try testing.expectEqual(@as(u8, 0), surface.uniforms.bg_color[3]);
+            }
+            surface.config.bg_image = config.@"background-image";
+            surface.invalidateBackgroundImage();
+            try surface.prepBackgroundImage();
+            try testing.expect(surface.bg_image != null);
+            surface.setBackgroundImageMode(.window);
+            try surface.uploadBackgroundImage();
+            try testing.expect(surface.bg_image == null);
+
+            if (builtin.target.os.tag == .macos) {
+                // Even a PNG payload must not pass through the still-image
+                // loader if the native host treats the path as a movie.
+                try tmp.dir.rename("wall.png", tmp.dir, "wall.MP4", testing.io);
+                const movie = try tmp.dir.realPathFileAlloc(testing.io, "wall.MP4", alloc);
+                defer alloc.free(movie);
+                surface.config.bg_image = .{ .required = movie };
+                surface.setBackgroundImageMode(.surface);
+                try surface.prepBackgroundImage();
+                try testing.expect(surface.bg_image == null);
+            }
+        }
+
+        /// Never present an old texture for a new or unreadable path.
+        fn invalidateBackgroundImage(self: *Self) void {
+            if (self.bg_image) |*img| img.markForUnload();
+            self.bg_image_changed = true;
+            self.images_rebuilt = true;
+        }
+
+        /// Prepare a still image for a surface that owns its background.
         /// Caller must hold the draw mutex.
         fn prepBackgroundImage(self: *Self) !void {
-            // Then we try to load the background image if we have a path.
+            if (!self.bg_image_changed) return;
+            self.bg_image_changed = false;
+            if (self.bg_image_mode != .surface) return;
+            // The mode may have changed back before the next draw.
+            if (self.bg_image) |img| if (!img.isUnloading()) return;
+
             if (self.config.bg_image) |p| load_background: {
                 const path = switch (p) {
                     .required, .optional => |slice| slice,
                 };
+
+                // Movies require a native window. An animation setting on a
+                // still image never prevents the surface showing that still.
+                if (builtin.target.os.tag == .macos and
+                    std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".mp4")) return;
 
                 // Open the file
                 var file = std.Io.Dir.openFileAbsolute(
@@ -2148,17 +2312,23 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 } else {
                     self.bg_image = image;
                 }
-            } else {
-                // If we don't have a background image path, mark our
-                // background image for unload if we currently have one.
-                if (self.bg_image) |*img| img.markForUnload();
             }
+        }
+
+        /// Switch background ownership without changing the grid or the PTY.
+        pub fn setBackgroundImageMode(self: *Self, mode: renderer.Message.BackgroundImageMode) void {
+            self.draw_mutex.lockUncancelable(global.io());
+            defer self.draw_mutex.unlock(global.io());
+            if (self.bg_image_mode == mode) return;
+            self.bg_image_mode = mode;
+            self.bg_image_changed = mode == .surface;
+            self.images_rebuilt = true;
         }
 
         fn uploadBackgroundImage(self: *Self) !void {
             // Make sure our bg image is uploaded if it needs to be.
             if (self.bg_image) |*bg| {
-                if (bg.isUnloading()) {
+                if (bg.isUnloading() or self.bg_image_mode != .surface) {
                     bg.deinit(self.alloc);
                     self.bg_image = null;
                     return;
@@ -2219,8 +2389,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             self.config.deinit();
             self.config = config.*;
 
-            // If our background image path changed, prepare the new bg image.
-            if (bg_image_changed) try self.prepBackgroundImage();
+            if (bg_image_changed) self.invalidateBackgroundImage();
 
             // If our background image config changed, update the vertex buffer.
             if (bg_image_config_changed) self.updateBgImageBuffer();

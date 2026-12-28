@@ -1,3 +1,4 @@
+import GhosttyKit
 import SwiftUI
 
 struct TerminalSidebarView: View {
@@ -117,6 +118,7 @@ struct TerminalSidebarView: View {
 
 private struct SidebarSurface: ViewModifier {
     @ObservedObject var model: TerminalSidebarModel
+    @Environment(\.backgroundImageMode) private var backgroundImageMode
 
     func body(content: Content) -> some View {
         if model.usesGlass {
@@ -127,7 +129,7 @@ private struct SidebarSurface: ViewModifier {
                 .background(model.foreground.opacity(model.mode == .light ? 0.12 : 0.065))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(TerminalSidebarModel.inset)
-                .background(model.background)
+                .background(backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_WINDOW ? Color.clear : model.background)
         }
     }
 }

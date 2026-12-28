@@ -206,6 +206,14 @@ extension Ghostty {
         /// state so we're mixing this with direct surface access.
         private(set) var surfaceModel: Ghostty.Surface?
 
+        // Match the deferred renderer until SwiftUI supplies the host's mode.
+        var backgroundImageMode = GHOSTTY_BACKGROUND_IMAGE_HIDDEN {
+            didSet {
+                guard oldValue != backgroundImageMode, let surface else { return }
+                ghostty_surface_set_background_image_mode(surface, backgroundImageMode)
+            }
+        }
+
         /// A missing workspace directory must not prevent restoring sibling splits.
         @Published private(set) var pendingWorkspaceLaunch: SurfaceConfiguration?
         @Published private(set) var isCheckingWorkspace = false
@@ -467,6 +475,10 @@ extension Ghostty {
                 return
             }
             self.surfaceModel = Ghostty.Surface(cSurface: surface)
+            // Deferred workspace launches can attach their view before creating the PTY.
+            if backgroundImageMode != GHOSTTY_BACKGROUND_IMAGE_HIDDEN {
+                ghostty_surface_set_background_image_mode(surface, backgroundImageMode)
+            }
 
             // Setup our tracking area so we get mouse moved events
             updateTrackingAreas()

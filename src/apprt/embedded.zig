@@ -449,6 +449,7 @@ pub const Surface = struct {
     platform: Platform,
     userdata: ?*anyopaque = null,
     core_surface: CoreSurface,
+    defer_background_image: bool,
     content_scale: apprt.ContentScale,
     size: apprt.SurfaceSize,
     cursor_pos: apprt.CursorPos,
@@ -497,6 +498,9 @@ pub const Surface = struct {
         /// Wait after the command exits
         wait_after_command: bool = false,
 
+        /// Wait for the macOS host to select the image owner after attaching the view.
+        defer_background_image: bool = false,
+
         /// Context for the new surface
         context: apprt.surface.NewSurfaceContext = .window,
     };
@@ -507,6 +511,7 @@ pub const Surface = struct {
             .platform = try .init(opts.platform_tag, opts.platform),
             .userdata = opts.userdata,
             .core_surface = undefined,
+            .defer_background_image = opts.defer_background_image,
             .content_scale = .{
                 .x = @floatCast(opts.scale_factor),
                 .y = @floatCast(opts.scale_factor),
@@ -2580,6 +2585,22 @@ pub const CAPI = struct {
 
     // Darwin-only C APIs.
     const Darwin = struct {
+        /// Let a native window coordinate the background across its panes.
+        export fn ghostty_surface_set_background_image_mode(
+            ptr: *Surface,
+            mode: renderer.Message.BackgroundImageMode,
+        ) void {
+            const thread = &ptr.core_surface.renderer_thread;
+            _ = thread.mailbox.push(
+                global.io(),
+                .{ .background_image_mode = mode },
+                .{ .forever = {} },
+            );
+            thread.wakeup.notify() catch |err| {
+                log.err("failed to wake renderer for background change err={}", .{err});
+            };
+        }
+
         export fn ghostty_surface_set_display_id(ptr: *Surface, display_id: u32) void {
             const surface = &ptr.core_surface;
             _ = surface.renderer_thread.mailbox.push(

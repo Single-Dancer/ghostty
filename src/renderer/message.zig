@@ -67,11 +67,17 @@ pub const Message = union(enum) {
     /// The macOS display ID has changed for the window.
     macos_display_id: u32,
 
+    /// Override how the surface draws its configured background image.
+    background_image_mode: BackgroundImageMode,
+
     /// Updates the health of the current presentation state.
     ///
     /// If unhealthy, then somehow the apprt failed to present frames from
     /// the renderer. On GTK, this can be caused by failing to import a DMABUF.
     presentation_health: renderer.Health,
+
+    /// C type: ghostty_background_image_mode_e
+    pub const BackgroundImageMode = enum(c_int) { surface, window, hidden };
 
     pub const SearchMatches = struct {
         arena: ArenaAllocator,

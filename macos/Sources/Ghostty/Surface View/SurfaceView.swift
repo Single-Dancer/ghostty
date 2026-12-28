@@ -548,6 +548,8 @@ extension Ghostty {
     /// and interacted with. The word "surface" is used because a surface may represent a window, a tab,
     /// a split, a small preview pane, etc. It is ANYTHING that has a terminal drawn to it.
     struct SurfaceRepresentable: NSViewRepresentable {
+        @Environment(\.backgroundImageMode) private var backgroundImageMode
+
         /// The view to render for the terminal surface.
         let view: SurfaceView
 
@@ -566,6 +568,8 @@ extension Ghostty {
         }
 
         func updateNSView(_ scrollView: SurfaceScrollView, context: Context) {
+            view.backgroundImageMode = backgroundImageMode
+
             // SwiftUI may defer frame updates under system load (e.g., memory
             // pressure, heavy I/O) or when external window managers trigger rapid
             // layout changes. When that happens, the scroll view's bounds can
@@ -655,6 +659,9 @@ extension Ghostty {
 
             // Set wait after command
             config.wait_after_command = waitAfterCommand
+
+            // The SwiftUI host chooses a window or per-surface image when the view attaches.
+            config.defer_background_image = true
 
             // Set context
             config.context = context
@@ -1152,6 +1159,8 @@ private struct GhosttyLastFocusedSurfaceKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var backgroundImageMode = GHOSTTY_BACKGROUND_IMAGE_SURFACE
+
     var ghosttySurfaceView: Ghostty.SurfaceView? {
         get { self[GhosttySurfaceViewKey.self] }
         set { self[GhosttySurfaceViewKey.self] = newValue }

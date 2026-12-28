@@ -401,6 +401,8 @@ fn drainMailbox(self: *Thread) !void {
 
             .presentation_health => |v| self.renderer.setPresentationHealth(v),
 
+            .background_image_mode => |mode| self.renderer.setBackgroundImageMode(mode),
+
             .resize => |v| self.renderer.setScreenSize(v),
 
             .change_config => |config| {

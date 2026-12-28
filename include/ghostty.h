@@ -518,6 +518,9 @@ typedef struct {
   size_t env_var_count;
   const char* initial_input;
   bool wait_after_command;
+  // macOS hosts that select a background mode after attaching the view
+  // can defer loading a per-surface image until that choice is known.
+  bool defer_background_image;
   ghostty_surface_context_e context;
 } ghostty_surface_config_s;
 
@@ -1256,6 +1259,14 @@ GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
 
 #ifdef __APPLE__
 GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);
+// Select who draws the configured background image. The window mode leaves
+// the default background transparent. Hidden draws the usual solid background.
+typedef enum {
+  GHOSTTY_BACKGROUND_IMAGE_SURFACE,
+  GHOSTTY_BACKGROUND_IMAGE_WINDOW,
+  GHOSTTY_BACKGROUND_IMAGE_HIDDEN,
+} ghostty_background_image_mode_e;
+GHOSTTY_API void ghostty_surface_set_background_image_mode(ghostty_surface_t, ghostty_background_image_mode_e);
 GHOSTTY_API void* ghostty_surface_quicklook_font(ghostty_surface_t);
 GHOSTTY_API bool ghostty_surface_quicklook_word(ghostty_surface_t, ghostty_text_s*);
 #endif
