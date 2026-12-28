@@ -77,7 +77,12 @@ final class WorkspaceCatalog: ObservableObject {
             return
         }
         do {
-            projects = try PropertyListDecoder().decode([WorkspaceProject].self, from: data)
+            let decoded = try PropertyListDecoder().decode([WorkspaceProject].self, from: data)
+            guard Set(decoded.map(\.id)).count == decoded.count else {
+                storageFailure = .invalidFormat
+                return
+            }
+            projects = decoded
         } catch {
             // Never replace an unreadable catalog with an empty list.
             storageFailure = .read(error)

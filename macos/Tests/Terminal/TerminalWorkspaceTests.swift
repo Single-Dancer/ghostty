@@ -184,6 +184,15 @@ struct TerminalWorkspaceTests {
         try checkCatalogIsPreserved(["legacy-project"])
     }
 
+    @Test func duplicateProjectIDsAreRejectedWithoutOverwritingCatalog() throws {
+        let id = UUID()
+        let projects = [
+            WorkspaceProject(id: id, directory: URL(fileURLWithPath: "/tmp"), name: "First"),
+            WorkspaceProject(id: id, directory: URL(fileURLWithPath: "/Users"), name: "Second")
+        ]
+        try checkCatalogIsPreserved(PropertyListEncoder().encode(projects))
+    }
+
     private func checkCatalogIsPreserved<Value: Equatable>(_ original: Value) throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
