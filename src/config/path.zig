@@ -30,7 +30,11 @@ pub const Path = union(enum) {
     }
 
     pub fn equal(self: Path, other: Path) bool {
-        return std.meta.eql(self, other);
+        // Independently loaded configs own separate copies of the same path.
+        return switch (self) {
+            .required => |path| other == .required and std.mem.eql(u8, path, other.required),
+            .optional => |path| other == .optional and std.mem.eql(u8, path, other.optional),
+        };
     }
 
     /// ghostty_config_path_s
@@ -239,6 +243,19 @@ pub const Path = union(enum) {
         switch (self.*) {
             .optional, .required => |*p| p.* = try arena_alloc.dupeSentinel(u8, abs, 0),
         }
+    }
+
+    test "background-image paths compare by content across config arenas" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+
+        const image: Path = .{ .required = "moonlit-pipa.png" };
+        const optional: Path = .{ .optional = image.required };
+        try testing.expect(image.equal(try image.clone(arena.allocator())));
+        try testing.expect(optional.equal(try optional.clone(arena.allocator())));
+        try testing.expect(!image.equal(optional));
+        try testing.expect(!image.equal(.{ .required = "custom.png" }));
     }
 
     test "parse" {
