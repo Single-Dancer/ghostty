@@ -143,7 +143,7 @@ final class WorkspacePendingPanel: NSObject, ObservableObject, NSWindowDelegate 
     }
 }
 
-private final class WorkspacePendingWindow: NSPanel {
+final class WorkspacePendingWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -170,6 +170,12 @@ private final class WorkspacePendingWindow: NSPanel {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: host.frame)
             glass.cornerRadius = 23
+            // The glass rounds its material, but the window shadow also sees
+            // the backing layer outside those corners unless we clip it.
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = glass.cornerRadius
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
             glass.contentView = host
             contentView = glass
             return

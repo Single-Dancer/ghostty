@@ -3,6 +3,25 @@ import Testing
 @testable import Ghostty
 
 struct WorkspacePendingPanelTests {
+    @MainActor
+    @Test func windowShadowFollowsTheRoundedPanelBackground() throws {
+        let panel = WorkspacePendingPanel()
+        let frame = NSRect(x: 0, y: 0, width: 374, height: panel.state.idealHeight)
+        let window = WorkspacePendingWindow(frame: frame, controller: panel)
+        defer { window.close() }
+
+        let layer = try #require(window.contentView?.layer)
+        #expect(window.hasShadow)
+        #expect(layer.masksToBounds)
+        #expect(layer.cornerRadius > 0)
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = try #require(window.contentView as? NSGlassEffectView)
+            #expect(layer.cornerRadius == glass.cornerRadius)
+        }
+#endif
+    }
+
     @Test func selectionSurvivesReorderingButNeverFollowsAReplacement() throws {
         let first = row()
         let original = row()
