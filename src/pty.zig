@@ -34,6 +34,11 @@ pub const Mode = packed struct {
 
     /// ECHO on POSIX
     echo: bool = true,
+
+    /// Full-screen applications also disable echo, but use noncanonical input.
+    pub fn isPasswordInput(self: Mode) bool {
+        return self.canonical and !self.echo;
+    }
 };
 
 pub const ProcessInfo = enum {
@@ -42,11 +47,14 @@ pub const ProcessInfo = enum {
     /// Gets the name of the slave PTY. Returned name points to an internal buffer
     /// so it should not be modified or freed.
     tty_name,
+    /// Read the current terminal flags even when focus-driven polling is suspended.
+    mode,
 
     pub fn Type(comptime info: ProcessInfo) type {
         return switch (info) {
             .foreground_pid => u64,
             .tty_name => [:0]const u8,
+            .mode => Mode,
         };
     }
 };
@@ -270,6 +278,7 @@ const PosixPty = struct {
     /// is not available on a particular platform.
     pub fn getProcessInfo(self: *PosixPty, comptime info: ProcessInfo) ?ProcessInfo.Type(info) {
         return switch (info) {
+            .mode => self.getMode() catch null,
             .foreground_pid => {
                 switch (builtin.target.os.tag) {
                     .linux => {
@@ -490,6 +499,12 @@ const WindowsPty = struct {
         return null;
     }
 };
+
+test "PTY password input distinguishes noncanonical applications" {
+    try std.testing.expect(!(Mode{}).isPasswordInput());
+    try std.testing.expect((Mode{ .echo = false }).isPasswordInput());
+    try std.testing.expect(!(Mode{ .canonical = false, .echo = false }).isPasswordInput());
+}
 
 test {
     const testing = std.testing;

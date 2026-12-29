@@ -364,7 +364,7 @@ fn termiosTimer(
 
         // We assume we're in some sort of password input if we're
         // in canonical mode and not echoing. This is a heuristic.
-        const password_input = mode.canonical and !mode.echo;
+        const password_input = mode.isPasswordInput();
 
         // If our password input state changed on the terminal then
         // we notify the surface.

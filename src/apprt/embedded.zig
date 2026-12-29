@@ -2183,6 +2183,13 @@ pub const CAPI = struct {
         return .fromSlice(copy);
     }
 
+    /// The cached password flag may be stale while the surface is unfocused.
+    /// Do not change focus or the application's secure input setting here.
+    export fn ghostty_surface_can_preview(surface: *Surface) bool {
+        const mode = surface.core_surface.getProcessInfo(.mode) orelse return false;
+        return !mode.isPasswordInput();
+    }
+
     /// Update the color scheme of the surface.
     export fn ghostty_surface_set_color_scheme(surface: *Surface, scheme_raw: c_int) void {
         const scheme = std.enums.fromInt(apprt.ColorScheme, scheme_raw) orelse return;
