@@ -6,6 +6,7 @@
 .vscode/
 .direnv/
 .envrc.local
+/.scratch/
 .flatpak-builder/
 zig-cache/
 .zig-cache/
