@@ -21,8 +21,10 @@ struct TerminalSidebarView: View {
                 }
                 if model.mode == .workspace {
                     TerminalWorkspaceView(model: model)
+                        .modifier(TerminalEntrance.sidebar)
                 } else {
                     tabList
+                        .modifier(TerminalEntrance.sidebar)
                 }
                 if !model.tabs.isEmpty {
                     SidebarResourceBar(expanded: model.usesGlass && model.contentWidth >= 220)
@@ -101,6 +103,21 @@ private struct SidebarSurface: ViewModifier {
     }
 }
 
+/// Keep text, badges and focus changes instant. A faster exit keeps the pointer
+/// from leaving a trail of highlighted rows during a quick sweep.
+struct SidebarHighlightMotion: ViewModifier {
+    private enum Level { case idle, hover, selected }
+    let selected: Bool
+    let hovered: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let level: Level = selected ? .selected : hovered ? .hover : .idle
+        let duration = level == .idle ? 0.06 : 0.09
+        content.animation(reduceMotion ? nil : .easeOut(duration: duration), value: level)
+    }
+}
+
 struct GlassSidebarSelection: View {
     let selected: Bool
     let hovered: Bool
@@ -109,12 +126,14 @@ struct GlassSidebarSelection: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        if selected {
-            shape.fill(Color.primary.opacity(active ? 0.16 : 0.12))
-                .overlay(shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.16)))
-        } else if hovered {
-            shape.fill(Color.primary.opacity(0.09))
-        }
+        let opacity = selected ? (active ? 0.16 : 0.12) : (hovered ? 0.09 : 0)
+        shape.fill(Color.primary.opacity(opacity))
+            .overlay {
+                if selected {
+                    shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.16))
+                }
+            }
+            .modifier(SidebarHighlightMotion(selected: selected, hovered: hovered))
     }
 }
 
@@ -159,6 +178,7 @@ private struct SidebarTabRow: View {
                 } else {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(foreground.opacity(selected ? 0.13 : hovered ? 0.06 : 0))
+                        .modifier(SidebarHighlightMotion(selected: selected, hovered: hovered))
                 }
             }
         }

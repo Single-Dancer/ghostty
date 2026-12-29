@@ -78,6 +78,7 @@ struct WorkspaceSessionRow: View {
                 } else {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(selected ? Color.accentColor.opacity(0.23) : model.foreground.opacity(hovered ? 0.07 : 0))
+                        .modifier(SidebarHighlightMotion(selected: selected, hovered: hovered))
                 }
             }
         }

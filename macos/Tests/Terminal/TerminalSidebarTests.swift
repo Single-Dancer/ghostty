@@ -102,6 +102,40 @@ struct TerminalSidebarTests {
     }
 
     @MainActor
+    @Test func interruptingSidebarEntranceKeepsTerminalGeometryAndHitTestingInSync() async {
+        let sidebar = TerminalSidebarModel()
+        let terminal = NSView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: HStack(spacing: 0) {
+            TerminalSidebarView(model: sidebar)
+            NativePane(view: terminal)
+        })
+        window.contentView = host
+        window.orderBack(nil)
+
+        // Make the next change before the previous entrance can finish. A
+        // single intermediate width would resize the PTY and rewrap its text.
+        for visible in [false, true, false, true] {
+            sidebar.setVisible(visible)
+            // NSHostingView coalesces ObservableObject updates in one run loop turn.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            host.needsLayout = true
+            host.layoutSubtreeIfNeeded()
+            let edge = sidebar.layoutWidth
+            #expect(terminal.convert(terminal.bounds, to: host).minX == edge)
+            #expect(terminal.bounds.width == host.bounds.width - edge)
+            #expect(host.hitTest(NSPoint(x: edge + 1, y: 200)) === terminal)
+        }
+    }
+
+    @MainActor
     @Test(arguments: [false, true])
     func accessibilityAtWidthLimitPreservesAnotherWindowsPreference(atMaximum: Bool) throws {
         let suite = UUID().uuidString

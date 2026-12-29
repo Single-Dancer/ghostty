@@ -163,6 +163,7 @@ extension Ghostty {
                             .fill(ghostty.config.unfocusedSplitFill)
                             .allowsHitTesting(false)
                             .opacity(overlayOpacity)
+                            .modifier(TerminalEntrance.splitShade)
                     }
                 }
 
@@ -344,6 +345,7 @@ extension Ghostty {
         @State private var dragOffset: CGSize = .zero
         @State private var barSize: CGSize = .zero
         @FocusState private var isSearchFieldFocused: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private let padding: CGFloat = 8
 
@@ -429,6 +431,7 @@ extension Ghostty {
                     }
                     .buttonStyle(SearchButtonStyle())
                 }
+                .modifier(TerminalEntrance.panel)
                 .padding(8)
                 .background(.background)
                 .clipShape(clipShape)
@@ -464,7 +467,7 @@ extension Ghostty {
                                 y: centerPos.y + value.translation.height
                             )
                             let newCorner = closestCorner(to: newCenter, in: geo.size)
-                            withAnimation(.easeOut(duration: 0.2)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                                 corner = newCorner
                                 dragOffset = .zero
                             }
@@ -726,6 +729,7 @@ extension Ghostty {
         @State private var position: Position = .bottom
         @State private var dragOffset: CGSize = .zero
         @State private var isDragging = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private let padding: CGFloat = 8
 
@@ -752,15 +756,16 @@ extension Ghostty {
         }
 
         var body: some View {
+            let animation: Animation? = reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)
             Group {
                 if !keyTables.isEmpty || !keySequence.isEmpty {
                     content
                         .backport.pointerStyle(!keyTables.isEmpty ? .link : nil)
                 }
             }
-            .transition(.move(edge: position.transitionEdge).combined(with: .opacity))
-            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: keyTables)
-            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: keySequence.count)
+            .transition(reduceMotion ? .identity : .move(edge: position.transitionEdge).combined(with: .opacity))
+            .animation(animation, value: keyTables)
+            .animation(animation, value: keySequence.count)
         }
 
         var content: some View {
@@ -778,7 +783,7 @@ extension Ghostty {
                             isDragging = false
                             let dragThreshold: CGFloat = 50
 
-                            withAnimation(.easeOut(duration: 0.2)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                                 if position == .bottom && value.translation.height < -dragThreshold {
                                     position = .top
                                 } else if position == .top && value.translation.height > dragThreshold {
@@ -827,7 +832,7 @@ extension Ghostty {
                         }
 
                         // Animated ellipsis to indicate waiting for next key
-                        PendingIndicator(paused: isDragging)
+                        PendingIndicator(paused: isDragging || reduceMotion)
                     }
                 }
             }
@@ -938,6 +943,7 @@ extension Ghostty {
     /// Visual overlay that shows a border around the edges when the bell rings with border feature enabled.
     struct BellBorderOverlay: View {
         let bell: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             Rectangle()
@@ -947,7 +953,7 @@ extension Ghostty {
                 )
                 .allowsHitTesting(false)
                 .opacity(bell ? 1.0 : 0.0)
-                .animation(.easeInOut(duration: 0.3), value: bell)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: bell)
         }
     }
 
@@ -955,7 +961,7 @@ extension Ghostty {
     /// Uses a soft, soothing highlight with a pulsing border effect.
     struct HighlightOverlay: View {
         let highlighted: Bool
-
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var borderPulse: Bool = false
 
         var body: some View {
@@ -992,14 +998,14 @@ extension Ghostty {
             }
             .allowsHitTesting(false)
             .opacity(highlighted ? 1.0 : 0.0)
-            .animation(.easeOut(duration: 0.4), value: highlighted)
-            .onChange(of: highlighted) { newValue in
-                if newValue {
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: highlighted)
+            .onChange(of: highlighted && !reduceMotion) { shouldPulse in
+                if shouldPulse {
                     withAnimation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true)) {
                         borderPulse = true
                     }
                 } else {
-                    withAnimation(.easeOut(duration: 0.4)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
                         borderPulse = false
                     }
                 }

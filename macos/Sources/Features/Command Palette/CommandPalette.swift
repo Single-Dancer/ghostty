@@ -136,6 +136,7 @@ struct CommandPaletteView: View {
                     isPresented = false
                     option.action()
                 }
+                .modifier(TerminalEntrance.panel)
         }
         .frame(maxWidth: 500)
         .background {
@@ -269,7 +270,8 @@ private struct CommandTable: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    // Only a few of the available commands fit in the 200 pt viewport.
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(options) { option in
                             CommandRow(
                                 option: option,
