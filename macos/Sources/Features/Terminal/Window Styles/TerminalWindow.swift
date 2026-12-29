@@ -3,9 +3,51 @@ import Combine
 import SwiftUI
 import GhosttyKit
 
+/// Both regular windows and the quick terminal can return focus mid-press.
+@MainActor
+protocol TerminalShortcutWindow: NSWindow {
+    var consumedShortcutKeys: Set<UInt16> { get set }
+}
+
+extension TerminalShortcutWindow {
+    func consumeShortcutPress(_ event: NSEvent) {
+        consumedShortcutKeys.insert(event.keyCode)
+    }
+
+    // Command releases arrive through SurfaceView's monitor instead of sendEvent.
+    func consumeShortcutKeyContinuation(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown || event.type == .keyUp,
+              consumedShortcutKeys.contains(event.keyCode) else { return false }
+        if event.type == .keyDown && event.isARepeat { return true }
+        // A fresh press supersedes a lost key-up, even if modifiers changed.
+        consumedShortcutKeys.remove(event.keyCode)
+        return event.type == .keyUp
+    }
+
+    func consumeTerminalShortcut(_ event: NSEvent) -> Bool {
+        if consumeShortcutKeyContinuation(event) { return true }
+        // Plain Escape can bypass key equivalents while the query field is waiting for focus.
+        guard event.type == .keyDown, !event.isARepeat,
+              event.keyCode == Ghostty.Input.Key.escape.keyCode,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              let controller = windowController as? BaseTerminalController, controller.commandPaletteIsShowing,
+              attachedSheet == nil, (controller as? TerminalController)?.sidebar.showsDisplayOptions != true,
+              (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+
+        consumeShortcutPress(event)
+        controller.commandPaletteIsShowing = false
+        // toggleCommandPalette manually resigns the surface. A fast dismissal can
+        // precede both the responder change and SwiftUI's presentation callback.
+        if let surface = controller.focusedSurface, firstResponder === surface {
+            controller.syncFocusToSurfaceTree()
+        }
+        return true
+    }
+}
+
 /// The base class for all standalone, "normal" terminal windows. This sets the basic
 /// style and configuration of the window based on the app configuration.
-class TerminalWindow: NSWindow {
+class TerminalWindow: NSWindow, TerminalShortcutWindow {
     /// Posted when a terminal window awakes from nib.
     static let terminalDidAwake = Notification.Name("TerminalWindowDidAwake")
 
@@ -43,6 +85,7 @@ class TerminalWindow: NSWindow {
     private var tabMenuObserver: NSObjectProtocol?
 
     private var consumingDisplayOptionsEscape = false
+    var consumedShortcutKeys: Set<UInt16> = []
 
     /// Handles inline tab title editing for this host window.
     private(set) lazy var tabTitleEditor = TabTitleEditor(
@@ -215,7 +258,7 @@ class TerminalWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if consumeShortcutKeyContinuation(event) { return true }
+        if consumeTerminalShortcut(event) { return true }
         if terminalController?.handlePreviewShortcut(event) == true {
             consumeShortcutPress(event)
             return true
@@ -223,25 +266,8 @@ class TerminalWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 
-    private var consumedShortcutKeys: Set<UInt16> = []
-
-    func consumeShortcutPress(_ event: NSEvent) {
-        consumedShortcutKeys.insert(event.keyCode)
-    }
-
-    // A shortcut can restore terminal focus before its repeats or release.
-    // Command releases arrive through SurfaceView's monitor instead of sendEvent.
-    func consumeShortcutKeyContinuation(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown || event.type == .keyUp,
-              consumedShortcutKeys.contains(event.keyCode) else { return false }
-        if event.type == .keyDown && event.isARepeat { return true }
-        // A fresh press supersedes a lost key-up, even if modifiers changed.
-        consumedShortcutKeys.remove(event.keyCode)
-        return event.type == .keyUp
-    }
-
     override func sendEvent(_ event: NSEvent) {
-        if consumeDisplayOptionsEscape(event) || consumeShortcutKeyContinuation(event) { return }
+        if consumeDisplayOptionsEscape(event) || consumeTerminalShortcut(event) { return }
         if event.type == .keyDown, terminalController?.handlePreviewKey(event) == true {
             if event.keyCode == Ghostty.Input.Key.escape.keyCode { consumeShortcutPress(event) }
             return

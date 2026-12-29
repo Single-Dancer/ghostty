@@ -64,9 +64,11 @@ struct TerminalCommandPaletteView: View {
             if !newValue {
                 // Has to be on queue because onChange happens on a user-interactive
                 // thread and Xcode is mad about this call on that.
-                DispatchQueue.main.async {
-                    guard shouldRestoreFocus else { return }
-                    surfaceView.window?.makeFirstResponder(surfaceView)
+                DispatchQueue.main.async { [weak previous = surfaceView.window?.firstResponder] in
+                    guard !isPresented, shouldRestoreFocus, let window = surfaceView.window else { return }
+                    // A new responder may have taken focus since the palette closed.
+                    if let current = window.firstResponder, current !== previous, current !== window { return }
+                    window.makeFirstResponder(surfaceView)
                 }
             }
         }

@@ -1,6 +1,17 @@
 import Cocoa
 
-class QuickTerminalWindow: NSPanel {
+class QuickTerminalWindow: NSPanel, TerminalShortcutWindow {
+    var consumedShortcutKeys: Set<UInt16> = []
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        consumeTerminalShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if consumeTerminalShortcut(event) { return }
+        super.sendEvent(event)
+    }
+
     // Both of these must be true for windows without decorations to be able to
     // still become key/main and receive events.
     override var canBecomeKey: Bool { return true }

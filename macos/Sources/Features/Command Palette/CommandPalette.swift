@@ -105,7 +105,7 @@ struct CommandPaletteView: View {
         }
 
         VStack(alignment: .leading, spacing: 0) {
-            CommandPaletteQuery(query: $rawQuery, usesGlass: usesGlass) { event in
+            CommandPaletteQuery(query: $rawQuery, isPresented: $isPresented, usesGlass: usesGlass) { event in
                 switch event {
                 case .exit:
                     isPresented = false
@@ -180,12 +180,14 @@ struct CommandPaletteView: View {
 /// The text field for building the query for the command palette.
 private struct CommandPaletteQuery: View {
     @Binding var query: String
+    @Binding var isPresented: Bool
     let usesGlass: Bool
     var onEvent: ((KeyboardEvent) -> Void)?
     @FocusState private var isTextFieldFocused: Bool
 
-    init(query: Binding<String>, usesGlass: Bool, onEvent: ((KeyboardEvent) -> Void)? = nil) {
+    init(query: Binding<String>, isPresented: Binding<Bool>, usesGlass: Bool, onEvent: ((KeyboardEvent) -> Void)? = nil) {
         _query = query
+        _isPresented = isPresented
         self.usesGlass = usesGlass
         self.onEvent = onEvent
     }
@@ -238,6 +240,8 @@ private struct CommandPaletteQuery: View {
                     // SearchOverlay works magically as expected, I don't know
                     // why it's different here, but dispatching to next loop fixes it
                     DispatchQueue.main.async {
+                        // Escape can dismiss the palette between layout and this deferred focus request.
+                        guard isPresented else { return }
                         isTextFieldFocused = true
                     }
                 }

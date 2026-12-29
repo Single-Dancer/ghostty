@@ -104,3 +104,140 @@ struct CommandPaletteFilterTests {
         #expect(forward == reverse)
     }
 }
+
+@MainActor
+@Suite(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+struct CommandPaletteInputTests {
+    private final class TerminalInput: Ghostty.SurfaceView {
+        var received: [NSEvent.EventType] = []
+        override func keyDown(with event: NSEvent) { received.append(event.type) }
+        override func keyUp(with event: NSEvent) { received.append(event.type) }
+    }
+
+    private func presentPalette(quick: Bool) throws -> (BaseTerminalController, NSWindow, TerminalInput) {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let controller: BaseTerminalController = quick
+            ? QuickTerminalController(app)
+            : TerminalController(app, withSurfaceTree: .init())
+        let frame = NSRect(x: 0, y: 0, width: 540, height: 300)
+        let window: NSWindow = quick
+            ? QuickTerminalWindow(contentRect: frame, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+            : TerminalWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.window = window
+        // Use the real surface's responder and Command-key release monitor without starting a shell.
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workingDirectory = "/dev/null"
+        let input = TerminalInput(try #require(app.app), baseConfig: config)
+        try #require(input.surface == nil)
+        window.contentView?.addSubview(input)
+        controller.focusedSurface = input
+        try #require(window.makeFirstResponder(input))
+        controller.toggleCommandPalette(nil)
+        try #require(controller.commandPaletteIsShowing && window.firstResponder === input)
+        return (controller, window, input)
+    }
+
+    private func escape(
+        _ type: NSEvent.EventType, in window: NSWindow, repeating: Bool = false, flags: NSEvent.ModifierFlags = []
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: repeating, keyCode: 53
+        ))
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func escapeConsumesTheEntirePressAcrossFocusChanges(quick: Bool, queryFocused: Bool) throws {
+        let (controller, window, input) = try presentPalette(quick: quick)
+        defer { window.close() }
+        if queryFocused {
+            let field = NSTextField(frame: window.contentView?.bounds ?? .zero)
+            window.contentView?.addSubview(field)
+            try #require(window.makeFirstResponder(field))
+            try #require(window.firstResponder is NSTextView)
+        }
+
+        window.sendEvent(try escape(.keyDown, in: window))
+        #expect(!controller.commandPaletteIsShowing)
+        try #require(window.makeFirstResponder(input))
+        window.sendEvent(try escape(.keyDown, in: window, repeating: true))
+        window.sendEvent(try escape(.keyUp, in: window))
+        #expect(input.received.isEmpty)
+
+        window.sendEvent(try escape(.keyDown, in: window))
+        window.sendEvent(try escape(.keyDown, in: window, repeating: true))
+        window.sendEvent(try escape(.keyUp, in: window))
+        #expect(input.received == [.keyDown, .keyDown, .keyUp])
+    }
+
+    @Test(arguments: [false, true])
+    func deferredQueryFocusRequiresAnOpenPalette(dismissImmediately: Bool) async throws {
+        let (controller, window, input) = try presentPalette(quick: false)
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let host = NSHostingView(rootView: CommandPaletteView(
+            isPresented: Binding(
+                get: { controller.commandPaletteIsShowing },
+                set: { controller.commandPaletteIsShowing = $0 }
+            ),
+            options: [CommandOption(id: .installUpdate, title: "Update") {}]
+        ))
+        host.frame = content.bounds
+        content.addSubview(host)
+        defer { host.removeFromSuperview() }
+        content.layoutSubtreeIfNeeded()
+        try #require(window.firstResponder === input)
+        if dismissImmediately {
+            window.sendEvent(try escape(.keyDown, in: window))
+            window.sendEvent(try escape(.keyUp, in: window))
+        }
+
+        // Keep the query mounted until its queued focus request runs, as during dismissal.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        content.layoutSubtreeIfNeeded()
+        #expect(controller.commandPaletteIsShowing == !dismissImmediately)
+        #expect(input.received.isEmpty)
+        if dismissImmediately {
+            #expect(window.firstResponder === input)
+        } else {
+            #expect(window.firstResponder is NSTextView)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func escapeKeyEquivalentConsumesReleaseWithCommandHeld(quick: Bool) throws {
+        let (controller, window, input) = try presentPalette(quick: quick)
+        defer { window.close() }
+        try #require(window.performKeyEquivalent(with: try escape(.keyDown, in: window)))
+        #expect(!controller.commandPaletteIsShowing)
+        window.sendEvent(try escape(.keyDown, in: window, repeating: true, flags: .shift))
+        // Holding Command when lifting Escape routes key-up through SurfaceView's local monitor.
+        let release = try escape(.keyUp, in: window, flags: .command)
+        NSApp.sendEvent(release)
+        #expect(input.received.isEmpty)
+        let target = try #require(window as? TerminalShortcutWindow)
+        #expect(!target.consumeShortcutKeyContinuation(release))
+    }
+
+    @Test(arguments: [false, true])
+    func escapeRespectsMarkedTextAndModifiers(quick: Bool) throws {
+        let (controller, window, input) = try presentPalette(quick: quick)
+        defer { window.close() }
+        input.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(input.hasMarkedText())
+        window.sendEvent(try escape(.keyDown, in: window))
+        window.sendEvent(try escape(.keyUp, in: window))
+        input.unmarkText()
+        window.sendEvent(try escape(.keyDown, in: window, flags: .shift))
+        window.sendEvent(try escape(.keyUp, in: window, flags: .shift))
+        #expect(controller.commandPaletteIsShowing)
+        #expect(input.received == [.keyDown, .keyUp, .keyDown, .keyUp])
+    }
+}
