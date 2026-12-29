@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct WorkspaceTemplatesView: View {
@@ -10,14 +11,16 @@ struct WorkspaceTemplatesView: View {
     @ObservedObject private var snapshots = WorkspaceSnapshotStore.shared
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: WorkspaceTemplateDraft?
+    @State private var editing = false
     @State private var removing: WorkspaceTemplate?
     @State private var failure: Error?
     @State private var pending: Task<Void, Never>?
-    @State private var started: [WorkspaceCommandRun] = []
+    @State private var batch: WorkspaceServiceBatch?
+    @State private var servicesOnly = false
+    @State private var parentSize: CGSize?
 
     var body: some View {
-        let frame = model.current.window?.contentView?.bounds.size ?? CGSize(width: 640, height: 600)
+        let frame = parentSize ?? model.current.window?.contentView?.bounds.size ?? CGSize(width: 640, height: 600)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Launch Templates").font(.headline)
@@ -28,33 +31,32 @@ struct WorkspaceTemplatesView: View {
             }
             Divider()
             Group {
-                if !started.isEmpty {
-                    status
+                if let batch = batch ?? preview?.batch {
+                    WorkspaceServiceBatchView(batch: batch, commands: commands) {
+                        self.batch = nil
+                        failure = nil
+                    } retry: {
+                        self.batch = nil
+                        review(batch.template, servicesOnly: true, retrying: batch)
+                    }
                 } else if let preview {
-                    ScrollView { WorkspaceTemplatePreviewView(preview: preview) }
+                    ScrollView { WorkspaceTemplatePreviewView(preview: preview, servicesOnly: servicesOnly) }
                     HStack {
                         Button("Back") { self.preview = nil; failure = nil }
                         Spacer()
-                        Button("Launch in New Window") { launch(preview) }
-                            .buttonStyle(.borderedProminent)
+                        Button(servicesOnly ? localized("Start Services") : localized("Launch in New Window")) { launch(preview) }
+                            .buttonStyle(.borderedProminent).disabled(!preview.blocked.isEmpty)
                     }
-                } else if let draft = Binding($draft) {
-                    ScrollView {
-                        WorkspaceTemplateEditor(project: project, draft: draft, snapshots: snapshots.snapshots,
-                                                commands: commands.commands(for: project.id))
-                    }
-                    HStack {
-                        Button("Cancel") { self.draft = nil; failure = nil }
-                        Spacer()
-                        Button("Save Template") { save(draft.wrappedValue) }
-                            .disabled(draft.wrappedValue.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .keyboardShortcut(.defaultAction)
-                    }
+                } else if editing {
+                    WorkspaceTemplateForm(project: project, snapshots: snapshots.snapshots,
+                                          commands: commands.commands(for: project.id),
+                                          draft: WorkspaceTemplateDraft(project: project),
+                                          cancel: { editing = false; failure = nil }, save: save)
                 } else {
                     library
                 }
             }
-            .disabled(pending != nil)
+            .disabled(pending != nil && preview?.batch == nil)
             if let failure {
                 Text(verbatim: failure.localizedDescription).foregroundStyle(.red)
                     .lineLimit(4).help(failure.localizedDescription).textSelection(.enabled)
@@ -64,6 +66,9 @@ struct WorkspaceTemplatesView: View {
         .frame(width: min(560, max(288, frame.width - 32)), height: min(520, max(300, frame.height - 60)))
         .buttonStyle(.automatic)
         .interfaceLanguage()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: model.current.window)) { _ in
+            parentSize = model.current.window?.contentView?.bounds.size
+        }
         .onAppear {
             if let autoPreviewTemplateID,
                preview == nil,
@@ -83,6 +88,16 @@ struct WorkspaceTemplatesView: View {
 
     @ViewBuilder private var library: some View {
         let templates = store.templates.filter { $0.projectID == project.id }
+        let batches = commands.serviceBatches.filter { $0.template.projectID == project.id }
+        if !batches.isEmpty {
+            Menu("Recent Launches") {
+                ForEach(batches) { item in
+                    Button(item.template.name + " · " + item.date.formatted(date: .omitted, time: .standard)) {
+                        batch = item
+                    }
+                }
+            }
+        }
         if store.unreadable {
             Text(verbatim: WorkspaceTemplateError.storage.localizedDescription).foregroundStyle(.red)
             Spacer()
@@ -106,6 +121,9 @@ struct WorkspaceTemplatesView: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 4)
+                                if !template.serviceIDs.isEmpty {
+                                    Button("Services Only…") { review(template, servicesOnly: true) }
+                                }
                                 Button("Preview…") { review(template) }
                                 Button { removing = template } label: {
                                     Image(systemName: "trash").frame(width: 24, height: 24)
@@ -123,18 +141,9 @@ struct WorkspaceTemplatesView: View {
                 Button("New Template") {
                     failure = commands.storageError
                     if snapshots.unreadable { failure = WorkspaceSnapshotError.storageUnavailable }
-                    draft = WorkspaceTemplateDraft(project: project)
+                    editing = true
                 }.buttonStyle(.borderedProminent)
             }
-        }
-    }
-
-    private var status: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("View service output in Project Commands.").foregroundStyle(.secondary)
-                ForEach(started) { run in WorkspaceTemplateRunRow(run: run) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -144,17 +153,19 @@ struct WorkspaceTemplatesView: View {
             _ = try template.services(in: commands)
             try store.insert(template)
             failure = nil
-            self.draft = nil
+            editing = false
         } catch { failure = error }
     }
 
-    private func review(_ template: WorkspaceTemplate) {
+    private func review(_ template: WorkspaceTemplate, servicesOnly: Bool = false, retrying: WorkspaceServiceBatch? = nil) {
         guard pending == nil else { return }
+        self.servicesOnly = servicesOnly
         failure = nil
         pending = Task { @MainActor in
             defer { pending = nil }
             do {
-                preview = try await WorkspaceTemplatePreview(template: template, store: store, catalog: .shared, commands: commands)
+                preview = try await WorkspaceTemplatePreview(template: template, store: store, catalog: .shared,
+                                                            commands: commands, retrying: retrying)
             } catch {
                 if !Task.isCancelled { failure = error }
             }
@@ -165,15 +176,19 @@ struct WorkspaceTemplatesView: View {
         guard pending == nil else { return }
         failure = nil
         pending = Task { @MainActor in
-            defer { pending = nil; preview = nil }
+            defer { pending = nil; preview = nil; batch = plan.batch }
             do {
-                started = try await plan.launch { configs in
-                    guard let origin = model.current.window?.terminalController else {
-                        throw WorkspaceSnapshotError.windowUnavailable
+                if servicesOnly {
+                    _ = try await plan.launchServices()
+                } else {
+                    _ = try await plan.launch { configs in
+                        guard let origin = model.current.window?.terminalController else {
+                            throw WorkspaceSnapshotError.windowUnavailable
+                        }
+                        try plan.template.layout.openWindow(from: origin, configurations: configs)
                     }
-                    try plan.template.layout.openWindow(from: origin, configurations: configs)
                 }
-                if started.isEmpty { dismiss() }
+                if plan.batch == nil { dismiss() }
             } catch {
                 if !Task.isCancelled { failure = error }
             }
@@ -181,17 +196,26 @@ struct WorkspaceTemplatesView: View {
     }
 }
 
-private struct WorkspaceTemplateRunRow: View {
-    @ObservedObject var run: WorkspaceCommandRun
+// Menu bindings may outlive the click that dismisses the editor. Keep the
+// draft alive until SwiftUI releases the entire form and its menu items.
+private struct WorkspaceTemplateForm: View {
+    let project: WorkspaceProject
+    let snapshots: [WorkspaceSnapshot]
+    let commands: [WorkspaceCommand]
+    @State var draft: WorkspaceTemplateDraft
+    let cancel: () -> Void
+    let save: (WorkspaceTemplateDraft) -> Void
 
     var body: some View {
+        ScrollView {
+            WorkspaceTemplateEditor(project: project, draft: $draft, snapshots: snapshots, commands: commands)
+        }
         HStack {
-            Text(verbatim: run.command.name).fontWeight(.medium)
+            Button("Cancel", action: cancel)
             Spacer()
-            Text(verbatim: run.state.title)
-            if run.state.active {
-                Button("Stop") { run.stop() }.disabled(run.state == .stopping)
-            }
+            Button("Save Template") { save(draft) }
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
         }
     }
 }

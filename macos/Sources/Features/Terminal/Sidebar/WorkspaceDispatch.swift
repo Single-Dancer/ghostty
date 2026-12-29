@@ -1,23 +1,41 @@
 import AppKit
 
+struct WorkspaceServiceLogHandoff {
+    let tree: WorkspaceWorktree?
+    let privacyGeneration: UInt64
+}
+
 /// Native tab undo retains a copy of the launch configuration. Share one
 /// consumable prompt so redo can open a terminal but never repeat a task.
 @MainActor
 final class WorkspaceAssignment {
     let root: WorkspaceFilesRoot
     private var prompt: String?
+    private let servicePrivacyGeneration: UInt64?
 
     private(set) var base: Result<WorkspaceReviewBase, Error>?
     private(set) var isolation: WorkspaceIsolationCheck?
 
     init(
         _ prompt: String, root: WorkspaceFilesRoot, base: Result<WorkspaceReviewBase, Error>? = nil,
-        isolation: WorkspaceIsolationCheck? = nil
+        isolation: WorkspaceIsolationCheck? = nil, servicePrivacyGeneration: UInt64? = nil
     ) {
         self.root = root
         self.prompt = prompt
         self.base = base
         self.isolation = isolation
+        self.servicePrivacyGeneration = servicePrivacyGeneration
+    }
+
+    // A tab can be restored from a pending launch after the review sheet closed.
+    // Discard a revoked prompt permanently, including from native redo.
+    func takeForLaunch() throws -> String? {
+        let text = take()
+        if text != nil, let servicePrivacyGeneration,
+           !WorkspaceServices.shared.outputAllowed(since: servicePrivacyGeneration) {
+            throw WorkspaceServiceError.privateOutput
+        }
+        return text
     }
 
     func take() -> String? {
@@ -88,6 +106,7 @@ struct WorkspaceDispatch {
 
     let project: WorkspaceProject
     let groupID: UUID?
+    let servicePrivacyGeneration: UInt64?
     private let projectRoot: WorkspaceFilesRoot
     private(set) var recipients: [Recipient]
 
@@ -116,12 +135,14 @@ struct WorkspaceDispatch {
         groupID: UUID?,
         trees: [WorkspaceWorktree],
         drafts: [WorkspaceTaskDraft],
-        context: String
+        context: String,
+        servicePrivacyGeneration: UInt64? = nil
     ) throws {
         guard !drafts.isEmpty else { throw WorkspaceLaunchError.invalidConfiguration }
         try WorkspaceDependencyGraph.validate(drafts)
         self.project = project
         self.groupID = groupID
+        self.servicePrivacyGeneration = servicePrivacyGeneration
         projectRoot = try WorkspaceFilesRoot(project.directory)
         recipients = try drafts.enumerated().map { index, draft in
             let text = draft.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -164,7 +185,15 @@ struct WorkspaceDispatch {
     }
 
     @MainActor
+    func checkServicePrivacy() throws {
+        if let servicePrivacyGeneration, !WorkspaceServices.shared.outputAllowed(since: servicePrivacyGeneration) {
+            throw WorkspaceServiceError.privateOutput
+        }
+    }
+
+    @MainActor
     func check(in catalog: WorkspaceCatalog) throws {
+        try checkServicePrivacy()
         guard projectRoot.isCurrent else { throw WorkspaceLaunchError.directoryChanged }
         guard let current = catalog.projects.first(where: { $0.id == project.id }),
               current.group(groupID)?.id == groupID else { throw WorkspaceGroupError.changed }
@@ -198,7 +227,7 @@ struct WorkspaceDispatch {
 }
 
 extension TerminalSidebarModel {
-    func dispatchTrees(in project: WorkspaceProject) -> [WorkspaceWorktree] {
+    func dispatchTrees(in project: WorkspaceProject, including source: WorkspaceWorktree? = nil) -> [WorkspaceWorktree] {
         let live = windowTabs.flatMap { tab in
             tab.window?.terminalController?.surfaceTree.compactMap { surface -> WorkspaceWorktree? in
                 guard let checkout = surface.workspaceCheckout, checkout.projectID == project.id else { return nil }
@@ -207,7 +236,10 @@ extension TerminalSidebarModel {
         }
         let history = (project.conversations ?? []).compactMap(\.worktree)
         var seen = Set<URL>()
-        return (live + history).filter { tree in
+        // A managed service can outlive the shell that launched it. Keep its
+        // recorded identity ahead of a same-path entry in this window.
+        let sourceTrees = source.map { [$0] } ?? []
+        return (sourceTrees + live + history).filter { tree in
             tree.hasRecordedIdentity && seen.insert(tree.directory).inserted
         }
     }
@@ -251,7 +283,8 @@ extension TerminalSidebarModel {
             in: dispatch.project, agent: task.tool, name: task.name, directory: task.root.directory,
             groupID: dispatch.groupID, worktree: task.tree,
             assignment: WorkspaceAssignment(
-                prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation
+                prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation,
+                servicePrivacyGeneration: dispatch.servicePrivacyGeneration
             )
         )
         guard let tab, tab.window != nil, let surface = tab.surfaceTree.first else {

@@ -23,6 +23,7 @@ struct WorkspaceTemplateEditor: View {
                     var updated = WorkspaceTemplateDraft(project: project, snapshot: layouts.first { $0.id == id })
                     updated.name = draft.name
                     updated.services = draft.services
+                    updated.dependencies = draft.dependencies
                     draft = updated
                 }
             )) {
@@ -53,6 +54,10 @@ struct WorkspaceTemplateEditor: View {
                         set: { enabled in
                             draft.services.removeAll { $0 == service.id }
                             if enabled { draft.services.append(service.id) }
+                            if !enabled {
+                                draft.dependencies[service.id] = nil
+                                for id in draft.services { draft.dependencies[id]?.removeAll { $0 == service.id } }
+                            }
                         }
                     )) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -60,6 +65,23 @@ struct WorkspaceTemplateEditor: View {
                             Text(verbatim: service.text).font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary).lineLimit(2).help(service.text)
                         }
+                    }
+                    if draft.services.contains(service.id), draft.services.count > 1 {
+                        Menu {
+                            ForEach(services.filter { $0.id != service.id && draft.services.contains($0.id) }) { other in
+                                Toggle(other.name, isOn: Binding(
+                                    get: { draft.dependencies[service.id]?.contains(other.id) == true },
+                                    set: { enabled in
+                                        draft.dependencies[service.id]?.removeAll { $0 == other.id }
+                                        if enabled { draft.dependencies[service.id, default: []].append(other.id) }
+                                    }
+                                ))
+                            }
+                        } label: {
+                            let names = services.filter { draft.dependencies[service.id]?.contains($0.id) == true }
+                            Text(names.isEmpty ? localized("Dependencies…") :
+                                 localized("Wait for \(names.map(\.name).joined(separator: ", "))"))
+                        }.fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
                     }
                 }
             }
@@ -71,18 +93,21 @@ struct WorkspaceTemplateEditor: View {
 
 struct WorkspaceTemplatePreviewView: View {
     let preview: WorkspaceTemplatePreview
+    var servicesOnly = false
 
     var body: some View {
         let template = preview.template
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: template.name).font(.title3.weight(.semibold))
-            if !template.agents.isEmpty {
+            if !servicesOnly && !template.agents.isEmpty {
                 Text("Agents open new conversations without sending a prompt.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            WorkspaceTemplatePanes(layout: template.layout) { pane in
-                Text(verbatim: template.agents[pane.id]?.rawValue ?? localized("New Shell")).fontWeight(.medium)
-                directory(pane.directory)
+            if !servicesOnly {
+                WorkspaceTemplatePanes(layout: template.layout) { pane in
+                    Text(verbatim: template.agents[pane.id]?.rawValue ?? localized("New Shell")).fontWeight(.medium)
+                    directory(pane.directory)
+                }
             }
             if !preview.services.isEmpty {
                 Divider()
@@ -90,7 +115,22 @@ struct WorkspaceTemplatePreviewView: View {
                 directory(template.directory)
                 ForEach(preview.services) { command in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: command.name).fontWeight(.medium)
+                        HStack {
+                            Text(verbatim: command.name).fontWeight(.medium)
+                            Spacer()
+                            if let reason = preview.blocked[command.id] {
+                                Text(localized("Blocked") + " · " + reason).foregroundStyle(.orange)
+                            } else {
+                                Text(preview.reuse[command.id] == nil ? localized("Start New") : localized("Reuse"))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        let dependencies = preview.services.filter { preview.prerequisites(command).contains($0.id) }
+                        if !dependencies.isEmpty {
+                            Text(localized("Wait for \(dependencies.map(\.name).joined(separator: ", "))"))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        if let expected = command.expectedEndpoint { Text(verbatim: expected.address) }
                         Text(verbatim: command.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                     }
                 }

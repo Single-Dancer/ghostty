@@ -6,8 +6,10 @@ struct WorkspaceCommandLog {
     private let capacity = 64 * 1_024
     private(set) var tail = Data()
     private(set) var truncated = false
+    private(set) var received: UInt64 = 0
 
     mutating func append(_ chunk: ArraySlice<UInt8>) {
+        received += UInt64(chunk.count)
         tail.append(contentsOf: chunk)
         guard tail.count > capacity else { return }
         truncated = true
@@ -43,6 +45,12 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
     let root: WorkspaceFilesRoot
     let origin: WorkspaceTestOrigin?
     let date = Date()
+    let instanceID = UUID()
+    let serviceTarget: WorkspaceServiceTarget?
+    private(set) var leader: WorkspaceProcessID?
+    private(set) var outputBytes: UInt64 = 0
+    @Published var serviceLogOffset: UInt64 = 0
+    @Published private(set) var stopFailure: String?
     private let process = Process()
     private var stoppingGroup = false
     private var escalation: Task<Void, Never>?
@@ -53,12 +61,13 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
 
     init(
         command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot,
-        origin: WorkspaceTestOrigin? = nil, isolatedGit: Bool = false
+        origin: WorkspaceTestOrigin? = nil, isolatedGit: Bool = false, serviceTarget: WorkspaceServiceTarget? = nil
     ) throws {
         self.command = command
         self.projectID = projectID
         self.root = root
         self.origin = origin
+        self.serviceTarget = serviceTarget
         let descriptor = try root.openItem("")
         defer { close(descriptor) }
         var info = stat()
@@ -74,8 +83,8 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         // Even a very short check can start jobs and exit before run() returns.
         // Require a newline from the parent before running any user code. EOF
         // means we could not verify a private process group.
-        let gate = isolatedGit ? Pipe() : nil
-        let waitForGroup = isolatedGit ? "read -r || exit 125\nexec </dev/null || exit 125\n" : ""
+        let gate = isolatedGit || command.kind == .start ? Pipe() : nil
+        let waitForGroup = gate != nil ? "read -r || exit 125\nexec </dev/null || exit 125\n" : ""
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-f", "-c", waitForGroup + check + "\n" + command.text]
         process.currentDirectoryURL = root.directory
@@ -103,14 +112,19 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         }
         process.standardOutput = pipe
         process.standardError = pipe
-        let groupAtExit = isolatedGit ? Self.observeExit(process) : nil
+        // A managed supervisor can die before Stop. Keep its private group
+        // reserved through cleanup, without adopting ordinary background jobs.
+        let managedGroup = isolatedGit || serviceTarget != nil
+        let groupAtExit = managedGroup ? Self.observeExit(process) : nil
         try process.run()
         if let gate {
             defer { gate.fileHandleForWriting.closeFile() }
-            if ownsProcessGroup {
-                stoppingGroup = true
-                try gate.fileHandleForWriting.write(contentsOf: Data([10]))
+            guard ownsProcessGroup, let identity = WorkspaceProcessID.read(process.processIdentifier) else {
+                throw WorkspaceServiceError.unverified
             }
+            leader = identity
+            stoppingGroup = managedGroup
+            try gate.fileHandleForWriting.write(contentsOf: Data([10]))
         }
         Task { await readOutput(reader, groupAtExit: groupAtExit) }
     }
@@ -133,14 +147,23 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
 
     func stop(immediately: Bool = false) {
         guard state.active, state != .stopping || immediately else { return }
+        if let leader, process.isRunning, WorkspaceProcessID.read(leader.pid) != leader || !ownsProcessGroup {
+            stopFailure = WorkspaceServiceError.unverified.localizedDescription
+            return
+        }
         if state == .running {
             if !stoppingGroup && process.isRunning { stoppingGroup = ownsProcessGroup }
             guard stopTarget != nil else { return }
+            stopFailure = nil
             state = .stopping
         }
         escalation?.cancel()
         guard let target = stopTarget else { return }
-        kill(target, immediately ? SIGKILL : SIGTERM)
+        if kill(target, immediately ? SIGKILL : SIGTERM) != 0, errno != ESRCH {
+            stopFailure = String(cString: strerror(errno))
+            if process.isRunning { state = .running }
+            return
+        }
         guard !immediately else { return }
         escalation = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -172,8 +195,9 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         }
         let result: State
         do {
-            try await Self.drain(handle, process: process) { [weak self] data, truncated in
+            try await Self.drain(handle, process: process) { [weak self] data, truncated, received in
                 self?.truncated = truncated
+                self?.outputBytes = received
                 // The output tail can start or end halfway through a character.
                 // swiftlint:disable:next optional_data_string_conversion
                 self?.output = String(decoding: data, as: UTF8.self)
@@ -199,14 +223,14 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
         let result: State = process.terminationReason == .exit ? .exited(code) : .signal(code)
         guard stoppingGroup, unfinished || stopTarget != nil else { return result }
         stop()
-        guard result == .exited(0) else { return result }
+        guard serviceTarget == nil, result == .exited(0) else { return result }
         return .failure(localized("The check left background processes running. Wait for all jobs and return their exit status."))
     }
 
     // Coalesce high-volume builds. A spawned child can hold the pipe open
     // after the shell exits, so always stop after draining the final buffer.
     private nonisolated static func drain(
-        _ handle: FileHandle, process: Process, report: @MainActor (Data, Bool) -> Void
+        _ handle: FileHandle, process: Process, report: @MainActor (Data, Bool, UInt64) -> Void
     ) async throws {
         var log = WorkspaceCommandLog()
         var buffer = [UInt8](repeating: 0, count: 16 * 1_024)
@@ -224,7 +248,7 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
                 received += count
                 log.append(buffer.prefix(count))
             }
-            if received > 0 { await report(log.tail, log.truncated) }
+            if received > 0 { await report(log.tail, log.truncated, log.received) }
             if !running { break }
             try await Task.sleep(for: .milliseconds(80))
         }

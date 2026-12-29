@@ -11,6 +11,7 @@ struct WorkspaceTemplate: Codable, Identifiable {
     let layout: WorkspaceSnapshot
     let agents: [UUID: WorkspaceAgent]
     let serviceIDs: [UUID]
+    let dependencies: [UUID: [UUID]]?
     private let projectIdentity: String
     private let paneIdentities: [UUID: String]
 
@@ -23,12 +24,14 @@ struct WorkspaceTemplate: Codable, Identifiable {
         layout = draft.layout
         agents = draft.agents
         serviceIDs = draft.services
+        dependencies = draft.dependencies.isEmpty ? nil : draft.dependencies
         projectIdentity = try WorkspaceFilesRoot(directory).persistentIdentity
         var identities = [UUID: String]()
         for pane in layout.panes {
             identities[pane.id] = try WorkspaceFilesRoot(pane.directory).persistentIdentity
         }
         paneIdentities = identities
+        _ = try orderedServices()
         _ = try checkedRoot(in: catalog)
     }
 
@@ -66,6 +69,7 @@ struct WorkspaceTemplate: Codable, Identifiable {
 struct WorkspaceTemplateDraft {
     var name = ""
     var services: [UUID] = []
+    var dependencies = [UUID: [UUID]]()
     private(set) var source: UUID?
     private(set) var layout: WorkspaceSnapshot
     var agents = [UUID: WorkspaceAgent]()
@@ -143,7 +147,8 @@ final class WorkspaceTemplateStore: ObservableObject {
         guard let value = defaults.object(forKey: Self.key) else { return }
         guard let data = value as? Data,
               let saved = try? PropertyListDecoder().decode([WorkspaceTemplate].self, from: data),
-              Set(saved.map(\.id)).count == saved.count else {
+              Set(saved.map(\.id)).count == saved.count,
+              saved.allSatisfy({ (try? $0.orderedServices()) != nil }) else {
             unreadable = true
             return
         }

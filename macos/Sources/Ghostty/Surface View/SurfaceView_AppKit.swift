@@ -167,6 +167,9 @@ extension Ghostty {
         // detected with the set_password_input_cb on the Ghostty state.
         var passwordInput: Bool = false {
             didSet {
+                if passwordInput != oldValue, (window?.windowController as? TerminalController)?.sidebar.mode == .workspace {
+                    WorkspaceServices.shared.updateProtection()
+                }
                 if workspaceAgent != nil, passwordInput != oldValue {
                     WorkspacePendingCenter.shared.refresh()
                 }
@@ -2567,12 +2570,15 @@ extension Ghostty.SurfaceView {
 // MARK: Accessibility
 
 extension Ghostty.SurfaceView {
-    /// Indicates that this view should be exposed to accessibility tools like VoiceOver.
-    /// By returning true, we make the terminal surface accessible to screen readers
-    /// and other assistive technologies.
+    // The AppKit text area remains attached behind the SwiftUI services page.
+    // VoiceOver can query cached elements even after SwiftUI hides the tree.
+    private var coveredByServices: Bool {
+        (window?.windowController as? TerminalController)?.sidebar.showsServices == true
+    }
+
     override func isAccessibilityElement() -> Bool {
-         return true
-     }
+        !coveredByServices
+    }
 
     /// Defines the accessibility role for this view, which helps assistive technologies
     /// understand what kind of content this view contains and how users can interact with it.
@@ -2587,6 +2593,7 @@ extension Ghostty.SurfaceView {
     }
 
     override func accessibilityValue() -> Any? {
+        guard !coveredByServices else { return nil }
         return cachedScreenContents.get()
     }
 
@@ -2594,13 +2601,14 @@ extension Ghostty.SurfaceView {
     /// This allows VoiceOver and other assistive technologies to understand
     /// what text the user has selected.
     override func accessibilitySelectedTextRange() -> NSRange {
+        guard !coveredByServices else { return NSRange(location: NSNotFound, length: 0) }
         return selectedRange()
     }
 
     /// Returns the currently selected text as a string.
     /// This allows assistive technologies to read the selected content.
     override func accessibilitySelectedText() -> String? {
-        guard let surface = self.surface else { return nil }
+        guard !coveredByServices, let surface = self.surface else { return nil }
 
         // Attempt to read the selection
         var text = ghostty_text_s()
@@ -2614,6 +2622,7 @@ extension Ghostty.SurfaceView {
     /// Returns the number of characters in the terminal content.
     /// This helps assistive technologies understand the size of the content.
     override func accessibilityNumberOfCharacters() -> Int {
+        guard !coveredByServices else { return 0 }
         let content = cachedScreenContents.get()
         return content.count
     }
@@ -2621,6 +2630,7 @@ extension Ghostty.SurfaceView {
     /// Returns the visible character range for the terminal.
     /// For terminals, we typically show all content as visible.
     override func accessibilityVisibleCharacterRange() -> NSRange {
+        guard !coveredByServices else { return NSRange(location: 0, length: 0) }
         let content = cachedScreenContents.get()
         return NSRange(location: 0, length: content.count)
     }
@@ -2628,6 +2638,7 @@ extension Ghostty.SurfaceView {
     /// Returns the line number for a given character index.
     /// This helps assistive technologies navigate by line.
     override func accessibilityLine(for index: Int) -> Int {
+        guard !coveredByServices else { return 0 }
         let content = cachedScreenContents.get()
         let substring = String(content.prefix(index))
         return substring.components(separatedBy: .newlines).count - 1
@@ -2636,6 +2647,7 @@ extension Ghostty.SurfaceView {
     /// Returns a substring for the given range.
     /// This allows assistive technologies to read specific portions of the content.
     override func accessibilityString(for range: NSRange) -> String? {
+        guard !coveredByServices else { return nil }
         let content = cachedScreenContents.get()
         guard let swiftRange = Range(range, in: content) else { return nil }
         return String(content[swiftRange])

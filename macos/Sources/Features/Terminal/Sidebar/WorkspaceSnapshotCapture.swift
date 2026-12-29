@@ -61,6 +61,10 @@ extension WorkspaceSnapshot {
     }
 
     static func inspect(_ panes: [Pane]) async throws -> [String: Repository] {
+        try await inspectWithWatches(panes).repositories
+    }
+
+    static func inspectWithWatches(_ panes: [Pane]) async throws -> (repositories: [String: Repository], watches: [WorkspaceGitWatch]) {
         var repositories = [String: Repository]()
         var seen = Set<String>()
         var watches = [WorkspaceGitWatch]()
@@ -77,7 +81,7 @@ extension WorkspaceSnapshot {
             watches.append(watch)
         }
         guard !watches.contains(where: \.changed) else { throw WorkspaceGitError.repositoryChanged }
-        return repositories
+        return (repositories, watches)
     }
 
     func branchChanges(comparedTo current: [String: Repository]) throws -> [String] {

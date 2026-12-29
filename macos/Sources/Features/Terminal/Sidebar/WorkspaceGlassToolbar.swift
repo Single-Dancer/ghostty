@@ -219,7 +219,7 @@ private struct WorkspaceToolbarTitle: View {
             let width = min(540, remaining - titleWidth)
             if let review = model.gitPreview, width >= 100 {
                 WorkspaceGitPreviewTitle(review: review, width: width)
-            } else if width >= 100, model.mode == .workspace, !model.tabs.isEmpty,
+            } else if width >= 100, model.mode == .workspace, !model.tabs.isEmpty, !model.showsServices,
                !model.showsAgentOverview, let location = tab.location {
                 WorkspaceContextFields(location: location, tab: tab, width: width, compactPath: true)
                     .id(location)
@@ -232,7 +232,7 @@ private struct WorkspaceToolbarTitle: View {
                 Text("Ghostty").fontWeight(.semibold)
                 if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
                     Divider().frame(height: 14)
-                    let title = model.gitPreview == nil ? tab.title : "Git"
+                    let title = model.showsServices ? localized("Local Services") : (model.gitPreview == nil ? tab.title : "Git")
                     Text(verbatim: title).truncationMode(.middle).help(title)
                 }
             }

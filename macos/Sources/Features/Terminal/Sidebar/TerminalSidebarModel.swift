@@ -24,6 +24,14 @@ final class TerminalSidebarTab: ObservableObject, Identifiable {
     weak var window: TerminalWindow?
     @Published var title = ""
     @Published var location: WorkspaceSessionLocation?
+    private var titleCovers = Set<ObjectIdentifier>()
+
+    // Several native tabs can be showing a protected page in the same group.
+    // Closing one page must not remove another page's title protection.
+    func setOverviewTitleCovered(_ covered: Bool, by owner: TerminalSidebarTab) {
+        if covered { titleCovers.insert(owner.id) } else { titleCovers.remove(owner.id) }
+        window?.terminalController?.hidesOverviewTitle = !titleCovers.isEmpty
+    }
 
     var directory: String? { Self.directoryName(location?.path) }
 
@@ -75,6 +83,15 @@ final class TerminalSidebarModel: ObservableObject {
     var isDismissingSessionSwitcher = false
     var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
     @Published var showsDisplayOptions = false
+    @Published var showsServices = false {
+        didSet {
+            guard oldValue != showsServices else { return }
+            if showsServices { current.window?.terminalController?.commandPaletteIsShowing = false }
+            if !isVisible { refresh() }
+        }
+    }
+    lazy var servicePage = WorkspaceServicePage()
+    weak var serviceReturnTarget: Ghostty.SurfaceView?
     @Published var showsAgentOverview = false {
         didSet {
             if !isVisible && oldValue != showsAgentOverview { refresh() }
@@ -216,8 +233,13 @@ final class TerminalSidebarModel: ObservableObject {
         // Restored tabs can explicitly select light mode before the window loads.
         hasExplicitMode = true
         guard self.mode != mode else { return }
-        if mode == .light { current.window?.terminalController?.closeGitPreview() }
+        if mode == .light {
+            closeServices()
+            WorkspaceServices.shared.detach(self)
+            current.window?.terminalController?.closeGitPreview()
+        }
         self.mode = mode
+        if mode == .workspace { WorkspaceServices.shared.attach(self) }
         WorkspacePendingCenter.shared.scheduleRefresh()
         if usesGlass { container?.syncSidebarLayout() }
         current.window?.contentView?.invalidateIntrinsicContentSize()
@@ -238,7 +260,10 @@ final class TerminalSidebarModel: ObservableObject {
         isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
         loadPreferences(from: defaults)
-        if mode == .workspace { WorkspacePendingCenter.shared.scheduleRefresh() }
+        if mode == .workspace {
+            WorkspacePendingCenter.shared.scheduleRefresh()
+            WorkspaceServices.shared.attach(self)
+        }
         tabs = [current]
         guard isAvailable else { return }
         updateWindowWidth(window.frame.width)
@@ -330,7 +355,7 @@ final class TerminalSidebarModel: ObservableObject {
 
     func refresh() {
         guard let window = current.window else { return }
-        let group = isVisible || showsAgentOverview ? window.tabGroup : nil
+        let group = isVisible || showsAgentOverview || showsServices ? window.tabGroup : nil
         if observedGroup !== group {
             observedGroup = group
             // AppKit can still be moving a tab while KVO is firing. Rebind
@@ -346,7 +371,7 @@ final class TerminalSidebarModel: ObservableObject {
         guard isVisible, group?.selectedWindow == nil || group?.selectedWindow === window else {
             if !tabs.isEmpty {
                 tabs = []
-            } else if showsAgentOverview {
+            } else if showsAgentOverview || showsServices {
                 // The hidden sidebar has no published rows to invalidate the sheet.
                 objectWillChange.send()
             }
@@ -402,7 +427,7 @@ extension TerminalController {
     var canShowSessionSwitcher: Bool {
         sidebar.isAvailable && window?.isKeyWindow == true && window?.attachedSheet == nil &&
             !commandPaletteIsShowing && !sidebar.showsAgentOverview && sidebar.toolRequest == nil && !sidebar.isSessionSwitcherActive &&
-            sidebar.gitPreview == nil
+            sidebar.gitPreview == nil && !sidebar.showsServices
     }
 
     @IBAction func showSessionSwitcher(_ sender: Any?) {

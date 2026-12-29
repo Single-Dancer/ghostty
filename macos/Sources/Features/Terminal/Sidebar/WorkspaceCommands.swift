@@ -18,8 +18,12 @@ struct WorkspaceCommand: Codable, Identifiable, Equatable {
     var name = ""
     var text = ""
     var kind = Kind.build
+    var expectedPort: Int?
+    var serviceProtocol: WorkspaceServiceProtocol?
+    var serviceBind: WorkspaceServiceBind?
 
     var valid: Bool {
+        (expectedPort.map { (1...65535).contains($0) && kind == .start } ?? (serviceProtocol == nil && serviceBind == nil)) &&
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !Ghostty.Shell.containsControlCharacters(name) &&
@@ -95,13 +99,20 @@ final class WorkspaceCommandsStore: ObservableObject {
     private(set) var storageError: Error?
     @Published private var byProject: [UUID: [WorkspaceCommand]] = [:]
     @Published private(set) var runs = [WorkspaceCommandRun]()
+    @Published var serviceFailures = [WorkspaceServiceTarget.Key: ServiceFailure]()
+    var reservations = Set<WorkspaceServiceTarget.Key>()
+    @Published var serviceBatches = [WorkspaceServiceBatch]()
 
     init(defaults: UserDefaults, catalog: WorkspaceCatalog? = nil) {
         self.defaults = defaults
         if let stored = defaults.object(forKey: Self.key) {
             do {
                 guard let data = stored as? Data else { throw WorkspaceCommandsError.storage }
-                byProject = try PropertyListDecoder().decode([UUID: [WorkspaceCommand]].self, from: data)
+                let saved = try PropertyListDecoder().decode([UUID: [WorkspaceCommand]].self, from: data)
+                guard saved.values.allSatisfy({ items in
+                    Set(items.map(\.id)).count == items.count && items.allSatisfy(\.valid)
+                }) else { throw WorkspaceCommandsError.storage }
+                byProject = saved
             } catch {
                 storageError = WorkspaceCommandsError.storage
             }
@@ -127,7 +138,8 @@ final class WorkspaceCommandsStore: ObservableObject {
         var items = commands(for: projectID)
         let entry = items.firstIndex { $0.id == id }
         guard entry.map({ items[$0] }) == original else { throw WorkspaceCommandsError.changed }
-        guard !runs.contains(where: { $0.command.id == id && $0.state.active }) else {
+        guard !reservations.contains(where: { $0.project == projectID && $0.command == id }),
+              !runs.contains(where: { $0.projectID == projectID && $0.command.id == id && $0.state.active }) else {
             throw WorkspaceCommandsError.busy
         }
         if let entry {
@@ -139,19 +151,35 @@ final class WorkspaceCommandsStore: ObservableObject {
         next[projectID] = items.isEmpty ? nil : items
         defaults.set(try PropertyListEncoder().encode(next), forKey: Self.key)
         byProject = next
+        serviceFailures = serviceFailures.filter { $0.key.project != projectID || $0.key.command != id }
     }
 
     @discardableResult
     func run(
         _ command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot, origin: WorkspaceTestOrigin? = nil
     ) throws -> WorkspaceCommandRun {
-        guard command.valid, commands(for: projectID).contains(command) else { throw WorkspaceCommandsError.changed }
-        guard !runs.contains(where: { $0.root == root && $0.command.id == command.id && $0.state.active }) else {
+        guard command.expectedPort == nil else { throw WorkspaceServiceError.observation }
+        guard !reservations.contains(.init(project: projectID, command: command.id, root: root)) else {
             throw WorkspaceCommandsError.busy
         }
-        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root, origin: origin)
+        return try spawn(command, projectID: projectID, root: root, origin: origin)
+    }
+
+    func spawn(
+        _ command: WorkspaceCommand, projectID: UUID, root: WorkspaceFilesRoot,
+        origin: WorkspaceTestOrigin? = nil, target: WorkspaceServiceTarget? = nil
+    ) throws -> WorkspaceCommandRun {
+        guard command.valid, commands(for: projectID).contains(where: { $0.matches(command) }) else { throw WorkspaceCommandsError.changed }
+        if command.kind == .start {
+            guard activeService(.init(project: projectID, command: command.id, root: root)) == nil else {
+                throw WorkspaceCommandsError.busy
+            }
+        } else if runs.contains(where: { $0.projectID == projectID && $0.root == root && $0.command.id == command.id && $0.state.active }) {
+            throw WorkspaceCommandsError.busy
+        }
+        let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: root, origin: origin, serviceTarget: target)
         runs.insert(run, at: 0)
-        let taskID = origin?.agent?.taskID
+        let taskID = command.kind == .test ? origin?.agent?.taskID : nil
         run.onFinish = { [weak self, weak run] in
             if let taskID, let run { WorkspaceTaskHistory.shared.recordTest(run, id: taskID) }
             guard let self else { return }

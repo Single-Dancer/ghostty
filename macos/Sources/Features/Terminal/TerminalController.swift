@@ -1173,10 +1173,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Keep the split tree in a stable sibling when the sidebar is toggled.
         let container = TerminalViewContainer {
-            HStack(spacing: 0) {
-                TerminalSidebarView(model: sidebar)
-                TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
-            }
+            WorkspaceServicesPresenter(model: sidebar, terminal: TerminalView(ghostty: ghostty, viewModel: self, delegate: self))
             .modifier(TerminalWindowBackground(ghostty: ghostty, sidebar: sidebar))
             .modifier(WorkspaceOverviewBackdrop(model: sidebar))
             .modifier(WorkspaceToolPresenter(model: sidebar))
@@ -1297,6 +1294,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     override func windowWillClose(_ notification: Notification) {
+        if sidebar.mode == .workspace { WorkspaceServices.shared.detach(sidebar) }
         closeGitPreview(restoreFocus: false)
         WorkspacePendingCenter.shared.willClose(self)
         super.windowWillClose(notification)
@@ -1848,6 +1846,16 @@ extension TerminalController {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if sidebar.gitPreview != nil, item.action != #selector(showLightSidebar),
            item.action != #selector(showProjectWorkspace) { return false }
+        // The terminal and its command palette stay mounted under Local Services.
+        // Only allow commands that act on the visible page or its navigation.
+        if sidebar.showsServices {
+            switch item.action {
+            case #selector(BaseTerminalController.close(_:)), #selector(toggleTerminalSidebar),
+                 #selector(showLightSidebar), #selector(showProjectWorkspace):
+                break
+            default: return false
+            }
+        }
         switch item.action {
         case #selector(showGitChanges):
             return canShowGitChanges

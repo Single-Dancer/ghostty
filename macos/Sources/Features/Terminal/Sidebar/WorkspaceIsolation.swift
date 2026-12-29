@@ -49,7 +49,10 @@ extension WorkspaceDispatch {
     func validateLaunch(in catalog: WorkspaceCatalog) async throws {
         try check(in: catalog)
         for task in recipients {
-            guard let isolation = task.isolation else { continue }
+            guard let isolation = task.isolation else {
+                if servicePrivacyGeneration != nil { try await task.tree?.validateGit(for: project.directory) }
+                continue
+            }
             guard let base = try bases[task.root]?.get(), base.root.path == task.root.directory.path,
                   base.commit == isolation.commit else { throw WorkspaceGitError.repositoryChanged }
             try await isolation.validate(in: task.root.directory)

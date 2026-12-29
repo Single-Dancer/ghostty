@@ -58,6 +58,9 @@ final class WorkspaceDependencyQueue: ObservableObject {
                 }
                 if opened.count < dispatch.recipients.count { enqueue(dispatch, opened: opened) }
                 return
+            } catch WorkspaceServiceError.privateOutput {
+                model.servicePage.error = WorkspaceServiceError.privateOutput.localizedDescription
+                return
             } catch {
                 guard !Task.isCancelled, await retry(source, opened.count, error), source.mode.canDispatchAgentTasks else { return }
             }
@@ -67,6 +70,7 @@ final class WorkspaceDependencyQueue: ObservableObject {
     private func launch(
         _ task: WorkspaceDispatch.Recipient, from model: TerminalSidebarModel, prompt: String, dispatch: WorkspaceDispatch
     ) throws -> Tab {
+        try dispatch.checkServicePrivacy()
         let tab = try open(model, task, prompt, dispatch)
         if let previous = task.replacingSessionID {
             for batch in batches where batch.pending.project.id == dispatch.project.id {
@@ -120,6 +124,7 @@ final class WorkspaceDependencyQueue: ObservableObject {
                 objectWillChange.send()
             }
             do {
+                try batch.pending.checkServicePrivacy()
                 guard let release = try await batch.prepare(in: visible, catalog: catalog, decisions: decisions) else { continue }
                 let assignments = try await batch.assignments(release, in: catalog, decisions: decisions)
                 guard !Task.isCancelled, batches.contains(where: { $0 === batch }), source.canOpenDependencies,
@@ -131,6 +136,9 @@ final class WorkspaceDependencyQueue: ObservableObject {
                     source = tab.model
                 }
                 if batch.pending.recipients.isEmpty { cancel(batch) }
+            } catch WorkspaceServiceError.privateOutput {
+                model.servicePage.error = WorkspaceServiceError.privateOutput.localizedDescription
+                cancel(batch)
             } catch {
                 batch.failure = error.localizedDescription
             }

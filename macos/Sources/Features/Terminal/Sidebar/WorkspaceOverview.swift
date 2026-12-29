@@ -4,8 +4,9 @@ extension TerminalSidebarModel {
     // The overview is hosted by the window even when the sidebar has no rows.
     var overviewAgents: [Ghostty.SurfaceView] { windowTabs.flatMap(\.agents) }
 
-    func overviewTabsToCover(hidden: Bool) -> [TerminalSidebarTab] {
-        showsAgentOverview && hidden ? windowTabs : []
+    func overviewTabsToCover(hidden: Bool, secure: Bool = false) -> [TerminalSidebarTab] {
+        if (showsAgentOverview && hidden) || (showsServices && (hidden || secure)) { return windowTabs }
+        return showsServices ? [current] : []
     }
 }
 
@@ -15,9 +16,10 @@ struct WorkspaceOverviewBackdrop: ViewModifier {
     @ObservedObject var model: TerminalSidebarModel
     @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
     @State private var coveredTabs: [TerminalSidebarTab] = []
+    @State private var secure = WorkspaceServices.shared.protected
 
     func body(content: Content) -> some View {
-        let tabsToCover = model.overviewTabsToCover(hidden: hidden)
+        let tabsToCover = model.overviewTabsToCover(hidden: hidden, secure: secure)
         content
             .accessibilityHidden(model.showsAgentOverview)
             .overlay {
@@ -28,7 +30,12 @@ struct WorkspaceOverviewBackdrop: ViewModifier {
                 }
             }
             .onAppear { updateTitles(tabsToCover) }
-            .onChange(of: tabsToCover.map(\.id)) { _ in updateTitles(tabsToCover) }
+            .onReceive(WorkspaceServices.shared.$protected) { secure = $0 }
+            .onChange(of: tabsToCover.map(\.id)) { ids in
+                // The one-argument onChange closure can still capture the
+                // previous view's list. Apply the newly requested IDs.
+                updateTitles(model.windowTabs.filter { ids.contains($0.id) })
+            }
             .onDisappear { updateTitles([]) }
     }
 
@@ -37,10 +44,10 @@ struct WorkspaceOverviewBackdrop: ViewModifier {
     private func updateTitles(_ tabs: [TerminalSidebarTab]) {
         let ids = Set(tabs.map(\.id))
         for tab in coveredTabs where !ids.contains(tab.id) {
-            tab.window?.terminalController?.hidesOverviewTitle = false
+            tab.setOverviewTitleCovered(false, by: model.current)
         }
         for tab in tabs {
-            tab.window?.terminalController?.hidesOverviewTitle = true
+            tab.setOverviewTitleCovered(true, by: model.current)
         }
         coveredTabs = tabs
     }
@@ -51,12 +58,13 @@ enum WorkspaceOverview {
 
     @MainActor
     static func containsEvent(from window: NSWindow?) -> Bool {
-        if (window?.windowController as? TerminalController)?.sidebar.gitPreview != nil { return true }
+        if let sidebar = (window?.windowController as? TerminalController)?.sidebar,
+           sidebar.gitPreview != nil || sidebar.showsServices { return true }
         // Test and merge confirmations can be sheets on top of the overview.
         var parent = window?.sheetParent
         while let sheet = parent {
             if let sidebar = (sheet.windowController as? TerminalController)?.sidebar {
-                return sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
+                return sidebar.showsServices || sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
             }
             parent = sheet.sheetParent
         }

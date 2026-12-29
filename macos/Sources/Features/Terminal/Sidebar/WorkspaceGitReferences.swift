@@ -220,6 +220,10 @@ extension WorkspaceGitOperations {
     }
 
     static func inUse(_ directory: URL) async -> Bool {
+        // Moving a checkout can leave the active run with its original path.
+        if let root = try? WorkspaceFilesRoot(directory), await WorkspaceCommandsStore.shared.usesServiceDirectory(root) {
+            return true
+        }
         let components = directory.pathComponents
         let paths = await sessionDirectories()
         return paths.contains { path in

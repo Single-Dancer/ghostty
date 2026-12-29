@@ -242,7 +242,8 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     // the covered terminal while the user is reviewing a file.
     @discardableResult
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        if responder is Ghostty.SurfaceView, terminalController?.sidebar.gitPreview != nil { return false }
+        if responder is Ghostty.SurfaceView, let sidebar = terminalController?.sidebar,
+           sidebar.gitPreview != nil || sidebar.showsServices { return false }
         // SwiftUI can remove the focused field or diff when changing panes.
         // Keep the preview's shortcuts available while the next pane loads.
         if responder == nil || responder === self,
@@ -259,6 +260,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if consumeTerminalShortcut(event) { return true }
+        if consumeServicesClose(event) { return true }
         if terminalController?.handlePreviewShortcut(event) == true {
             consumeShortcutPress(event)
             return true
@@ -267,7 +269,15 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if consumeDisplayOptionsEscape(event) || consumeTerminalShortcut(event) { return }
+        if consumeDisplayOptionsEscape(event) || consumeTerminalShortcut(event) || consumeServicesClose(event) { return }
+        if event.type == .keyDown, terminalController?.sidebar.showsServices == true, attachedSheet == nil,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+           event.keyCode == Ghostty.Input.Key.escape.keyCode, terminalController?.sidebar.showsDisplayOptions == false,
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
+            consumeShortcutPress(event)
+            terminalController?.sidebar.closeServices()
+            return
+        }
         if event.type == .keyDown, terminalController?.handlePreviewKey(event) == true {
             if event.keyCode == Ghostty.Input.Key.escape.keyCode { consumeShortcutPress(event) }
             return
@@ -281,6 +291,16 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         }
 
         super.sendEvent(event)
+    }
+
+    private func consumeServicesClose(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, attachedSheet == nil,
+              let sidebar = terminalController?.sidebar, sidebar.showsServices, !sidebar.showsDisplayOptions,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+        consumeShortcutPress(event)
+        if !event.isARepeat { sidebar.closeServices() }
+        return true
     }
 
     // The terminal can remain first responder behind a titlebar popover. Kitty

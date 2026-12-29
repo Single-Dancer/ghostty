@@ -115,7 +115,9 @@ struct TerminalSidebarTests {
         host.layoutSubtreeIfNeeded()
 
         // Two queued clicks can reach the same rendered chevron in one main-loop turn.
-        let chevron = taskGroup ? NSPoint(x: 36, y: 79) : NSPoint(x: 17, y: 50)
+        // Local Services sits above Projects. The project's collapsed Services
+        // row also precedes its first task group.
+        let chevron = taskGroup ? NSPoint(x: 36, y: 149) : NSPoint(x: 17, y: 91)
         for count in 1...2 {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(
@@ -157,7 +159,7 @@ struct TerminalSidebarTests {
 
         // The chevron's trailing edge overlaps the moving project title on
         // the first frame. A quick click and a held click must both toggle it.
-        let target = host.convert(NSPoint(x: 31, y: 56), to: nil)
+        let target = host.convert(NSPoint(x: 31, y: 97), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             if holdUntilSettled && type == .leftMouseUp {
                 // Advance the animation without yielding the main actor to

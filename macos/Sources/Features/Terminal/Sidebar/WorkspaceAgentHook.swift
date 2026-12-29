@@ -94,6 +94,10 @@ final class WorkspaceAgentSession: ObservableObject {
     private var lastGroup: pid_t?
     private var wrapperFailure: Bool?
 
+    func confirmsServiceGroup(_ group: pid_t) -> Bool {
+        lastGroup == group && wrapperFailure == nil && !status.phase.finished && hasOriginalRoot
+    }
+
     // An idle badge alone may outlive the CLI or a foreground process change.
     var canReceiveReviewDraft: Bool {
         guard let surface, let lastGroup, wrapperFailure == nil,
@@ -140,7 +144,7 @@ final class WorkspaceAgentSession: ObservableObject {
         if let assignment = config.workspaceAssignment {
             guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
             let isolation = assignment.isolation
-            let prompt = assignment.take()
+            let prompt = try assignment.takeForLaunch()
             config.command = try tool.command(
                 executable: executable, resumeID: sessionID, assigned: prompt != nil, expectedRoot: assignment.root,
                 isolated: isolation != nil

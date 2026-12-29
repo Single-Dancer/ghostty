@@ -4,6 +4,7 @@ struct WorkspaceDispatchView: View {
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     let cancel: (() -> Void)?
+    let serviceLog: WorkspaceServiceLogHandoff?
     @State private var drafts: [WorkspaceTaskDraft]
     @State private var context: String
     @State private var groupID: UUID?
@@ -18,18 +19,19 @@ struct WorkspaceDispatchView: View {
 
     init(
         model: TerminalSidebarModel, project: WorkspaceProject, context: String = "",
-        initialDraft: WorkspaceTaskDraft? = nil, cancel: (() -> Void)? = nil
+        initialDraft: WorkspaceTaskDraft? = nil, serviceLog: WorkspaceServiceLogHandoff? = nil, cancel: (() -> Void)? = nil
     ) {
         self.model = model
         self.project = project
         self.cancel = cancel
+        self.serviceLog = serviceLog
         _context = State(initialValue: context)
         _drafts = State(initialValue: initialDraft.map { [$0] } ?? (context.isEmpty ? [.init(), .init()] : [.init()]))
     }
 
     var body: some View {
         let size = model.current.window?.contentView?.bounds.size ?? CGSize(width: 720, height: 640)
-        let trees = model.dispatchTrees(in: project)
+        let trees = model.dispatchTrees(in: project, including: serviceLog?.tree)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(preview == nil ? localized("Assign Agent Tasks") : localized("Review Tasks"))
@@ -196,10 +198,14 @@ struct WorkspaceDispatchView: View {
                     tasks[index].replacingSessionID = nil
                 }
             }
-            let dispatch = try WorkspaceDispatch(project: project, groupID: groupID, trees: trees, drafts: tasks, context: context)
+            let dispatch = try WorkspaceDispatch(
+                project: project, groupID: groupID, trees: trees, drafts: tasks, context: context,
+                servicePrivacyGeneration: serviceLog?.privacyGeneration
+            )
             try dispatch.check(in: catalog)
             isolation = separate ? try await WorkspaceIsolation(dispatch: dispatch) : nil
             try Task.checkCancellation()
+            try dispatch.checkServicePrivacy()
             preview = dispatch
         }
     }

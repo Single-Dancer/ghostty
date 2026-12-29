@@ -12,6 +12,7 @@ struct TerminalWorkspaceView: View {
         let target = model.focusedSession.map { WorkspaceScrollTarget(id: $0.id, tabs: model.tabs.map(\.id)) }
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
+            WorkspaceServiceLink(model: model, page: model.servicePage)
             HStack {
                 Text("Projects")
                     .font(.system(size: 12, weight: .semibold))
@@ -96,10 +97,10 @@ struct TerminalWorkspaceView: View {
             if let project = section.project {
                 WorkspaceDisclosure(
                     target: target, collapsed: project.isCollapsed, spacing: spacing,
-                    hasRows: !section.entries.isEmpty || project.groups?.isEmpty == false
+                    hasRows: true
                 ) {
                     let grouped = section.groupedEntries()
-                    return (project.groups ?? []).reduce(grouped[nil]?.count ?? 0) { count, group in
+                    return (project.groups ?? []).reduce(1 + (grouped[nil]?.count ?? 0)) { count, group in
                         count + 1 + (group.isCollapsed ? 0 : (grouped[group.id]?.count ?? 0))
                     }
                 } toggle: {
@@ -123,6 +124,7 @@ struct TerminalWorkspaceView: View {
     @ViewBuilder
     private func projectRows(_ project: WorkspaceProject, section: WorkspaceSection, target: WorkspaceScrollTarget?, spacing: CGFloat) -> some View {
         let grouped = section.groupedEntries()
+        WorkspaceServiceSidebar(model: model, project: project, page: model.servicePage)
         ForEach(project.groups ?? []) { group in
             let subset = WorkspaceSection(project: project, entries: grouped[group.id] ?? [])
             WorkspaceDisclosure(
@@ -145,7 +147,7 @@ struct TerminalWorkspaceView: View {
         ForEach(section.entries) { entry in
             WorkspaceSessionRow(
                 model: model, entry: entry, section: section,
-                projects: catalog.projects, selected: entry.id == selection,
+                projects: catalog.projects, selected: !model.showsServices && entry.id == selection,
                 status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels
             )
         }

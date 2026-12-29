@@ -9,6 +9,9 @@ struct WorkspaceCommandsView: View {
     let project: WorkspaceProject
     let directory: URL
     var directoryError: Error?
+    var tree: WorkspaceWorktree?
+    var editingService = false
+    var service: WorkspaceCommand?
     @Environment(\.dismiss) private var dismiss
     @State private var destination: WorkspaceCommandDestination?
     @State private var page = Page.commands
@@ -16,6 +19,8 @@ struct WorkspaceCommandsView: View {
     @State private var draft = WorkspaceCommand()
     @State private var failure: Error?
     @State private var selectedRun: ObjectIdentifier?
+    @State private var portText = ""
+    @State private var pending: Task<Void, Never>?
 
     private var root: WorkspaceFilesRoot? { destination?.root }
     private var runs: [WorkspaceCommandRun] { store.runs.filter { $0.projectID == project.id } }
@@ -39,7 +44,7 @@ struct WorkspaceCommandsView: View {
         let parent = model.current.window?.contentView?.bounds.size ?? CGSize(width: 760, height: 600)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Project Commands").font(.headline)
+                Text(editingService ? localized("Local Services") : localized("Project Commands")).font(.headline)
                 Text(verbatim: project.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if page == .commands {
@@ -49,7 +54,9 @@ struct WorkspaceCommandsView: View {
                     }
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 } else {
-                    Button("Cancel") { present(.commands) }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") {
+                        if editingService { dismiss() } else { present(.commands) }
+                    }.keyboardShortcut(.cancelAction)
                 }
             }.padding(12)
             Text(verbatim: directory.path).lineLimit(1).truncationMode(.middle)
@@ -75,8 +82,11 @@ struct WorkspaceCommandsView: View {
         .onAppear {
             if destination == nil {
                 destination = WorkspaceCommandDestination(directory: directory, failure: directoryError)
+                if editingService { present(.edit, service) }
             }
         }
+        .disabled(pending != nil)
+        .onDisappear { pending?.cancel() }
         .interfaceLanguage()
     }
 
@@ -119,10 +129,18 @@ struct WorkspaceCommandsView: View {
         }
     }
 
-    @ViewBuilder private func control(_ command: WorkspaceCommand) -> some View {
-        if let run = store.runs.first(where: {
+    private func activeRun(_ command: WorkspaceCommand) -> WorkspaceCommandRun? {
+        guard let root else { return nil }
+        if command.kind == .start {
+            return store.activeService(.init(project: project.id, command: command.id, root: root))
+        }
+        return store.runs.first {
             $0.projectID == project.id && $0.root == root && $0.command.id == command.id && $0.state.active
-        }) {
+        }
+    }
+
+    @ViewBuilder private func control(_ command: WorkspaceCommand) -> some View {
+        if let run = activeRun(command) {
             Button("Stop") { run.stop() }
                 .disabled(run.state == .stopping)
         } else {
@@ -146,13 +164,18 @@ struct WorkspaceCommandsView: View {
                     if page == .edit {
                         Text(original == nil ? localized("Add Command") : localized("Edit Command")).font(.headline)
                         TextField("Name", text: $draft.name)
-                        Picker("Type", selection: $draft.kind) {
-                            ForEach(WorkspaceCommand.Kind.allCases, id: \.self) { kind in
-                                Text(kind.title).tag(kind)
-                            }
-                        }.pickerStyle(.segmented)
+                        if !editingService {
+                            Picker("Type", selection: $draft.kind) {
+                                ForEach(WorkspaceCommand.Kind.allCases, id: \.self) { kind in
+                                    Text(kind.title).tag(kind)
+                                }
+                            }.pickerStyle(.segmented)
+                        }
                         TextField("Shell command", text: $draft.text, axis: .vertical)
                             .font(.system(.body, design: .monospaced)).lineLimit(3...8)
+                        if draft.kind == .start {
+                            WorkspaceServiceFields(command: $draft, port: $portText)
+                        }
                         Text("Runs in zsh without user startup files. Commands are saved locally in plain text. Do not include secrets.")
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
@@ -162,6 +185,7 @@ struct WorkspaceCommandsView: View {
                             Text(verbatim: directory.path).textSelection(.enabled).foregroundStyle(.secondary)
                         }
                         Text(verbatim: draft.text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                        if let address = draft.expectedEndpoint { Text(verbatim: address.address) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -180,7 +204,8 @@ struct WorkspaceCommandsView: View {
     private func present(_ page: Page, _ command: WorkspaceCommand? = nil) {
         failure = nil
         original = command
-        draft = command ?? WorkspaceCommand()
+        draft = command ?? WorkspaceCommand(kind: editingService ? .start : .build)
+        portText = draft.expectedPort.map(String.init) ?? ""
         self.page = page
     }
 
@@ -188,9 +213,35 @@ struct WorkspaceCommandsView: View {
         do {
             if page == .run {
                 guard let root else { throw WorkspaceLaunchError.directoryChanged }
+                if draft.kind == .start {
+                    let target = try WorkspaceServiceTarget(project: project, command: draft, root: root, tree: tree)
+                    pending = Task { @MainActor in
+                        defer { pending = nil }
+                        do {
+                            selectedRun = try await store.startService(target, in: .shared) {
+                                guard model.mode == .workspace, WorkspaceServices.shared.outputAllowed() else {
+                                    throw WorkspaceServiceError.privateOutput
+                                }
+                            }.id
+                            present(.commands)
+                        } catch { failure = error }
+                    }
+                    return
+                }
                 selectedRun = try store.run(draft, projectID: project.id, root: root).id
             } else {
+                if draft.kind == .start && !portText.isEmpty {
+                    guard let port = Int(portText), (1...65535).contains(port) else {
+                        throw WorkspaceServiceError.invalidPort
+                    }
+                    draft.expectedPort = port
+                } else {
+                    draft.expectedPort = nil
+                    draft.serviceProtocol = nil
+                    draft.serviceBind = nil
+                }
                 try store.change(projectID: project.id, from: original, to: page == .remove ? nil : draft)
+                if editingService { dismiss(); return }
             }
             present(.commands)
         } catch {

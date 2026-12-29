@@ -26,7 +26,7 @@ private struct WorkspaceContextTitle: View {
             WorkspaceGitPreviewTitle(review: review, width: availableWidth)
                 .onReceive(windowResizes) { width = $0 }
         } else if model.isVisible, !model.usesGlass, model.mode == .workspace, !model.tabs.isEmpty,
-           !model.showsAgentOverview, let location = tab.location {
+           !model.showsAgentOverview, !model.showsServices, let location = tab.location {
             WorkspaceContextFields(location: location, tab: tab, width: availableWidth)
                 .id(location)
                 .padding(.trailing, 12)

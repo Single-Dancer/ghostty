@@ -137,7 +137,7 @@ final class WorkspacePendingNavigation: NSObject {
             return pendingNavigationText("Close the Git preview in the target window first.")
         }
         if owner.commandPaletteIsShowing || window.tabGroup?.isOverviewVisible == true ||
-            sidebar.showsAgentOverview || sidebar.isSessionSwitcherActive || sidebar.showsDisplayOptions ||
+            sidebar.showsAgentOverview || sidebar.showsServices || sidebar.isSessionSwitcherActive || sidebar.showsDisplayOptions ||
             sidebar.toolRequest != nil || sidebar.newSessionRequest != nil || sidebar.groupRequest != nil ||
             sidebar.historyProject != nil || window.firstResponder is NSTextView {
             return pendingNavigationText("Another view needs attention in the target window.")

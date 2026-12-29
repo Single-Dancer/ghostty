@@ -6,6 +6,9 @@ struct WorkspaceToolRequest: Identifiable {
         case templates(WorkspaceProject, autoPreviewTemplateID: UUID? = nil)
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
+        case serviceEditor(WorkspaceProject, WorkspaceCommand?)
+        case serviceStart(WorkspaceServiceRow, occupant: WorkspaceServiceRow? = nil)
+        case serviceDispatch(WorkspaceProject, WorkspaceTaskDraft, WorkspaceServiceLogHandoff)
         case dispatch(WorkspaceProject, context: String = "", initialDraft: WorkspaceTaskDraft? = nil)
         case filePreview(URL, line: Int?)
     }
@@ -19,12 +22,31 @@ struct WorkspaceToolRequest: Identifiable {
         case .snapshots(let initialSelection):
             WorkspaceSnapshotsView(model: model, initialSelection: initialSelection)
         case .templates(let project, let autoPreviewTemplateID):
-            WorkspaceTemplatesView(model: model, project: project, autoPreviewTemplateID: autoPreviewTemplateID)
+            WorkspaceServiceGuard(model: model) {
+                WorkspaceTemplatesView(model: model, project: project, autoPreviewTemplateID: autoPreviewTemplateID)
+            }
+        case .serviceEditor(let project, let command):
+            WorkspaceServiceGuard(model: model) {
+                WorkspaceCommandsView(model: model, project: project, directory: project.directory,
+                                      editingService: true, service: command)
+            }
+        case .serviceStart(let row, let occupant):
+            WorkspaceServiceGuard(model: model) {
+                WorkspaceServiceLaunchView(model: model, row: row, occupant: occupant)
+            }
+        case .serviceDispatch(let project, let draft, let handoff):
+            WorkspaceServiceGuard(model: model, generation: handoff.privacyGeneration) {
+                WorkspaceDispatchView(model: model, project: project, initialDraft: draft, serviceLog: handoff)
+            }
         case .dispatch(let project, let context, let initialDraft):
             WorkspaceDispatchView(model: model, project: project, context: context, initialDraft: initialDraft)
         case .filePreview(let fileURL, let line):
             WorkspaceQuickFilePreviewView(model: model, fileURL: fileURL, initialLine: line)
-        case .files(let project, let tree), .commands(let project, let tree):
+        case .commands(let project, let tree):
+            WorkspaceServiceGuard(model: model) {
+                WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
+            }
+        case .files(let project, let tree):
             WorkspaceToolDestination(request: self, model: model, project: project, tree: tree)
         }
     }
@@ -102,7 +124,7 @@ private struct WorkspaceToolDestination: View {
                 if case .files = request.page {
                     WorkspaceFilesView(model: model, project: project, directory: checked)
                 } else {
-                    WorkspaceCommandsView(model: model, project: project, directory: checked)
+                    WorkspaceCommandsView(model: model, project: project, directory: checked, tree: tree)
                 }
             } else {
                 ProgressView().padding(36)

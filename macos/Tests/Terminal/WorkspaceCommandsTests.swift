@@ -113,7 +113,7 @@ struct WorkspaceCommandsTests {
         }
         let store = WorkspaceCommandsStore(defaults: defaults)
         let root = fixture.root
-        let command = WorkspaceCommand(name: "Server", text: "printf ready; exec /bin/sleep 10", kind: .start)
+        let command = WorkspaceCommand(name: "Server", text: "printf ready; exec /bin/sleep 120", kind: .start)
         try store.change(projectID: projectID, from: nil, to: command)
         let run = try store.run(command, projectID: projectID, root: root)
         defer { run.stop(immediately: true) }
@@ -143,7 +143,7 @@ struct WorkspaceCommandsTests {
             fixture.cleanUp()
         }
         let store = WorkspaceCommandsStore(defaults: defaults)
-        let command = WorkspaceCommand(name: "Slow", text: "trap '' TERM; printf ready; exec /bin/sleep 15", kind: .test)
+        let command = WorkspaceCommand(name: "Slow", text: "trap '' TERM; printf ready; exec /bin/sleep 120", kind: .test)
         try store.change(projectID: projectID, from: nil, to: command)
         let run = try store.run(command, projectID: projectID, root: fixture.root)
         defer { run.stop(immediately: true) }
@@ -166,7 +166,7 @@ struct WorkspaceCommandsTests {
         let fixture = try WorkspaceFilesFixture()
         defer { fixture.cleanUp() }
         // The parent exits on TERM while its child survives until KILL.
-        let script = #"/bin/zsh -f -c 'trap "" TERM HUP; printf "%d %d" "$$" "$PPID"; exec /bin/sleep 8' & wait"#
+        let script = #"/bin/zsh -f -c 'trap "" TERM HUP; printf "%d %d" "$$" "$PPID"; exec /bin/sleep 120' & wait"#
         let command = WorkspaceCommand(name: "Server", text: script, kind: .start)
         let run = try WorkspaceCommandRun(command: command, projectID: projectID, root: fixture.root)
         defer { run.stop(immediately: true) }

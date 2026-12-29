@@ -114,8 +114,22 @@ class BaseTerminalController: NSWindowController,
 
     /// Keep tracking the live title while the overview masks the native window.
     var hidesOverviewTitle = false {
-        didSet { applyTitleToWindow() }
+        didSet {
+            // The titlebar proxy and AXDocument can expose the directory
+            // independently of the displayed window title.
+            if hidesOverviewTitle != oldValue {
+                if hidesOverviewTitle {
+                    coveredDirectory = window?.representedURL
+                    window?.representedURL = nil
+                } else {
+                    window?.representedURL = coveredDirectory
+                    coveredDirectory = nil
+                }
+            }
+            applyTitleToWindow()
+        }
     }
+    private var coveredDirectory: URL?
 
     /// The time that undo/redo operations that contain running ptys are valid for.
     var undoExpiration: Duration {
@@ -933,7 +947,8 @@ class BaseTerminalController: NSWindowController,
         guard let window else { return }
 
         if hidesOverviewTitle {
-            window.title = localized("All Agents")
+            window.title = (self as? TerminalController)?.sidebar.showsServices == true ?
+                localized("Local Services") : localized("All Agents")
             return
         }
 
@@ -950,12 +965,8 @@ class BaseTerminalController: NSWindowController,
     func pwdDidChange(to: URL?) {
         guard let window else { return }
 
-        if derivedConfig.macosTitlebarProxyIcon == .visible {
-            // Use the 'to' URL directly
-            window.representedURL = to
-        } else {
-            window.representedURL = nil
-        }
+        let directory = derivedConfig.macosTitlebarProxyIcon == .visible ? to : nil
+        if hidesOverviewTitle { coveredDirectory = directory } else { window.representedURL = directory }
     }
 
     func cellSizeDidChange(to: NSSize) {
@@ -1320,6 +1331,14 @@ class BaseTerminalController: NSWindowController,
     // MARK: First Responder
 
     @IBAction func close(_ sender: Any) {
+        if let sidebar = (self as? TerminalController)?.sidebar, sidebar.showsServices {
+            if sender is NSMenuItem, let event = NSApp.currentEvent, event.type == .keyDown {
+                (window as? TerminalWindow)?.consumeShortcutPress(event)
+                guard !event.isARepeat else { return }
+            }
+            sidebar.closeServices()
+            return
+        }
         if let view = focusedSurface, view.pendingWorkspaceLaunch != nil {
             closeSurface(view, withConfirmation: false)
             return
@@ -1443,6 +1462,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @IBAction func toggleCommandPalette(_ sender: Any?) {
+        guard (self as? TerminalController)?.sidebar.showsServices != true else { return }
         commandPaletteIsShowing.toggle()
         if commandPaletteIsShowing {
             // Fix the incorrect focus when toggling from InlineTitleEditor
