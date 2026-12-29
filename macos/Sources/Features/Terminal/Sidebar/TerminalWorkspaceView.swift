@@ -3,13 +3,13 @@ import SwiftUI
 struct TerminalWorkspaceView: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
-    @ObservedObject private var catalog = WorkspaceCatalog.shared
+    @ObservedObject var catalog = WorkspaceCatalog.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var duplicateShellLabels = Set<WorkspaceShellLabel>()
 
     var body: some View {
         let sections = model.workspaceSections(in: catalog)
-        let selection = model.focusedSession?.id
+        let target = model.focusedSession.map { WorkspaceScrollTarget(id: $0.id, tabs: model.tabs.map(\.id)) }
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
             HStack {
@@ -50,7 +50,7 @@ struct TerminalWorkspaceView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: model.usesGlass ? 4 : 8) {
                         ForEach(sections) { section in
-                            projectSection(section, selection: selection)
+                            projectSection(section, target: target)
                         }
                     }
                     .padding(.leading, model.usesGlass ? 15 : 7)
@@ -61,11 +61,8 @@ struct TerminalWorkspaceView: View {
                         if duplicates != duplicateShellLabels { duplicateShellLabels = duplicates }
                     }
                 }
-                .onAppear { if let selection { proxy.scrollTo(selection) } }
-                .onChange(of: selection) { if let id = $0 { proxy.scrollTo(id) } }
-                .onChange(of: model.tabs.map(\.id)) { _ in
-                    if let selection { proxy.scrollTo(selection) }
-                }
+                .onAppear { if let target { proxy.scrollTo(target.id) } }
+                .onChange(of: target) { if let target = $0 { proxy.scrollTo(target.id) } }
                 .contentShape(Rectangle())
                 .contextMenu {
                     Button("Add Project…") { model.chooseDirectory() }
@@ -90,32 +87,55 @@ struct TerminalWorkspaceView: View {
         .focusable(false)
     }
 
-    private func projectSection(_ section: WorkspaceSection, selection: UUID?) -> some View {
-        VStack(alignment: .leading, spacing: model.usesGlass ? 0 : 2) {
+    private func projectSection(_ section: WorkspaceSection, target: WorkspaceScrollTarget?) -> some View {
+        let spacing: CGFloat = model.usesGlass ? 0 : 2
+        return VStack(alignment: .leading, spacing: spacing) {
             if let project = section.project {
-                projectHeader(project, section: section)
+                WorkspaceDisclosure(
+                    target: target, collapsed: project.isCollapsed, spacing: spacing,
+                    hasRows: !section.entries.isEmpty || project.groups?.isEmpty == false
+                ) {
+                    let grouped = section.groupedEntries()
+                    return (project.groups ?? []).reduce(grouped[nil]?.count ?? 0) { count, group in
+                        count + 1 + (group.isCollapsed ? 0 : (grouped[group.id]?.count ?? 0))
+                    }
+                } toggle: {
+                    catalog.toggleCollapsed(for: project.id)
+                } header: { toggle in
+                    projectHeader(project, section: section, toggle: toggle)
+                } rows: {
+                    projectRows(project, section: section, target: target, spacing: spacing)
+                }
             } else {
                 Text("Ungrouped")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(model.foreground.opacity(0.65))
                     .padding(.horizontal, model.usesGlass ? 0 : 7)
                     .padding(.vertical, 5)
-            }
-            if section.project?.isCollapsed != true {
-                let grouped = section.groupedEntries()
-                if let project = section.project {
-                    ForEach(project.groups ?? []) { group in
-                        let subset = WorkspaceSection(project: project, entries: grouped[group.id] ?? [])
-                        WorkspaceGroupHeader(model: model, project: project, group: group, section: subset)
-                        if !group.isCollapsed {
-                            rows(subset, selection: selection)
-                                .padding(.leading, 17)
-                        }
-                    }
-                }
-                rows(WorkspaceSection(project: section.project, entries: grouped[nil] ?? []), selection: selection)
+                rows(section, selection: target?.id)
             }
         }
+    }
+
+    @ViewBuilder
+    private func projectRows(_ project: WorkspaceProject, section: WorkspaceSection, target: WorkspaceScrollTarget?, spacing: CGFloat) -> some View {
+        let grouped = section.groupedEntries()
+        ForEach(project.groups ?? []) { group in
+            let subset = WorkspaceSection(project: project, entries: grouped[group.id] ?? [])
+            WorkspaceDisclosure(
+                target: target, collapsed: group.isCollapsed, spacing: spacing, hasRows: !subset.entries.isEmpty
+            ) {
+                subset.entries.count
+            } toggle: {
+                catalog.toggleCollapsed(for: project.id, groupID: group.id)
+            } header: { toggle in
+                WorkspaceGroupHeader(model: model, project: project, group: group, section: subset, toggle: toggle)
+            } rows: {
+                rows(subset, selection: target?.id)
+                    .padding(.leading, 17)
+            }
+        }
+        rows(WorkspaceSection(project: project, entries: grouped[nil] ?? []), selection: target?.id)
     }
 
     private func rows(_ section: WorkspaceSection, selection: UUID?) -> some View {
@@ -133,13 +153,14 @@ struct TerminalWorkspaceView: View {
         return selected ? .accentColor : model.foreground.opacity(0.75)
     }
 
-    private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection) -> some View {
+    private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection, toggle: @escaping () -> Void) -> some View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
         let selectedHeader = project.isCollapsed && selected
         return HStack(spacing: 2) {
-            Button { catalog.setCollapsed(!project.isCollapsed, for: project.id) } label: {
-                Image(systemName: project.isCollapsed ? "chevron.right" : "chevron.down")
+            Button(action: toggle) {
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(project.isCollapsed ? 0 : 90))
                     .frame(width: 20, height: 28)
                     .contentShape(Rectangle())
             }

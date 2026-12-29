@@ -1,9 +1,99 @@
 import AppKit
+import Combine
+import SwiftUI
 import Testing
 @testable import Ghostty
 
 @MainActor
 struct WorkspaceTaskGroupTests {
+    @Test(arguments: [false, true])
+    func navigationDuringDisclosureRevealsTheLastRowWithoutAnimatingOtherWindows(changeTabs: Bool) async throws {
+        let state = DisclosureState()
+        let last = state.rows[15]
+        if changeTabs { state.target = WorkspaceScrollTarget(id: last, tabs: []) }
+        let windows = [16, 21].map { count in
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 236, height: 250),
+                styleMask: .borderless, backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: DisclosureList(state: state, count: count))
+            return window
+        }
+        defer {
+            state.click = nil
+            windows.forEach { $0.close() }
+        }
+        func layout() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            for window in windows {
+                window.contentView?.needsLayout = true
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+        }
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap(scrollView(in:)).first
+        }
+        await layout()
+        let source = try #require(windows[0].contentView.flatMap(scrollView(in:)))
+        let other = try #require(windows[1].contentView.flatMap(scrollView(in:)))
+        let click = try #require(state.click)
+        click()
+        await layout()
+        let otherDocument = try #require(other.documentView)
+        #expect(otherDocument.bounds.height == DisclosureList.height(for: 21))
+
+        state.target = WorkspaceScrollTarget(id: last, tabs: changeTabs ? [ObjectIdentifier(windows[0])] : [])
+        await layout()
+        await layout()
+        #expect(source.documentVisibleRect.maxY == DisclosureList.height(for: 16))
+    }
+
+    private final class DisclosureState: ObservableObject {
+        @Published var collapsed = true
+        @Published var target: WorkspaceScrollTarget?
+        let rows = (0..<21).map { _ in UUID() }
+        var click: (() -> Void)?
+    }
+
+    private struct DisclosureList: View {
+        @ObservedObject var state: DisclosureState
+        let count: Int
+        private static let headerHeight: CGFloat = 28
+        private static let rowHeight: CGFloat = 40
+
+        static func height(for count: Int) -> CGFloat {
+            headerHeight + rowHeight * CGFloat(count)
+        }
+
+        var body: some View {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        WorkspaceDisclosure(target: state.target, collapsed: state.collapsed, spacing: 0, hasRows: true) {
+                            count
+                        } toggle: {
+                            state.collapsed.toggle()
+                        } header: { click in
+                            Text("Project").frame(height: Self.headerHeight)
+                                .onAppear { if count == 16 { state.click = click } }
+                        } rows: {
+                            ForEach(state.rows.prefix(count), id: \.self) { _ in
+                                Text("Session").frame(height: Self.rowHeight)
+                            }
+                        }
+                    }
+                }
+                .onChange(of: state.target) { _, target in
+                    if let target { proxy.scrollTo(target.id) }
+                }
+            }
+        }
+    }
+
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
     func restoredSplitRemainsVisibleAfterItsGroupWasDissolved() throws {
         let app = try #require((NSApp?.delegate as? AppDelegate)?.ghostty.app)

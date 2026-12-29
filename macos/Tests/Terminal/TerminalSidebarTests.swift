@@ -94,6 +94,86 @@ struct TerminalSidebarTests {
         #expect(sidebar.layoutWidth == 172)
     }
 
+    @MainActor
+    @Test(arguments: [false, true])
+    func consecutiveDisclosureClicksBeforeRedrawCancelEachOther(taskGroup: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let groupID = try catalog.saveGroup(in: project.id, name: "Build")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 236, height: 400),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: TerminalSidebarModel(), catalog: catalog))
+        window.contentView = host
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+
+        // Two queued clicks can reach the same rendered chevron in one main-loop turn.
+        let chevron = taskGroup ? NSPoint(x: 36, y: 79) : NSPoint(x: 17, y: 50)
+        for count in 1...2 {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: host.convert(chevron, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: count, clickCount: count, pressure: 1
+                ))
+                window.sendEvent(event)
+            }
+            let current = try #require(catalog.projects.first)
+            #expect(current.isCollapsed == (!taskGroup && count == 1))
+            #expect(current.group(groupID)?.isCollapsed == (taskGroup && count == 1))
+        }
+        #expect(WorkspaceCatalog(defaults: defaults).projects == catalog.projects)
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
+    func sidebarEntranceKeepsProjectDisclosureTargetFixed(holdUntilSettled: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        _ = try catalog.add(FileManager.default.temporaryDirectory)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 236, height: 400),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        defer { window.close() }
+        let workspace = TerminalWorkspaceView(model: TerminalSidebarModel(), catalog: catalog)
+            .modifier(TerminalEntrance.sidebar)
+            .padding(TerminalSidebarModel.inset)
+        let host = NSHostingView(rootView: workspace)
+        window.contentView = host
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+
+        // The chevron's trailing edge overlaps the moving project title on
+        // the first frame. A quick click and a held click must both toggle it.
+        let target = host.convert(NSPoint(x: 31, y: 56), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if holdUntilSettled && type == .leftMouseUp {
+                // Advance the animation without yielding the main actor to
+                // another test that can send a competing mouse down.
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            }
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: target, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            window.sendEvent(event)
+        }
+        #expect(catalog.projects.first?.isCollapsed == true)
+    }
+
     // A SwiftUI color doesn't compete for AppKit mouse events like the terminal does.
     private struct NativePane: NSViewRepresentable {
         let view: NSView

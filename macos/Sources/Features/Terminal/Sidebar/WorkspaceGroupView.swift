@@ -6,17 +6,17 @@ struct WorkspaceGroupHeader: View {
     let project: WorkspaceProject
     let group: WorkspaceTaskGroup
     let section: WorkspaceSection
+    let toggle: () -> Void
 
     var body: some View {
         let selected = section.sessions.contains { $0 === model.focusedSession }
         let pending = section.sessions.filter { $0.workspaceAgent?.status.phase.needsResponse == true }.count
         HStack(spacing: 2) {
-            Button {
-                WorkspaceCatalog.shared.setGroupCollapsed(!group.isCollapsed, in: project.id, groupID: group.id)
-            } label: {
+            Button(action: toggle) {
                 HStack(spacing: 6) {
-                    Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(group.isCollapsed ? 0 : 90))
                         .frame(width: 14)
                     Image(systemName: "square.stack")
                         .foregroundStyle(selected ? Color.accentColor : model.foreground.opacity(0.7))

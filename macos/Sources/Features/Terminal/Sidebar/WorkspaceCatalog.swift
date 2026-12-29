@@ -134,6 +134,18 @@ final class WorkspaceCatalog: ObservableObject {
         projects[index].isCollapsed = collapsed
     }
 
+    /// Queued clicks can share a rendered header. Toggle the current value
+    /// even when SwiftUI hasn't drawn the preceding click yet.
+    func toggleCollapsed(for projectID: UUID, groupID: UUID? = nil) {
+        guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
+        if let groupID {
+            guard let position = projects[index].groups?.firstIndex(where: { $0.id == groupID }) else { return }
+            projects[index].groups?[position].isCollapsed.toggle()
+        } else {
+            projects[index].isCollapsed.toggle()
+        }
+    }
+
     func move(_ id: UUID, by offset: Int) {
         guard let index = projects.firstIndex(where: { $0.id == id }),
               projects.indices.contains(index + offset) else { return }
