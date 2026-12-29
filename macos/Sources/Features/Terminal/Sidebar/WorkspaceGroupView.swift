@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceGroupHeader: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
+    @ObservedObject private var center = WorkspacePendingCenter.shared
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     let group: WorkspaceTaskGroup
@@ -10,7 +11,8 @@ struct WorkspaceGroupHeader: View {
 
     var body: some View {
         let selected = section.sessions.contains { $0 === model.focusedSession }
-        let pending = section.sessions.filter { $0.workspaceAgent?.status.phase.needsResponse == true }.count
+        let instances = Set(section.sessions.compactMap { $0.workspaceAgent?.instanceID })
+        let pending = center.snapshot.pending.filter { instances.contains($0.id) }.count
         HStack(spacing: 2) {
             Button(action: toggle) {
                 HStack(spacing: 6) {

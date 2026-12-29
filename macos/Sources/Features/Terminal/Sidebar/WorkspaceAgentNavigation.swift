@@ -39,26 +39,30 @@ struct WorkspaceAgentShortcuts: View {
 
     var body: some View {
         let agents = model.tabs.flatMap(\.agents)
-        let pending = agents.filter { $0.workspaceAgent?.status.phase.needsResponse == true }
         if !agents.isEmpty {
-            VStack(spacing: 2) {
-                WorkspaceAgentLink(model: model, sessions: agents, all: true)
-                    .contextMenu {
-                        ForEach(WorkspaceOverview.Section.allCases.filter { $0.available(hidden: hidden) }, id: \.self) { section in
-                            Button(section.title) {
-                                model.overviewStart = section
-                                model.showsAgentOverview = true
-                            }
+            WorkspaceAgentLink(model: model, sessions: agents, all: true)
+                .contextMenu {
+                    ForEach(WorkspaceOverview.Section.allCases.filter { $0.available(hidden: hidden) }, id: \.self) { section in
+                        Button(section.title) {
+                            model.overviewStart = section
+                            model.showsAgentOverview = true
                         }
                     }
-                if !pending.isEmpty {
-                    WorkspaceAgentLink(model: model, sessions: pending)
                 }
-            }
-            .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
-            .padding(.vertical, 8)
+                .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
+                .padding(.vertical, 8)
             Divider().padding(.horizontal, model.usesGlass ? 15 : 10)
         }
+    }
+}
+
+struct WorkspacePendingLink: View {
+    let model: TerminalSidebarModel
+    @ObservedObject private var center = WorkspacePendingCenter.shared
+
+    var body: some View {
+        WorkspaceAgentLink(model: model, sessions: [], pendingCount: center.snapshot.pending.count)
+            .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
     }
 }
 
@@ -68,12 +72,23 @@ struct WorkspaceAgentLink: View {
     let sessions: [Ghostty.SurfaceView]
     var all = false
     var compact = false
+    var pendingCount: Int?
+
+    private var helpText: String {
+        if pendingCount != nil { return localized("Pending") + " · " + localized("All Windows") }
+        return all ? localized("Agent sessions in this window") : localized("Go to a split that needs your attention")
+    }
+
     @State private var showList = false
     @State private var hovered = false
 
     var body: some View {
+        let count = pendingCount ?? sessions.count
+        let tint = all || count == 0 ? model.foreground : Color.orange
         Button {
-            if all {
+            if pendingCount != nil {
+                WorkspacePendingCenter.shared.togglePanel()
+            } else if all {
                 model.overviewStart = .sessions
                 model.showsAgentOverview = true
             } else if sessions.count == 1, let only = sessions.first {
@@ -90,18 +105,25 @@ struct WorkspaceAgentLink: View {
             } else {
                 HStack(spacing: model.usesGlass ? 12 : 9) {
                     Image(systemName: all ? "square.grid.2x2" : "bell")
-                        .foregroundStyle(all ? model.foreground : Color.orange)
+                        .foregroundStyle(tint)
                         .frame(width: 16)
-                    Text(all ? localized("All Agents") : localized("Pending"))
-                        .lineLimit(model.usesGlass ? 1 : nil)
-                        .minimumScaleFactor(model.usesGlass ? 0.85 : 1)
-                    Spacer()
-                    Text("\(sessions.count)")
+                    if all {
+                        Text(localized("All Agents"))
+                            .lineLimit(model.usesGlass ? 1 : nil)
+                            .minimumScaleFactor(model.usesGlass ? 0.85 : 1)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            Text(pendingPanelText("Pending Across Windows")).fixedSize()
+                            Text(localized("Pending")).lineLimit(1).minimumScaleFactor(0.85)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Text("\(count)")
                         .font(.system(size: model.usesGlass ? 13 : 11, weight: .semibold))
                         .monospacedDigit()
                         .frame(minWidth: 18, minHeight: 18)
-                        .foregroundStyle(all ? model.foreground : Color.orange)
-                        .background((all ? model.foreground : Color.orange).opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
+                        .foregroundStyle(tint)
+                        .background(tint.opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
                 }
                 .font(.system(size: model.usesGlass ? 14 : 13, weight: .medium))
                 .padding(.horizontal, model.usesGlass ? 7 : 8)
@@ -115,8 +137,8 @@ struct WorkspaceAgentLink: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .accessibilityLabel(all ? localized("All agents, \(sessions.count)") : localized("Pending, \(sessions.count)"))
-        .help(all ? localized("Agent sessions in this window") : localized("Go to a split that needs your attention"))
+        .accessibilityLabel(all ? localized("All agents, \(count)") : localized("Pending, \(count)"))
+        .help(helpText)
         .popover(isPresented: $showList, arrowEdge: .trailing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {

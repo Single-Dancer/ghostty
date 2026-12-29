@@ -1298,6 +1298,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowWillClose(_ notification: Notification) {
         closeGitPreview(restoreFocus: false)
+        WorkspacePendingCenter.shared.willClose(self)
         super.windowWillClose(notification)
         if !trackedSurfaces(surfaceTree).isEmpty {
             // A whole window closes without replacing its surface tree.
@@ -1338,6 +1339,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowDidBecomeKey(_ notification: Notification) {
         super.windowDidBecomeKey(notification)
+        WorkspacePendingCenter.shared.becameKey(self)
         sidebar.recordWorkspaceFocus(window?.firstResponder as? Ghostty.SurfaceView ?? focusedSurface)
         self.relabelTabs()
         // Changing window opacity during deminiaturization can expose the
@@ -1591,6 +1593,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     override func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
         bindFocusedSurface(to)
         sidebar.recordWorkspaceFocus(to)
+        WorkspacePendingNavigation.shared.focusChanged(in: self, to: to)
     }
 
     /// Rebind title, directory and appearance while moving panes. Only a real

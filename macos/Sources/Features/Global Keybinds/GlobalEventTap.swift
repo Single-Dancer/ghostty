@@ -1,4 +1,5 @@
 import Cocoa
+import Combine
 import ApplicationServices
 import CoreGraphics
 import Carbon
@@ -7,7 +8,7 @@ import GhosttyKit
 
 // Manages the event tap to monitor global events, currently only used for
 // global keybindings.
-class GlobalEventTap {
+class GlobalEventTap: ObservableObject {
     static let shared = GlobalEventTap()
 
     fileprivate static let logger = Logger(
@@ -17,7 +18,11 @@ class GlobalEventTap {
 
     // The event tap used for global event listening. This is non-nil if it is
     // created.
-    fileprivate var eventTap: CFMachPort?
+    @Published fileprivate var eventTap: CFMachPort?
+
+    var isEnabled: Bool {
+        eventTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+    }
 
     // Polls Accessibility permission before enabling the global event tap.
     private var enableTimer: Timer?
@@ -83,7 +88,7 @@ class GlobalEventTap {
     private func tryEnable() -> Bool {
         // The events we care about
         let eventMask = [
-            CGEventType.keyDown
+            CGEventType.keyDown, CGEventType.keyUp
         ].reduce(CGEventMask(0), { $0 | (1 << $1.rawValue)})
 
         // Try to create it
@@ -140,9 +145,6 @@ private func cgEventFlagsChangedHandler(
         return result
     }
 
-    // We only care about keydown events
-    guard type == .keyDown else { return result }
-
     // If our app is currently active then we don't process the key event.
     // This is because we already have a local event handler in AppDelegate
     // that processes all local events.
@@ -154,6 +156,11 @@ private func cgEventFlagsChangedHandler(
 
     // We need an NSEvent for our logic below
     guard let event: NSEvent = .init(cgEvent: cgEvent) else { return result }
+
+    // The tap is installed on the main run loop. Pending shortcuts can
+    // release in a different application from the one that received the press.
+    if MainActor.assumeIsolated({ WorkspacePendingShortcuts.shared.handleGlobal(event) }) { return nil }
+    guard type == .keyDown else { return result }
 
     // Build our event input and call ghostty
     let key_ev = event.ghosttyKeyEvent(GHOSTTY_ACTION_PRESS)

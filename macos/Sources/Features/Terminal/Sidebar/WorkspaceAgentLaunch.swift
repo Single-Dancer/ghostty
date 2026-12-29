@@ -49,10 +49,10 @@ enum WorkspaceAgent: String, CaseIterable, Codable {
     case claude = "Claude Code"
 
     private var events: [String] {
-        let common = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse",
+        let common = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
                       "Stop", "Interrupt", "SessionEnd"]
         switch self {
-        case .codex: return common + ["PreToolUse", "PreModelRequest"]
+        case .codex: return common + ["PreModelRequest"]
         case .claude:
             return common + [
                 "PostToolUseFailure", "PostToolBatch", "PermissionDenied",

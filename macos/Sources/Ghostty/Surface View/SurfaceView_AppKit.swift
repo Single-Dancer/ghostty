@@ -11,6 +11,9 @@ extension Ghostty {
         var workspaceSession = WorkspaceSession() {
             didSet {
                 guard workspaceSession != oldValue else { return }
+                if workspaceAgent != nil, workspaceSession.projectID != oldValue.projectID {
+                    WorkspacePendingCenter.shared.scheduleRefresh()
+                }
                 // Zoom detaches the other splits. Invalidate their owner
                 // without forcing a new window's nib to load.
                 if let window {
@@ -25,6 +28,9 @@ extension Ghostty {
         // changed with escape codes.
         @Published private(set) var title: String = "" {
             didSet {
+                if workspaceAgent != nil, title != oldValue, WorkspacePendingPanel.shared.isVisible {
+                    WorkspacePendingCenter.shared.scheduleRefresh()
+                }
                 if !title.isEmpty {
                     titleFallbackTimer?.invalidate()
                     titleFallbackTimer = nil
@@ -161,6 +167,9 @@ extension Ghostty {
         // detected with the set_password_input_cb on the Ghostty state.
         var passwordInput: Bool = false {
             didSet {
+                if workspaceAgent != nil, passwordInput != oldValue {
+                    WorkspacePendingCenter.shared.refresh()
+                }
                 // We need to update our state within the SecureInput manager.
                 let input = SecureInput.shared
                 let id = ObjectIdentifier(self)
@@ -886,6 +895,7 @@ extension Ghostty {
             // We only care about events with "command" because all others will
             // trigger the normal responder chain.
             if !event.modifierFlags.contains(.command) { return event }
+            if WorkspacePendingShortcuts.shared.consumeContinuation(event) { return nil }
 
             // Command keyUp events are never sent to the normal responder chain
             // so we send them here.
@@ -1979,6 +1989,14 @@ extension Ghostty {
 
         @IBAction func changeTitle(_ sender: Any) {
             promptTitle()
+        }
+
+        /// An agent's OSC alert can precede its hook and expose the task or command.
+        /// Only the pending center sends alerts for managed workspace sessions.
+        var allowsTerminalNotifications: Bool {
+            guard workspaceAgent != nil else { return true }
+            let owner = BaseTerminalController.controller(owning: self) as? TerminalController
+            return owner?.sidebar.mode == .light
         }
 
         /// Show a user notification and associate it with this surface

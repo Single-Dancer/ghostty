@@ -218,6 +218,7 @@ final class TerminalSidebarModel: ObservableObject {
         guard self.mode != mode else { return }
         if mode == .light { current.window?.terminalController?.closeGitPreview() }
         self.mode = mode
+        WorkspacePendingCenter.shared.scheduleRefresh()
         if usesGlass { container?.syncSidebarLayout() }
         current.window?.contentView?.invalidateIntrinsicContentSize()
         current.window?.invalidateRestorableState()
@@ -237,6 +238,7 @@ final class TerminalSidebarModel: ObservableObject {
         isAvailable = config.windowDecorations && window.styleMask.contains(.titled) && window.tabbingMode != .disallowed &&
             (config.macosTitlebarStyle == .transparent || config.macosTitlebarStyle == .native)
         loadPreferences(from: defaults)
+        if mode == .workspace { WorkspacePendingCenter.shared.scheduleRefresh() }
         tabs = [current]
         guard isAvailable else { return }
         updateWindowWidth(window.frame.width)

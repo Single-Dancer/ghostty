@@ -247,8 +247,10 @@ class AppDelegate: NSObject,
         // Setup a local event monitor for app-level keyboard shortcuts. See
         // localEventHandler for more info why.
         _ = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown],
+            matching: [.keyDown, .keyUp],
             handler: localEventHandler)
+        WorkspacePendingNavigation.shared.start()
+        WorkspacePendingCenter.shared.start()
 
         // Notifications
         NotificationCenter.default.addObserver(
@@ -618,7 +620,8 @@ class AppDelegate: NSObject,
 
     /// This handles events from the NSEvent.addLocalEventMonitor. We use this so we can get
     /// events without any terminal windows open.
-    private func localEventHandler(_ event: NSEvent) -> NSEvent? {
+    @MainActor private func localEventHandler(_ event: NSEvent) -> NSEvent? {
+        if WorkspacePendingShortcuts.shared.handle(event) { return nil }
         return switch event.type {
         case .keyDown:
             localEventKeyDown(event)
@@ -707,7 +710,7 @@ class AppDelegate: NSObject,
         self.menuQuickTerminal?.state = if quickController.visible { .on } else { .off }
     }
 
-    @objc private func ghosttyConfigDidChange(_ notification: Notification) {
+    @MainActor @objc private func ghosttyConfigDidChange(_ notification: Notification) {
         // We only care if the configuration is a global configuration, not a surface one.
         guard notification.object == nil else { return }
 
@@ -827,7 +830,7 @@ class AppDelegate: NSObject,
         NSApp.dockTile.display()
     }
 
-    private func ghosttyConfigDidChange(config: Ghostty.Config) {
+    @MainActor private func ghosttyConfigDidChange(config: Ghostty.Config) {
         // Update the config we need to store
         self.derivedConfig = DerivedConfig(config)
 
@@ -897,7 +900,7 @@ class AppDelegate: NSObject,
 
         // We need to handle our global event tap depending on if there are global
         // events that we care about in Ghostty.
-        if ghostty_app_has_global_keybinds(ghostty.app!) {
+        if ghostty_app_has_global_keybinds(ghostty.app!) || WorkspacePendingShortcuts.shared.wantsGlobalTap {
             if timeSinceLaunch > 5 {
                 // If the process has been running for awhile we enable right away
                 // because no windows are likely to pop up.
@@ -907,7 +910,7 @@ class AppDelegate: NSObject,
                 // the initial windows and so on to load so our permissions dialog
                 // doesn't get buried.
                 DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2)) {
-                    GlobalEventTap.shared.enable()
+                    WorkspacePendingShortcuts.shared.syncGlobalTap()
                 }
             }
         } else {
@@ -969,7 +972,14 @@ class AppDelegate: NSObject,
         didReceive: UNNotificationResponse,
         withCompletionHandler: () -> Void
     ) {
-        ghostty.handleUserNotification(response: didReceive)
+        let identifier = didReceive.notification.request.identifier
+        if identifier.hasPrefix(WorkspacePendingNotifications.prefix) {
+            if didReceive.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                DispatchQueue.main.async { WorkspacePendingCenter.shared.respond(to: identifier) }
+            }
+        } else {
+            ghostty.handleUserNotification(response: didReceive)
+        }
         withCompletionHandler()
     }
 
@@ -978,6 +988,10 @@ class AppDelegate: NSObject,
         willPresent: UNNotification,
         withCompletionHandler: (UNNotificationPresentationOptions) -> Void
     ) {
+        if willPresent.request.identifier.hasPrefix(WorkspacePendingNotifications.prefix) {
+            withCompletionHandler([])
+            return
+        }
         let shouldPresent = ghostty.shouldPresentNotification(notification: willPresent)
         let options: UNNotificationPresentationOptions = shouldPresent ? [.banner, .sound] : []
         withCompletionHandler(options)

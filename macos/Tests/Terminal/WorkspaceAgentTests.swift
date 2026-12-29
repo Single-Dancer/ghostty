@@ -267,7 +267,7 @@ struct WorkspaceAgentTests {
             #expect(!command.contains("initial_input"))
             #expect(command.contains("PermissionRequest"))
             #expect(command.contains("PostToolBatch") == (agent == .claude))
-            #expect(command.contains("PreToolUse") == (agent == .codex))
+            #expect(command.contains("PreToolUse"))
             #expect(command.contains("PreModelRequest") == (agent == .codex))
             #expect(command.contains("UserPromptSubmit"))
             #expect(command.contains("Stop"))

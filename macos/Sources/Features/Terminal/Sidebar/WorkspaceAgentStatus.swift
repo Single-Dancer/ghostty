@@ -28,11 +28,11 @@ struct WorkspaceAgentStatus: Equatable {
     private(set) var unread = false
     private(set) var receivedStop = false
     private(set) var turnID: String?
-    private var previousTurnID: String?
+    private var previousTurnIDs = Set<String>()
     private var authoritativeExit = false
-    private var approvals = Approvals()
-    private var elicitations = Set<String?>()
-    private var hasDialog = false
+    private var exitedWhileRunning = false
+    private var signals = WorkspacePendingSignals()
+    private var failure: WorkspacePendingRequest?
 
     init(resuming id: UUID? = nil) {
         sessionID = id
@@ -40,10 +40,18 @@ struct WorkspaceAgentStatus: Equatable {
     }
 
     var phase: Phase {
-        if approvals.pending { return .approval }
-        if hasDialog || !elicitations.isEmpty { return .reply }
+        if signals.awaitingApproval { return .approval }
+        if signals.awaitingReply { return .reply }
         return work
     }
+
+    var pendingRequests: [WorkspacePendingRequest] {
+        if let failure { return [failure] }
+        return signals.requests
+    }
+
+    var isRunning: Bool { phase == .running }
+    var completedNormally: Bool { receivedStop && [.idle, .unknown, .exited].contains(phase) }
 
     var hasTaskResult: Bool {
         phase.finished || phase == .turnFailed || (receivedStop && [.idle, .unknown].contains(phase))
@@ -58,12 +66,25 @@ struct WorkspaceAgentStatus: Equatable {
     func acceptsTurn(_ event: WorkspaceAgentEvent) -> Bool {
         guard let id = event.turnID else { return true }
         if event.kind == .started && event.source != .compact { return true }
-        guard id != previousTurnID else { return false }
+        guard !previousTurnIDs.contains(id) else { return false }
         if event.kind == .submitted { return id != turnID }
         return turnID == nil || turnID == id
     }
 
-    mutating func apply(_ event: WorkspaceAgentEvent, focused: Bool = false) {
+    func acceptsLateFailure(_ event: WorkspaceAgentEvent) -> Bool {
+        event.kind == .turnFailed && (work == .running || (work.finished && exitedWhileRunning)) &&
+            event.sessionID != nil && event.sessionID == sessionID && event.turnID != nil && event.turnID == turnID
+    }
+
+    mutating func apply(
+        _ event: WorkspaceAgentEvent, focused: Bool = false, date: Date = Date(), isSnoozed: (UUID) -> Bool = { _ in false }
+    ) {
+        if work.finished && acceptsLateFailure(event) {
+            if work != .failed { failure = .init(kind: .failure, date: date) }
+            work = .failed
+            authoritativeExit = true
+            return
+        }
         guard !work.finished, acceptsTurn(event) else { return }
         // An interactive resume reuses the PTY. The first ID may arrive in
         // the middle of a turn and must not discard its pending work.
@@ -89,41 +110,29 @@ struct WorkspaceAgentStatus: Equatable {
             // Both CLIs can re-run SessionStart in the middle of a turn.
             guard event.source != .compact else { return }
             receivedStop = false
-            previousTurnID = turnID
+            if let turnID { previousTurnIDs.insert(turnID) }
             turnID = nil
             reset(.idle)
         case .submitted:
             receivedStop = false
-            previousTurnID = turnID
+            if let turnID { previousTurnIDs.insert(turnID) }
             turnID = event.turnID
             reset(.running)
         case .startedTool:
             work = .running
-            approvals.start(event)
-        case .approval:
+            signals.start(event)
+        case .approval, .reply:
             work = .running
-            approvals.request(event)
-        case .reply:
-            work = .running
-            if event.source == .elicitation {
-                elicitations.insert(event.request)
-            } else {
-                hasDialog = true
-            }
+            signals.request(event, at: date, isSnoozed: isSnoozed)
         case .answered:
-            elicitations.remove(event.request)
-            hasDialog = false
+            signals.answer(event.request)
         case .completedTool:
-            approvals.complete(event)
+            signals.complete(event)
         case .modelRequest:
-            // Codex also continues after a denied tool, without PostToolUse.
             work = .running
-            approvals = Approvals()
+            signals.finishTools(includingElicitations: false)
         case .completedBatch:
-            approvals = Approvals()
-            // Claude doesn't emit ElicitationResult for an answer supplied
-            // by a hook. All tools in this batch have now resolved.
-            elicitations.removeAll()
+            signals.finishTools(includingElicitations: true)
         case .interrupted:
             reset(.idle)
         case .stopped:
@@ -133,6 +142,7 @@ struct WorkspaceAgentStatus: Equatable {
             unread = !focused
         case .turnFailed:
             reset(.turnFailed)
+            failure = .init(kind: .failure, date: date)
         case .ended:
             reset(.unknown)
         }
@@ -140,77 +150,31 @@ struct WorkspaceAgentStatus: Equatable {
 
     private mutating func reset(_ phase: Phase) {
         work = phase
-        approvals = Approvals()
-        elicitations.removeAll()
-        hasDialog = false
+        signals = WorkspacePendingSignals()
+        if phase != .failed { failure = nil }
+    }
+
+    mutating func ignoreFailure(_ id: UUID) {
+        // Dismiss this alert without changing the task's acceptance state.
+        if failure?.id == id { failure = nil }
     }
 
     mutating func markRead() {
         unread = false
     }
 
-    mutating func exit(failed: Bool, authoritative: Bool = false) {
+    mutating func exit(failed: Bool, authoritative: Bool = false, date: Date = Date()) {
         // login(1) can exit successfully after the CLI failed. Only the
         // first direct CLI result may supersede the native exit status.
         guard !work.finished || (authoritative && !authoritativeExit) else { return }
         // A successful wrapper exit cannot turn a failed task into a result to approve.
+        if !work.finished { exitedWhileRunning = work == .running }
         let failedTurn = work == .turnFailed
+        if failed && !failedTurn && work != .failed {
+            failure = .init(kind: .failure, date: date)
+        }
         authoritativeExit = authoritative || failedTurn
         reset(failed || failedTurn ? .failed : .exited)
         unread = false
-    }
-}
-
-private struct Approvals: Equatable {
-    // Claude omits tool_use_id for a permission prompt. Its batch boundary
-    // is reliable even when the notification is the only signal we get.
-    private var requests = Set<String?>()
-    private var hasNotice = false
-    private var active = [String: Set<String>]()
-    private var candidates = [String: Set<String>]()
-    private var anonymous = [String: Int]()
-    private var completed = Set<String>()
-
-    var pending: Bool {
-        hasNotice || !requests.isEmpty || !candidates.isEmpty || !anonymous.isEmpty
-    }
-
-    mutating func start(_ event: WorkspaceAgentEvent) {
-        guard let id = event.request, let tool = event.toolName, !completed.contains(id) else { return }
-        active[tool, default: []].insert(id)
-    }
-
-    mutating func request(_ event: WorkspaceAgentEvent) {
-        // A delayed notification can duplicate an ordinary request. Retain
-        // it only until we have a more precise signal, in either order.
-        if event.source == .notification {
-            if !pending { hasNotice = true }
-            return
-        }
-        hasNotice = false
-        if let id = event.request {
-            if !completed.contains(id) { requests.insert(id) }
-        } else if let tool = event.toolName {
-            // Codex provides the call ID only before and after execution.
-            // If parallel calls share a name, wait for every plausible ID.
-            anonymous[tool, default: 0] += 1
-            if let ids = active[tool], !ids.isEmpty {
-                candidates[tool, default: []].formUnion(ids)
-            }
-        } else {
-            requests.insert(nil)
-        }
-    }
-
-    mutating func complete(_ event: WorkspaceAgentEvent) {
-        guard let id = event.request, completed.insert(id).inserted else { return }
-        let identified = requests.remove(id) != nil
-        guard let tool = event.toolName else { return }
-        let sawStart = active[tool]?.remove(id) != nil
-        let candidate = candidates[tool]?.remove(id) != nil
-        if candidates[tool]?.isEmpty == true { candidates[tool] = nil }
-        if candidate || !sawStart, !identified, let count = anonymous[tool] {
-            anonymous[tool] = count == 1 ? nil : count - 1
-        }
     }
 }

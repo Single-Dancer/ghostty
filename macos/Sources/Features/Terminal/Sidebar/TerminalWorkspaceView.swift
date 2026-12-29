@@ -74,6 +74,9 @@ struct TerminalWorkspaceView: View {
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
             }
+            // Keep a global count separate from this window's Agent overview.
+            // Incoming requests must not displace a project under the pointer.
+            WorkspacePendingLink(model: model)
             Button { model.chooseDirectory() } label: {
                 Label("Add Project", systemImage: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))

@@ -17,7 +17,7 @@ struct WorkspaceAgentEvent: Equatable, Codable {
 
     enum Source: String, Codable {
         case startup, resume, clear, compact, fork
-        case notification, elicitation
+        case notification, elicitation, tool
     }
 
     let kind: Kind
@@ -102,8 +102,9 @@ struct WorkspaceAgentEvent: Equatable, Codable {
             )
             result.turnID = input.turnId ?? input.promptId
             result.source = source
-            // Only Codex needs tool names to correlate anonymous approvals.
-            if input.turnId != nil, [.startedTool, .completedTool, .approval].contains(kind) {
+            // Both CLIs omit the call ID from permission prompts. Carry the
+            // tool name only for correlation inside the current turn.
+            if result.turnID != nil, [.startedTool, .completedTool, .approval].contains(kind) || source == .tool {
                 result.toolName = input.toolName
             }
             return result.isValid ? result : nil
@@ -113,7 +114,12 @@ struct WorkspaceAgentEvent: Equatable, Codable {
         case "SessionStart": return event(.started, source: input.source.flatMap(Source.init(rawValue:)))
         case "UserPromptSubmit": return event(.submitted)
         case "PreModelRequest" where input.turnId != nil: return event(.modelRequest)
-        case "PreToolUse" where input.turnId != nil: return event(.startedTool, request: input.toolUseId)
+        case "PreToolUse" where input.turnId != nil && input.toolName == "request_user_input":
+            return event(.reply, request: input.toolUseId, source: .tool)
+        case "PreToolUse" where input.turnId != nil || input.promptId != nil:
+            return event(.startedTool, request: input.toolUseId)
+        case "PermissionRequest" where input.toolName == "AskUserQuestion":
+            return event(.reply, request: input.toolUseId, source: .tool)
         case "PermissionRequest": return event(.approval, request: input.toolUseId)
         case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
             return event(.completedTool, request: input.toolUseId)

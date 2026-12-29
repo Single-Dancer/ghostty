@@ -61,6 +61,8 @@ enum WorkspaceAgentHook {
 /// Lives with the actual PTY, including while it is held by the undo stack.
 @MainActor
 final class WorkspaceAgentSession: ObservableObject {
+    let instanceID = UUID()
+    let pendingPresentation = WorkspacePendingPresentation()
     let tool: WorkspaceAgent
     let launchProjectID: UUID?
     fileprivate(set) var launchGroupID: UUID?
@@ -228,13 +230,21 @@ final class WorkspaceAgentSession: ObservableObject {
         case .event(let event):
             guard accepts(event, finished: finished) else { return false }
             track(event)
-            if !finished { update(event) { $0.apply(event, focused: surface.workspaceReplyVisible) } }
+            if !finished || status.acceptsLateFailure(event) {
+                let now = Date()
+                update(event) { status in
+                    status.apply(event, focused: surface.workspaceReplyVisible, date: now) { id in
+                        pendingPresentation.contains(id, snoozed: true, now: now)
+                    }
+                }
+            }
         }
         return true
     }
 
     private func accepts(_ event: WorkspaceAgentEvent, finished: Bool) -> Bool {
         if finished {
+            if status.acceptsLateFailure(event) { return true }
             // Only persist a delayed final record from the known turn. An
             // already terminated session must never be marked active again.
             guard history.hasTurn, event.hasHistory, event.sessionID == sessionID,
@@ -271,6 +281,10 @@ final class WorkspaceAgentSession: ObservableObject {
         update { $0.markRead() }
     }
 
+    func ignoreFailure(_ id: UUID) {
+        update { $0.ignoreFailure(id) }
+    }
+
     func markNotificationsRead(_ id: UUID? = nil) {
         guard activity.recent.contains(where: { $0.unread && (id == nil || $0.id == id) }) else { return }
         objectWillChange.send()
@@ -295,9 +309,13 @@ final class WorkspaceAgentSession: ObservableObject {
         let changedTurn = changedTask || status.phase != next.phase ||
             status.turnID != next.turnID || status.receivedStop != next.receivedStop
         let changedBadge = changedTurn || status.unread != next.unread
+        let changedRequests = changedTurn || status.pendingRequests != next.pendingRequests
         if changedTurn { reviewRevision += 1 }
         activity.update(from: status, to: next)
         status = next
+        if changedRequests {
+            NotificationCenter.default.post(name: .workspacePendingSignalsDidChange, object: self)
+        }
         if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
         if changedBadge { notifySidebar() }
         if changedTurn { saveTask() }

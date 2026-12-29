@@ -129,6 +129,7 @@ extension TerminalSidebarModel {
     }
 
     func workspaceTreeDidChange() {
+        if mode == .workspace { WorkspacePendingCenter.shared.scheduleRefresh() }
         guard let window = current.window else { return }
         let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
         guard let sidebar = selected.terminalController?.sidebar,
