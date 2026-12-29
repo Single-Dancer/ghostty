@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Run the project's Debug build/test recipe with per-run Xcode output."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+if len(sys.argv) < 2 or sys.argv[1] not in ("build", "test"):
+    sys.exit("Usage: macos-build build | macos-build test [SuiteName ...]")
+action, *suites = sys.argv[1:]
+if (action == "build" and suites) or any(not re.fullmatch(r"\w+", s) for s in suites):
+    sys.exit("Pass bare GhosttyTests suite names only after test")
+root = Path.cwd()
+run = Path(os.environ["RUN"]).resolve(strict=True)
+work, proof = run / "work", run / "evidence"
+if not (proof.is_dir() and (work / ".owner").read_text() == str(run)):
+    sys.exit("Initialize a fresh RUN as described in SKILL.md")
+dev = Path(os.environ["DEVELOPER_DIR"])
+if not (dev / "usr/bin/xcodebuild").is_file():
+    sys.exit("DEVELOPER_DIR must point at a full Xcode installation")
+if not (root / "macos/GhosttyKit.xcframework/Info.plist").is_file():
+    sys.exit("Build GhosttyKit first with zig build -Demit-macos-app=false")
+# build.nu resolves paths relative to itself and runs env -i. Adapt only a
+# temporary copy until it supports custom build destinations and test filters.
+recipe = (root / "macos/build.nu").read_text()
+args = [
+    "-derivedDataPath", str(work / "DerivedData"),
+    "-destination", "platform=macOS,arch=" + os.uname().machine,
+    "-disableAutomaticPackageResolution", "-skipPackageUpdates",
+]
+with tempfile.TemporaryDirectory(dir=work, prefix="nu-") as staging:
+    wrapper = Path(staging) / "build.nu"
+    logdir = Path(tempfile.mkdtemp(dir=proof, prefix=action + "-"))
+    if action == "test":
+        args += ["-resultBundlePath", str(logdir / "tests.xcresult")]
+        args += ["-only-testing:GhosttyTests/" + s for s in suites]
+    for old, new in (
+        ('$env.FILE_PWD | path join "Ghostty.xcodeproj"', '$env.VERIFY_PROJECT'),
+        ('$env.FILE_PWD | path join "build"', '$env.VERIFY_PRODUCTS'),
+        ('    (^env -i\n', '    (^env -i\n        $"DEVELOPER_DIR=($env.DEVELOPER_DIR)"\n'),
+        ('        ...$skip_testing', '        ...($env.VERIFY_ARGS | from json)\n        ...$skip_testing'),
+    ):
+        if recipe.count(old) != 1:
+            sys.exit("macos/build.nu changed; review the temporary adapter before use")
+        recipe = recipe.replace(old, new)
+    wrapper.write_text(recipe)
+    env = dict(os.environ, VERIFY_PROJECT=str(root / "macos/Ghostty.xcodeproj"),
+               VERIFY_PRODUCTS=str(work / "build"), VERIFY_ARGS=json.dumps(args))
+    print(f"{action} evidence: {logdir}", flush=True)
+    (logdir / "arguments.json").write_text(json.dumps([action, *args], indent=2) + "\n")
+    with (logdir / "xcode.log").open("wb") as log:
+        result = subprocess.run(["nu", "-n", str(wrapper), "--action", action],
+                                env=env, stdout=log, stderr=subprocess.STDOUT)
+    (logdir / "xcode.exit").write_text(str(result.returncode) + "\n")
+    logfile = logdir / "xcode.log"
+    subprocess.run(["tail", "-n", "5", str(logfile)])
+    if result.returncode:
+        sys.exit(result.returncode)
+    if action == "build" and not (work / "build/Debug/Ghostty.app/Contents/Info.plist").is_file():
+        sys.exit("Missing Debug product. Inspect xcode.log")
+    if action == "test":
+        raw = subprocess.check_output([
+            "xcrun", "xcresulttool", "get", "test-results", "summary",
+            "--path", str(logdir / "tests.xcresult"),
+        ])
+        (logdir / "summary.json").write_bytes(raw)
+        summary = json.loads(raw)
+        print(f"{summary['passedTests']}/{summary['totalTestCount']} passed, "
+              f"{summary['skippedTests']} skipped")
+        if summary["result"] != "Passed" or not summary["passedTests"]:
+            sys.exit("No passing test run. Inspect tests.xcresult")
+        log = logfile.read_text(errors="replace")
+        for suite in suites:
+            if not re.search(r"Test case '" + re.escape(suite) + r"/.*' passed", log):
+                sys.exit(f"No passing case confirmed for {suite}. Check xcode.log and tests.xcresult")
+    (logdir / "verified.txt").write_text(f"{action} passed\n")

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Check the isolated macOS app and exercise its real public CLI in fresh PTYs."""
+import os
+from pathlib import Path
+import plistlib
+import re
+import select
+import shlex
+import subprocess
+import sys
+import tempfile
+import tty
+
+if sys.argv[1:] not in (["doctor"], ["validate"]):
+    sys.exit("Usage: cli-smoke doctor | cli-smoke validate")
+run = Path(os.environ["RUN"])
+work, proof = run / "work", run / "evidence"
+if (work / ".owner").read_text() != str(run):
+    sys.exit("Use the RUN created by session start")
+app = work / "build/Debug/Ghostty.app"
+info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+binary = app / "Contents/MacOS" / info["CFBundleExecutable"]
+if info["CFBundleIdentifier"] != "com.mitchellh.ghostty.debug" or not os.access(binary, os.X_OK):
+    sys.exit("Expected a runnable Ghostty Debug bundle")
+subprocess.run(["codesign", "--verify", "--strict", str(app)], check=True)
+
+
+def launch(*args):
+    # These two actions emit less than a page. Preserve tty semantics on stdout
+    # while keeping Debug diagnostics off the user-visible response.
+    with tempfile.TemporaryDirectory(dir=work) as home:
+        env = dict(HOME=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, TMPDIR=home,
+                   LLVM_PROFILE_FILE=home + "/%p.profraw", LANG="en_US.UTF-8",
+                   PATH="/usr/bin:/bin", TERM="xterm-256color")
+        master, slave = os.openpty()
+        try:
+            tty.setraw(slave)
+            result = subprocess.run([str(binary), *args], env=env, cwd=home,
+                                    stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+                                    timeout=15, start_new_session=True)
+            output = bytearray()
+            while select.select([master], [], [], 0.05)[0]:
+                chunk = os.read(master, 4096)
+                if not chunk:
+                    break
+                output.extend(chunk)
+            return result, output
+        finally:
+            os.close(slave)
+            os.close(master)
+
+
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+version = re.search(r'\.version\s*=\s*"([^"]+)"', Path("build.zig.zon").read_text())[1]
+result, stdout = launch("+version")
+report = stdout.decode(errors="replace")
+print(f"{binary} +version (exit {result.returncode})\n{report}", flush=True)
+revision = re.search(r"Ghostty [^\s+]+\+([a-f0-9]{7,40})", report)
+if (result.returncode or f"Ghostty {version}" not in report
+        or not re.search(r"build mode\s+:\s*\.debug\b", report)
+        or (revision and not head.startswith(revision[1]))):
+    sys.stderr.buffer.write(result.stderr)
+    sys.exit("Unexpected build. Rebuild GhosttyKit and the Debug app from this checkout")
+if sys.argv[1] == "doctor":
+    sys.exit(0)
+
+logdir = Path(tempfile.mkdtemp(dir=proof, prefix="validate-"))
+print(f"Evidence: {logdir}", flush=True)
+with tempfile.TemporaryDirectory(dir=work) as directory:
+    config = Path(directory) / "test.ghostty"
+    for step, value, expected in [("valid", "14", 0), ("invalid", "not-a-number", 1), ("fixed", "16", 0)]:
+        original = f"font-size = {value}\n".encode()
+        config.write_bytes(original)
+        dest = logdir / step
+        dest.mkdir()
+        (dest / "input.ghostty").write_bytes(original)
+        args = ["+validate-config", "--config-file=" + str(config)]
+        (dest / "command.txt").write_text(shlex.join([str(binary), *args]) + "\n")
+        result, stdout = launch(*args)
+        (dest / "stdout").write_bytes(stdout)
+        (dest / "stderr").write_bytes(result.stderr)
+        (dest / "exit.txt").write_text(f"{result.returncode}\n")
+        after = config.read_bytes()
+        (dest / "after.ghostty").write_bytes(after)
+        print(f"{step} exit={result.returncode} unchanged={original == after} {stdout.decode().strip()}")
+        diagnostic = f'{config}:1:font-size: invalid value "{value}"'.encode()
+        correct = diagnostic in stdout if expected else not stdout.strip()
+        if result.returncode != expected or not correct or original != after:
+            sys.exit(f"Unexpected result. Inspect {dest}")

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Allocate a private Ghostty verification run, record checks, or remove its work."""
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+base = Path("/tmp").resolve()
+usage = "Usage: session start | session record LABEL COMMAND [ARG ...] | session cleanup"
+if sys.argv[1:] == ["start"]:
+    if not Path("build.zig.zon").is_file() or not Path("macos/build.nu").is_file():
+        sys.exit("Run from the Ghostty checkout root")
+    run = Path(tempfile.mkdtemp(dir=base, prefix="ghostty-verify."))
+    (run / "work").mkdir()
+    (run / "evidence").mkdir()
+    (run / "work/.owner").write_text(str(run))
+    print(run)
+    sys.exit(0)
+
+if "RUN" not in os.environ:
+    sys.exit(usage)
+run = Path(os.environ["RUN"])
+work, proof = run / "work", run / "evidence"
+if (run.parent != base or not re.fullmatch(r"ghostty-verify\.[a-zA-Z0-9_]{8}", run.name)
+        or run.is_symlink() or run.stat().st_uid != os.getuid()
+        or work.is_symlink() or proof.is_symlink() or not proof.is_dir()
+        or not (work / ".owner").is_file() or (work / ".owner").read_text() != str(run)):
+    sys.exit("Refusing an unknown or already cleaned session")
+
+if sys.argv[1:] == ["cleanup"]:
+    # Xcode and a GUI shell can outlive the invoking terminal. Never signal them here.
+    status = subprocess.run(["lsof", "-nP", "-Fp", "+D", str(work)], capture_output=True)
+    if status.returncode != 1 or status.stdout or status.stderr:
+        sys.stderr.buffer.write(status.stderr)
+        sys.exit("Check open files with lsof +D \"$RUN/work\" and close only this run's processes")
+    shutil.rmtree(work)
+    print(f"Retained {proof}")
+elif len(sys.argv) >= 4 and sys.argv[1] == "record":
+    label, *command = sys.argv[2:]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", label):
+        sys.exit(usage)
+    logdir = Path(tempfile.mkdtemp(dir=proof, prefix=label + "-"))
+    print(logdir, flush=True)
+    (logdir / "command.txt").write_text(shlex.join(command) + "\n")
+    with (logdir / "output.log").open("wb") as log:
+        try:
+            code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode
+        except OSError as error:
+            log.write((str(error) + "\n").encode())
+            code = 127
+    (logdir / "exit.txt").write_text(f"{code}\n")
+    subprocess.run(["tail", "-n", "6", str(logdir / "output.log")])
+    sys.exit(code)
+else:
+    sys.exit(usage)
