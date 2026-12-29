@@ -113,9 +113,9 @@ struct TerminalDisplayOptionsTests {
         window.contentView = controls
         window.orderFront(nil)
         controls.layoutSubtreeIfNeeded()
-        for visible in [false, true] {
+        func clickButton(at offset: CGFloat) throws {
             let leading = controls.bounds.midX - TerminalDisplayOptions.accessoryWidth / 2
-            let point = NSPoint(x: leading + 15, y: controls.bounds.midY)
+            let point = NSPoint(x: leading + offset, y: controls.bounds.midY)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -123,6 +123,10 @@ struct TerminalDisplayOptionsTests {
                 ))
                 window.sendEvent(event)
             }
+        }
+
+        for visible in [false, true] {
+            try clickButton(at: 15)
             await Task.yield()
             #expect(sidebar.isVisible == visible)
         }
@@ -150,6 +154,81 @@ struct TerminalDisplayOptionsTests {
             #expect(window.consumeShortcutKeyContinuation(try key(.keyUp)))
             #expect(sidebar.mode == mode)
         }
+
+        let optionsCenter: CGFloat = 49
+        if #available(macOS 26.0, *) {
+            // AppKit leaves another five points outside the accessory.
+            let trailingInset = host.fittingSize.width - (optionsCenter + 15)
+            #expect((16...20).contains(trailingInset))
+        }
+        try clickButton(at: optionsCenter)
+        #expect(sidebar.showsDisplayOptions)
+        #expect(sidebar.isVisible)
+        sidebar.showsDisplayOptions = false
+    }
+
+    private func pickers(in view: NSView) -> [NSSegmentedControl] {
+        if let picker = view as? NSSegmentedControl { return [picker] }
+        return view.subviews.flatMap { pickers(in: $0) }
+    }
+
+    @available(macOS 26.0, *)
+    @Test func displayOptionsPopoverClearsItsButtonWhenFlipped() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = try #require(NSScreen.screens.first).visibleFrame
+
+        func check(rightInset: CGFloat, nearBottom: Bool) async throws {
+            let (controller, window) = try makeWindow()
+            let sidebar = controller.sidebar
+            defer {
+                sidebar.showsDisplayOptions = false
+                window.close()
+            }
+            sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+            let controls = try #require(window.displayOptionsView)
+            // AppKit can constrain the initial frame when ordering a window on screen.
+            window.orderFront(nil)
+            await waitForDeferredSelection()
+            let top = nearBottom ? screen.minY + 100 : screen.maxY - 20
+            window.setFrameTopLeftPoint(NSPoint(x: screen.maxX - rightInset - window.frame.width, y: top))
+            try #require(abs(window.frame.maxY - top) <= 1)
+            controls.layoutSubtreeIfNeeded()
+            let center = controls.convert(NSPoint(x: 49, y: controls.bounds.midY), to: nil)
+            let button = window.convertPoint(toScreen: center)
+
+            // SwiftUI's popover isn't necessarily a child of its presenting window.
+            let existing = Set(NSApp.windows.filter(\.isVisible))
+            var panel: NSWindow?
+            sidebar.showsDisplayOptions = true
+            for _ in 0..<100 where panel == nil {
+                try await Task.sleep(for: .milliseconds(20))
+                panel = NSApp.windows.first { candidate in
+                    guard candidate.isVisible, !existing.contains(candidate),
+                          candidate.frame.insetBy(dx: 0, dy: -25).contains(button),
+                          let view = candidate.contentView else { return false }
+                    return pickers(in: view).contains {
+                        $0.segmentCount == 2 && $0.label(forSegment: 0) == localized("Compact") &&
+                            $0.label(forSegment: 1) == localized("Standard")
+                    }
+                }
+            }
+            let popover = try #require(panel)
+            let frameView = try #require(popover.contentView?.superview)
+            #expect(frameView.hitTest(popover.convertPoint(fromScreen: button)) == nil)
+            // AppKit rounds the 25-point button's half-point edges to the screen grid.
+            if nearBottom {
+                #expect(popover.frame.minY >= button.y + 12.5 - 1)
+            } else {
+                #expect(popover.frame.maxY <= button.y - 12.5 + 1)
+            }
+            if rightInset > 0 { #expect(abs(popover.frame.midX - button.x) <= 1) }
+        }
+
+        try await check(rightInset: 180, nearBottom: false)
+        try await check(rightInset: 0, nearBottom: false)
+        try await check(rightInset: 0, nearBottom: true)
     }
 
     private struct DisplayOptionsPanel: View {
@@ -189,11 +268,6 @@ struct TerminalDisplayOptionsTests {
         let panel = DisplayOptionsPanel(sidebar: sidebar, store: store) { titleFrames = $0 }
         let host = NSHostingController(rootView: panel.environment(\.locale, language.locale))
         let bundle = language.bundle
-
-        func pickers(in view: NSView) -> [NSSegmentedControl] {
-            if let picker = view as? NSSegmentedControl { return [picker] }
-            return view.subviews.flatMap { pickers(in: $0) }
-        }
 
         func frame(of picker: NSSegmentedControl) -> NSRect {
             picker.convert(picker.bounds, to: host.view)

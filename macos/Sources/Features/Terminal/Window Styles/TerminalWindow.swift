@@ -69,7 +69,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     private let resetZoomAccessory = NSTitlebarAccessoryViewController()
 
     /// Update notification UI in titlebar
-    private let updateAccessory = NSTitlebarAccessoryViewController()
+    let updateAccessory = NSTitlebarAccessoryViewController()
 
     /// Visual indicator that mirrors the selected tab color.
     private lazy var tabColorIndicator: NSHostingView<TabColorIndicatorView> = {
@@ -895,7 +895,7 @@ extension TerminalWindow {
 
         var body: some View {
             // We use the same top/trailing padding so that it hugs the same.
-            UpdatePill(model: model)
+            UpdatePill(model: model, allowsCompactLabel: true)
                 .padding(.top, viewModel.accessoryTopPadding)
                 .padding(.trailing, viewModel.accessoryTopPadding)
         }

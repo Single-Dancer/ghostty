@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Ghostty
 
@@ -73,6 +74,81 @@ struct WorkspaceGlassToolbarTests {
         #expect(window.titlebarAccessoryViewControllers == original)
         #expect(window.titleVisibility == visibility)
         #expect(window.titlebarAppearsTransparent == transparent)
+    }
+
+    @Test(arguments: [CGFloat(315), 320, 350, 352])
+    func narrowWindowKeepsSearchClearOfToolbarActions(width: CGFloat) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = makeWindow()
+        defer { window.close() }
+        window.setContentSize(NSSize(width: width, height: 480))
+        // Programmatic windows skip the accessories installed by awakeFromNib.
+        let viewModel = TerminalWindow.ViewModel()
+        let zoom = NSHostingView(rootView: TerminalWindow.ResetZoomAccessoryView(viewModel: viewModel, action: {}))
+        let updates = UpdateViewModel()
+        let update = NonDraggableHostingView(rootView: TerminalWindow.UpdateAccessoryView(
+            viewModel: viewModel, model: updates
+        ))
+        for (accessory, view) in [(NSTitlebarAccessoryViewController(), zoom as NSView), (window.updateAccessory, update)] {
+            accessory.layoutAttribute = .right
+            accessory.view = view
+            window.addTitlebarAccessoryViewController(accessory)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let groups = window.titlebarAccessoryViewControllers.filter { $0.view is NSStackView }
+        let leading = try #require(groups.first { $0.layoutAttribute == .left }?.view as? NSStackView)
+        let trailing = try #require(groups.first { $0.layoutAttribute == .right }?.view as? NSStackView)
+        let search = try #require(leading.arrangedSubviews.dropFirst().first)
+        let titlebar = try #require(window.titlebarContainer)
+        func checkSearch() throws -> CGFloat {
+            titlebar.superview?.layoutSubtreeIfNeeded()
+            let frame = search.convert(search.bounds, to: titlebar)
+            #expect(frame.width == search.fittingSize.width)
+            #expect(frame.maxX < trailing.convert(trailing.bounds, to: titlebar).minX)
+            let point = NSPoint(x: frame.maxX - 4, y: frame.midY)
+            let hit = try #require(titlebar.hitTest(titlebar.convert(point, to: titlebar.superview)))
+            #expect(hit === search || hit.isDescendant(of: search))
+            return frame.maxX
+        }
+
+        let normalEdge = try checkSearch()
+        let normalPadding = trailing.edgeInsets.right
+        viewModel.isSurfaceZoomed = true
+        let zoomedEdge = try checkSearch()
+        #expect(zoom.frame.width > 0)
+        #expect(zoomedEdge < normalEdge)
+        // More update padding exhausts the search spacer at 315pt. The gap
+        // beside the actions can still shrink without compressing a button.
+        viewModel.hasToolbar = true
+        #expect(try checkSearch() < zoomedEdge)
+        viewModel.hasToolbar = false
+        window.orderFront(nil)
+        updates.state = .checking(.init(cancel: {}))
+        _ = try checkSearch()
+        // SwiftUI measures the new label before AppKit applies the narrower hit area.
+        for _ in 0..<50 where update.frame.width > 30 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let compactWidth = update.frame.width
+        #expect((19...30).contains(compactWidth))
+        window.setContentSize(NSSize(width: 768, height: 480))
+        _ = try checkSearch()
+        #expect(update.frame.width > compactWidth)
+        window.setContentSize(NSSize(width: width, height: 480))
+        _ = try checkSearch()
+        #expect(update.frame.width == compactWidth)
+        updates.state = .idle
+        viewModel.isSurfaceZoomed = false
+        #expect(try checkSearch() == normalEdge)
+        #expect(trailing.edgeInsets.right == normalPadding)
+        #expect(zoom.frame.width == 0)
     }
 
     @Test func onlyToolbarButtonsBlockDragging() throws {

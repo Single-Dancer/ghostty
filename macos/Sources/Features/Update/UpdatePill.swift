@@ -5,6 +5,7 @@ struct UpdatePill: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
     /// The update view model that provides the current state and information
     @ObservedObject var model: UpdateViewModel
+    var allowsCompactLabel = false
 
     /// Whether the update popover is currently visible
     @State private var showPopover = false
@@ -50,17 +51,20 @@ struct UpdatePill: View {
                 showPopover.toggle()
             }
         }, label: {
-            HStack(spacing: 6) {
-                UpdateBadge(model: model)
-                    .frame(width: 14, height: 14)
-
-                Text(model.text)
-                    .font(Font(textFont))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(width: textWidth)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    badge
+                    Text(model.text)
+                        .font(Font(textFont))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(width: textWidth)
+                }
+                .padding(.horizontal, 8)
+                if allowsCompactLabel {
+                    badge.frame(minWidth: 14, idealWidth: 26, maxWidth: 26)
+                }
             }
-            .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
                 Capsule()
@@ -72,6 +76,10 @@ struct UpdatePill: View {
         .buttonStyle(.plain)
         .help(model.text)
         .accessibilityLabel(model.text)
+    }
+
+    private var badge: some View {
+        UpdateBadge(model: model).frame(width: 14, height: 14)
     }
 
     /// Calculated width for the text to prevent resizing during progress updates

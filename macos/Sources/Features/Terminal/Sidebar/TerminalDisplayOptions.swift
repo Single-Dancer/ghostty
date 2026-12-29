@@ -13,16 +13,22 @@ extension TerminalWindow {
 
 struct TerminalDisplayOptions: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
-    static let accessoryWidth: CGFloat = 74
+    private static let buttonSize = CGSize(width: 30, height: 25)
+    private static let buttonSpacing: CGFloat = 4
+    private static let buttonsWidth = 2 * buttonSize.width + buttonSpacing
+    static let accessoryWidth: CGFloat = {
+        if #available(macOS 26.0, *) { return buttonsWidth + 19 }
+        return buttonsWidth + 10
+    }()
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var store: TerminalThemeStore
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Self.buttonSpacing) {
             let action = model.isVisible ? localized("Hide Sidebar") : localized("Show Sidebar")
             Button { model.current.window?.terminalController?.toggleTerminalSidebar(nil) } label: {
                 Image(systemName: "sidebar.left")
-                    .frame(width: 30, height: 25)
+                    .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                     .contentShape(Rectangle())
             }
             .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
@@ -42,18 +48,34 @@ struct TerminalDisplayOptions: View {
     private var displayOptionsButton: some View {
         Button { model.showsDisplayOptions.toggle() } label: {
             Image(systemName: "slider.horizontal.3")
-                .frame(width: 30, height: 25)
+                .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                 .contentShape(Rectangle())
         }
         .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
         .help(localized("Display Options (\(currentOptions))"))
         .accessibilityLabel("Display Options")
         .accessibilityValue(currentOptions)
-        .popover(isPresented: isPresented, arrowEdge: .top) {
+        .popover(isPresented: isPresented, attachmentAnchor: popoverAnchor, arrowEdge: .top) {
             optionRows
                 .onExitCommand { isPresented.wrappedValue = false }
                 .interfaceLanguage()
         }
+    }
+
+    private var popoverAnchor: PopoverAttachmentAnchor {
+        guard #available(macOS 26.0, *),
+              let controls = model.current.window?.displayOptionsView,
+              let window = controls.window, let screen = window.screen else {
+            return .rect(.bounds)
+        }
+        // Other accessories, such as Reset Split Zoom, can move the buttons inward.
+        let trailing = controls.convert(NSPoint(x: Self.buttonsWidth, y: controls.bounds.midY), to: nil)
+        let clearance = screen.visibleFrame.maxX - window.convertPoint(toScreen: trailing).x
+        guard clearance < 32 else { return .rect(.bounds) }
+
+        // The leading half keeps the arrow clear of the pinned popover's corner.
+        // Retain both vertical edges so AppKit can flip above the entire button.
+        return .rect(.rect(CGRect(x: 0, y: 0, width: Self.buttonSize.width / 2, height: Self.buttonSize.height)))
     }
 
     var optionRows: some View {

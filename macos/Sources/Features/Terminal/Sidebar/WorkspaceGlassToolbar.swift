@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 extension TerminalWindow {
@@ -12,6 +13,7 @@ extension TerminalWindow {
             if workspaceControls == nil {
                 workspaceControls = WorkspaceGlassToolbar(model: model, window: self)
             }
+            workspaceControls?.observeGroupPositions()
             titleVisibility = .hidden
             standardWindowButton(.documentIconButton)?.isHidden = true
             titlebarAppearsTransparent = true
@@ -33,31 +35,88 @@ final class WorkspaceGlassToolbar {
     private let originalTransparency: Bool
     private let originalVisibility: NSWindow.TitleVisibility
     private let originalIconHidden: Bool
+    private var positionObservers: Set<AnyCancellable> = []
+    private lazy var availableWidth = leading.view.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
+    private var updateWidth: NSLayoutConstraint?
+    private var controlsWidth: CGFloat = 0
 
     @available(macOS 27.0, *)
-    init(model: TerminalSidebarModel, window: NSWindow) {
+    init(model: TerminalSidebarModel, window: TerminalWindow) {
         originalVisibility = window.titleVisibility
         originalTransparency = window.titlebarAppearsTransparent
         originalIconHidden = window.standardWindowButton(.documentIconButton)?.isHidden ?? false
 #if compiler(>=6.2)
         leading.layoutAttribute = .left
+        let inset = NSHostingView(rootView: WorkspaceSearchInset(model: model))
+        inset.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let search = NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage())
         leading.view = Self.group([
-            NSHostingView(rootView: WorkspaceSearchInset(model: model)),
-            NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage()),
+            inset, search,
             NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: false).interfaceLanguage()),
         ])
         trailing.layoutAttribute = .right
-        let actions = Self.group([
+        let actions = NonDraggableHostingView(rootView: WorkspaceToolbarActions(model: model).interfaceLanguage())
+        trailing.view = Self.group([
             NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: true).interfaceLanguage()),
-            NonDraggableHostingView(rootView: WorkspaceToolbarActions(model: model).interfaceLanguage()),
+            actions,
         ])
-        actions.edgeInsets.right = 12
-        trailing.view = actions
         for accessory in [leading, trailing] {
             window.addTitlebarAccessoryViewController(accessory)
             accessory.view.translatesAutoresizingMaskIntoConstraints = false
         }
+        controlsWidth = search.fittingSize.width + actions.fittingSize.width
+        availableWidth.priority = .defaultHigh
+        if let update = window.updateAccessory.viewIfLoaded {
+            updateWidth = update.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
+            updateWidth?.priority = .init(999)
+        }
 #endif
+    }
+
+    // AppKit moves the accessory containers when zoom or update controls change
+    // width, even without a window resize. Fullscreen can replace the containers.
+    fileprivate func observeGroupPositions() {
+        positionObservers.removeAll()
+        for container in [leading.view, trailing.view].compactMap(\.superview) {
+            container.postsFrameChangedNotifications = true
+            NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: container)
+                .sink { [weak self] _ in self?.updateAvailableWidth() }
+                .store(in: &positionObservers)
+        }
+        updateAvailableWidth()
+    }
+
+    private func updateAvailableWidth() {
+        guard let window = leading.view.window, trailing.view.window === window,
+              let group = trailing.view as? NSStackView else { return }
+        let frame = group.convert(group.bounds, to: leading.view)
+        let width = max(0, frame.minX - 2)
+        if availableWidth.constant != width || !availableWidth.isActive {
+            availableWidth.constant = width
+            availableWidth.isActive = true
+        }
+        // Once the search spacer is empty, borrow only the necessary space
+        // from the gap between the actions and the display controls.
+        let spare = frame.maxX - 2 - controlsWidth
+        let padding = min(12, max(0, spare))
+        if group.edgeInsets.right != padding { group.edgeInsets.right = padding }
+        // The hosting view also owns the hit area. Keep it button-sized
+        // when the full update label would push the controls into each other.
+        guard let updateWidth, let update = updateWidth.firstItem as? NSView else { return }
+        let available = max(0, update.frame.width + spare)
+        let limit = available < update.intrinsicContentSize.width ? min(30, available) : available
+        guard updateWidth.constant != limit || !updateWidth.isActive else { return }
+        updateWidth.constant = limit
+        updateWidth.isActive = true
+        // AppKit can finish the current accessory layout using the previous
+        // width when a new update label appears without a window resize.
+        if update.frame.width > limit {
+            DispatchQueue.main.async { [weak update] in
+                guard let update, update.frame.width > limit else { return }
+                update.invalidateIntrinsicContentSize()
+                update.superview?.needsLayout = true
+            }
+        }
     }
 
     // SwiftUI can return the hosting view for any point in its bounds. Keep
@@ -72,6 +131,8 @@ final class WorkspaceGlassToolbar {
     }
 
     func remove(from window: NSWindow) {
+        positionObservers.removeAll()
+        updateWidth?.isActive = false
         leading.removeFromParent()
         trailing.removeFromParent()
         window.titlebarAppearsTransparent = originalTransparency
@@ -92,7 +153,8 @@ private struct WorkspaceSearchInset: View {
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
-        Color.clear.frame(width: max(0, model.glassColumnWidth - 92 - 34), height: 32)
+        let inset = max(0, model.glassColumnWidth - 92 - 34)
+        Color.clear.frame(minWidth: 0, idealWidth: inset, maxWidth: inset).frame(height: 32)
     }
 }
 
