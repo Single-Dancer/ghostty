@@ -27,22 +27,27 @@ struct WorkspaceDisclosure<Header: View, Rows: View>: View {
     private struct Click: Equatable {
         let target: WorkspaceScrollTarget?
         let collapsed: Bool
+        let animation: Animation
     }
 
     var body: some View {
-        let animated = !reduceMotion && click == Click(target: target, collapsed: collapsed)
+        let animated = !reduceMotion && click?.target == target && click?.collapsed == collapsed
         Group {
             header {
-                // Twenty session rows already span about 840 pt. Repeated
-                // layout of longer lists can stall input.
-                click = !reduceMotion && rowCount() <= 20 ? Click(target: target, collapsed: !collapsed) : nil
+                if !reduceMotion, let animation = WorkspaceMotion.disclosureSpring(rowCount: rowCount()) {
+                    // Queued clicks can still be using the previous header.
+                    let previous = click?.collapsed ?? collapsed
+                    click = Click(target: target, collapsed: !previous, animation: animation)
+                } else {
+                    click = nil
+                }
                 toggle()
             }
             if hasRows {
                 WorkspaceDisclosureRows(fraction: collapsed ? 0 : 1, animated: animated, spacing: spacing, rows: rows)
             }
         }
-        .animation(animated ? .easeOut(duration: 0.17) : nil, value: click)
+        .animation(animated ? click?.animation : nil, value: click)
         .onChange(of: click != nil && !animated) { invalidated in
             // Returning to the previous split must not resume a cancelled reveal.
             if invalidated { click = nil }
@@ -68,15 +73,29 @@ private struct WorkspaceDisclosureRows<Rows: View>: View, Animatable {
     var body: some View {
         // Navigation must see the final height in the same layout pass as
         // scrollTo. A later scroll could override a subsequent user gesture.
-        let progress = animated ? animatableData : fraction
+        let progress = animated ? WorkspaceMotion.disclosureProgress(animatableData, target: fraction) : fraction
         if progress > 0 {
             RevealedHeight(fraction: progress) {
-                VStack(alignment: .leading, spacing: spacing, content: rows)
+                RowStack(spacing: spacing, rows: rows)
             }
             .clipped()
             .contentShape(Rectangle())
             .opacity(progress)
             .transition(.identity)
+        }
+    }
+
+    // Keep the row builder outside the per-frame body. A nested disclosure
+    // can still change its natural height while its parent is moving.
+    private struct RowStack: View {
+        let spacing: CGFloat
+        let rows: () -> Rows
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: spacing, content: rows)
+                // Nested groups animate their own clicks, independently of
+                // the parent's reveal.
+                .transaction { $0.animation = nil }
         }
     }
 

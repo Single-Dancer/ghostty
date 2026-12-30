@@ -151,8 +151,9 @@ struct TerminalWorkspaceView: View {
                     hasRows: true
                 ) {
                     let grouped = section.groupedEntries()
-                    let hasServices = WorkspaceServices.shared.rows.contains { $0.project?.id == project.id }
-                    let baseRowCount = (grouped[nil]?.count ?? 0) + (hasServices ? 1 : 0)
+                    let serviceCount = WorkspaceServices.shared.rows.lazy.filter { $0.project?.id == project.id }.count
+                    let serviceRows = serviceCount == 0 ? 0 : 1 + (model.servicePage.expanded.contains(project.id) ? serviceCount : 0)
+                    let baseRowCount = (grouped[nil]?.count ?? 0) + serviceRows
                     return (project.groups ?? []).reduce(baseRowCount) { count, group in
                         count + 1 + (group.isCollapsed ? 0 : (grouped[group.id]?.count ?? 0))
                     }
