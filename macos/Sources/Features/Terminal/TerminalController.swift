@@ -58,6 +58,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Setup our initial derived config based on the current app config
         self.derivedConfig = DerivedConfig(ghostty.config)
 
+        // Setting the initial surface tree in super.init can load the window
+        // and mount the sidebar before this initializer returns.
+        if let parentController = parent?.windowController as? TerminalController {
+            sidebar.inheritLayout(from: parentController.sidebar)
+        }
         super.init(ghostty, baseConfig: base, surfaceTree: tree)
 
         // Setup our notifications for behaviors
@@ -431,9 +436,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         // Create a new window and add it to the parent
-        let controller = TerminalController.init(ghostty, withBaseConfig: config)
+        let controller = TerminalController.init(ghostty, withBaseConfig: config, parent: parent)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
-        controller.sidebar.inheritLayout(from: parentController.sidebar)
         guard let window = controller.window else { return controller }
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors

@@ -21,7 +21,7 @@ struct WorkspaceLayoutTests {
         let ghostty = try #require(NSApp.delegate as? AppDelegate).ghostty
         let view = try makeSurface(in: ghostty)
         let controller = TerminalController(ghostty, withSurfaceTree: .init(view: view))
-        controller.sidebar.setMode(.workspace)
+        controller.sidebar.applyLayout(mode: .workspace, visible: true, lightTabPosition: nil)
         let window = try #require(controller.window as? TerminalWindow)
         window.tabbingIdentifier = UUID().uuidString
         controller.focusedSurface = view
@@ -120,6 +120,52 @@ struct WorkspaceLayoutTests {
         let position: TerminalTabPosition = sidebar.lightTabPosition == .top ? .left : .top
         sidebar.applyLayout(mode: .workspace, visible: true, lightTabPosition: position)
         return position
+    }
+
+    @Test func newProjectTabDoesNotReplayWorkspaceEntrance() throws {
+        let current = try makeTab()
+        defer { current.window?.close() }
+        let projectID = try #require(current.surfaceTree.first?.workspaceSession.projectID)
+        let parent = try #require(current.window)
+        parent.orderBack(nil)
+        let targetWidth: CGFloat = current.sidebar.layoutWidth == 260 ? 220 : 260
+        try #require(current.sidebar.resize(to: targetWidth))
+        try #require(current.terminalViewContainer).layoutSubtreeIfNeeded()
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // Placeholder without a child process.
+
+        // TerminalEntrance seeds its state when windowDidLoad mounts the sidebar.
+        // Check the incoming window before that first mount.
+        var observedWindow: TerminalWindow?
+        let observer = NotificationCenter.default.publisher(for: TerminalWindow.terminalDidAwake)
+            .first()
+            .sink { notification in
+                guard let window = notification.object as? TerminalWindow,
+                      let sidebar = window.terminalController?.sidebar else { return }
+                observedWindow = window
+                #expect(sidebar.mode == .workspace && sidebar.isPresented)
+                #expect(sidebar.preferredLayoutWidth == targetWidth)
+                #expect(!sidebar.animatesWorkspaceEntrance)
+            }
+        defer { observer.cancel() }
+
+        let child = try #require(TerminalController.newTab(
+            current.ghostty, from: parent, withBaseConfig: config, projectID: projectID
+        ))
+        defer { child.window?.close() }
+
+        let window = try #require(child.window)
+        let group = try #require(parent.tabGroup)
+        try #require(group.windows.contains(window))
+        #expect(group.selectedWindow === window)
+        #expect(observedWindow === window)
+        #expect(child.sidebar.isPresented)
+        #expect(child.sidebar.layoutWidth == current.sidebar.layoutWidth)
+        #expect(!child.sidebar.animatesWorkspaceEntrance)
+
+        child.toggleTerminalSidebar(nil)
+        child.toggleTerminalSidebar(nil)
+        #expect(child.sidebar.isPresented && child.sidebar.animatesWorkspaceEntrance)
     }
 
     @Test(arguments: [true, false])

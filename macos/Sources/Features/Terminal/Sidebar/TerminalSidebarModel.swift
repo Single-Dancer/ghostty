@@ -262,6 +262,10 @@ final class TerminalSidebarModel: ObservableObject {
         hasInheritedWidths = !source.preferredWidths.isEmpty
         if preferredWidths != source.preferredWidths { preferredWidths = source.preferredWidths }
         applyLayout(mode: source.mode, visible: source.isVisible, lightTabPosition: source.lightTabPosition)
+        // A new native tab mounts its own view for the sidebar already on screen.
+        if current.window == nil, mode == .workspace, isPresented {
+            animatesWorkspaceEntrance = false
+        }
     }
 
     /// Light mode derives the position from visibility, including for older saved windows.
