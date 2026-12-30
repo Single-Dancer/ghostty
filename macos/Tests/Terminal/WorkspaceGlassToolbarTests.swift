@@ -6,6 +6,12 @@ import Testing
 @MainActor
 @Suite(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
 struct WorkspaceGlassToolbarTests {
+    // Loading the app's nib during controller initialization would attach
+    // the sidebar to another window and apply the user's theme first.
+    private final class ProgrammaticController: TerminalController {
+        override var windowNibName: NSNib.Name? { nil }
+    }
+
     private func makeWindow() -> TerminalWindow {
         let window = TerminalWindow(
             contentRect: NSRect(x: 0, y: 0, width: 768, height: 480),
@@ -67,6 +73,61 @@ struct WorkspaceGlassToolbarTests {
         #expect(window.tab.attributedTitle == nil)
         #expect(window.titlebarAppearsTransparent == original)
         #expect(window.titlebarAccessoryViewControllers == accessories)
+    }
+
+    @Test(
+        .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate },
+        arguments: [false, true]
+    )
+    func inheritedHiddenWorkspaceUsesGlassBeforeFirstReveal(original: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let source = TerminalSidebarModel()
+        source.applyLayout(mode: .workspace, visible: false, lightTabPosition: .top)
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let controller = ProgrammaticController(app, withSurfaceTree: .init())
+        let sidebar = controller.sidebar
+        sidebar.inheritLayout(from: source)
+        let window = TransparentTitlebarTerminalWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 768, height: 480),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        controller.window = window
+        defer { controller.window?.close() }
+        try #require(sidebar.current.window == nil && window.terminalController === controller)
+        window.title = "Workspace"
+        window.titlebarAppearsTransparent = original
+        let visibility = window.titleVisibility
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+
+        func checkHiddenWorkspace(_ stage: Comment) {
+            #expect(sidebar.mode == .workspace && sidebar.theme == .liquidGlass, stage)
+            #expect(!sidebar.isPresented && !sidebar.showsGlassToolbar, stage)
+            #expect(window.titleVisibility == visibility, stage)
+            #expect(window.titlebarAppearsTransparent, stage)
+            if original {
+                #expect(window.tab.attributedTitle == nil, stage)
+            } else {
+                #expect(window.tab.attributedTitle?.string == window.title, stage)
+            }
+        }
+        checkHiddenWorkspace("Attaching a new tab in a collapsed workspace")
+        store.select(.classic)
+        #expect(window.titlebarAppearsTransparent == original)
+        #expect(window.tab.attributedTitle == nil)
+        store.select(.liquidGlass)
+        checkHiddenWorkspace("Switching back from Classic while collapsed")
+
+        // Merging a compact window with top tabs does not change visibility.
+        sidebar.setMode(.light)
+        #expect(window.titlebarAppearsTransparent == original)
+        #expect(window.tab.attributedTitle == nil)
+        sidebar.inheritLayout(from: source)
+        checkHiddenWorkspace("Inheriting a collapsed workspace from compact top tabs")
     }
 
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })

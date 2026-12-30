@@ -9,27 +9,31 @@ extension TerminalWindow {
         guard styleMask.contains(.titled) else { return false }
 #if compiler(>=6.2)
         guard #available(macOS 27.0, *) else { return false }
+        // Changing material makes AppKit detach and reattach the native tab
+        // strip. Use the same material even for tabs created while collapsed.
+        let needsTransparency = model.usesGlass || (
+            self is TransparentTitlebarTerminalWindow && model.mode == .workspace && model.theme == .liquidGlass
+        )
         let originalTransparency = titlebarTransparencyBeforeGlass
+        if needsTransparency, originalTransparency == nil {
+            titlebarTransparencyBeforeGlass = titlebarAppearsTransparent
+        }
         if model.usesGlass {
-            if originalTransparency == nil { titlebarTransparencyBeforeGlass = titlebarAppearsTransparent }
             if workspaceControls == nil {
                 workspaceControls = WorkspaceGlassToolbar(model: model, window: self)
             }
             workspaceControls?.observeGroupPositions()
             titleVisibility = .hidden
             standardWindowButton(.documentIconButton)?.isHidden = true
-            if !titlebarAppearsTransparent { titlebarAppearsTransparent = true }
-        } else {
-            workspaceControls?.remove(from: self)
+        } else if let controls = workspaceControls {
+            controls.remove(from: self)
             workspaceControls = nil
-            // Changing material makes AppKit detach and reattach the entire
-            // native tab strip. Keep it stable across workspace toggles.
-            let keepTransparent = self is TransparentTitlebarTerminalWindow &&
-                model.mode == .workspace && model.theme == .liquidGlass
-            if !keepTransparent, let original = titlebarTransparencyBeforeGlass {
-                titlebarTransparencyBeforeGlass = nil
-                if titlebarAppearsTransparent != original { titlebarAppearsTransparent = original }
-            }
+        }
+        if needsTransparency {
+            if !titlebarAppearsTransparent { titlebarAppearsTransparent = true }
+        } else if let originalTransparency {
+            titlebarTransparencyBeforeGlass = nil
+            if titlebarAppearsTransparent != originalTransparency { titlebarAppearsTransparent = originalTransparency }
         }
         if originalTransparency != titlebarTransparencyBeforeGlass { syncWorkspaceTabTitle() }
 #endif

@@ -278,8 +278,9 @@ final class TerminalSidebarModel: ObservableObject {
         collapsedHere = false
         self.mode = mode
         if mode == .workspace { WorkspaceServices.shared.attach(self) }
-        // A hidden workspace can switch to top tabs without a visibility change.
-        if mode == .light && !isPresented {
+        // Switching between top tabs and a collapsed workspace changes the
+        // titlebar material without changing sidebar visibility.
+        if !isPresented && theme == .liquidGlass {
             syncWorkspaceToolbar()
         } else if usesGlass {
             current.window?.syncWorkspaceTabTitle()
