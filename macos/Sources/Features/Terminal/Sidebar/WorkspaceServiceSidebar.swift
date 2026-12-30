@@ -56,9 +56,15 @@ struct WorkspaceServiceSidebar: View {
 
     var body: some View {
         let rows = services.rows.filter { $0.project?.id == project.id }
+        if !rows.isEmpty {
+            serviceGroup(rows)
+        }
+    }
+
+    private func serviceGroup(_ rows: [WorkspaceServiceRow]) -> some View {
         let expanded = page.expanded.contains(project.id)
         let count = rows.filter { $0.state.live }.count
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             Button {
                 if expanded { page.expanded.remove(project.id) } else { page.expanded.insert(project.id) }
             } label: {
@@ -73,10 +79,6 @@ struct WorkspaceServiceSidebar: View {
             .accessibilityIdentifier("WorkspaceServiceDisclosure")
             .accessibilityValue(expanded ? localized("Expanded") : localized("Collapsed"))
             if expanded {
-                if rows.isEmpty {
-                    Button("Add Service…") { model.toolRequest = .init(page: .serviceEditor(project, nil)) }
-                        .disabled(hidden || services.protected).frame(minHeight: 26)
-                }
                 ForEach(rows) { row in
                     HStack(spacing: 5) {
                         Button { model.openServices(row) } label: {

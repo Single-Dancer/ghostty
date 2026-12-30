@@ -96,6 +96,38 @@ struct TerminalSidebarTests {
 
     @MainActor
     @Test(arguments: [false, true])
+    func emptyServiceGroupLeavesNoSidebarGap(previouslyExpanded: Bool) {
+        let project = WorkspaceProject(id: UUID(), directory: FileManager.default.temporaryDirectory, name: "Empty")
+        let model = TerminalSidebarModel()
+        if previouslyExpanded { model.servicePage.expanded.insert(project.id) }
+
+        // A zero-height placeholder would still add spacing before the next row.
+        let host = NSHostingView(rootView: VStack(spacing: 2) {
+            WorkspaceServiceSidebar(model: model, project: project, page: model.servicePage)
+            Color.clear.frame(height: 24)
+        })
+        #expect(host.intrinsicContentSize.height == 24)
+    }
+
+    @available(macOS 14.4, *)
+    @MainActor
+    @Test func emptyProjectOffersAddServiceInProjectToolsOnly() {
+        let directory = FileManager.default.temporaryDirectory
+        let project = WorkspaceProject(id: UUID(), directory: directory, name: "Empty")
+        let model = TerminalSidebarModel()
+        func offersAddService(tree: WorkspaceWorktree?) -> Bool {
+            let tools = WorkspaceToolMenu(model: model, project: project, tree: tree)
+            let menu = NSHostingMenu(rootView: tools.interfaceLanguage())
+            menu.update()
+            return menu.item(withTitle: localized("Add Service…")) != nil
+        }
+
+        #expect(offersAddService(tree: nil))
+        #expect(!offersAddService(tree: WorkspaceWorktree(directory: directory, gitDirectory: directory)))
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
     func consecutiveDisclosureClicksBeforeRedrawCancelEachOther(taskGroup: Bool) throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -115,9 +147,8 @@ struct TerminalSidebarTests {
         host.layoutSubtreeIfNeeded()
 
         // Two queued clicks can reach the same rendered chevron in one main-loop turn.
-        // Local Services sits above Projects. The project's collapsed Services
-        // row also precedes its first task group.
-        let chevron = taskGroup ? NSPoint(x: 36, y: 149) : NSPoint(x: 17, y: 91)
+        // This project has no services, so its first task group follows the header directly.
+        let chevron = taskGroup ? NSPoint(x: 36, y: 120) : NSPoint(x: 17, y: 91)
         for count in 1...2 {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(

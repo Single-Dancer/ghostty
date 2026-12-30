@@ -152,6 +152,8 @@ struct WorkspaceToolMenu: View {
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     var tree: WorkspaceWorktree?
+    @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
+    @State private var secure = WorkspaceServices.shared.protected
 
     var body: some View {
         Button { model.toolRequest = .init(page: .files(project, tree)) } label: {
@@ -161,6 +163,14 @@ struct WorkspaceToolMenu: View {
             Label("Project Commands…", systemImage: "terminal")
         }
         if tree == nil {
+            Button {
+                guard WorkspaceServices.shared.outputAllowed() else { return }
+                model.toolRequest = .init(page: .serviceEditor(project, nil))
+            } label: {
+                Label("Add Service…", systemImage: "server.rack")
+            }
+            .disabled(hidden || secure)
+            .onReceive(WorkspaceServices.shared.$protected) { secure = $0 }
             Button { model.toolRequest = .init(page: .templates(project)) } label: {
                 Label("Launch Templates…", systemImage: "play.rectangle")
             }

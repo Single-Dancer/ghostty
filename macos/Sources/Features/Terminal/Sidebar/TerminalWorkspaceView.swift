@@ -142,14 +142,18 @@ struct TerminalWorkspaceView: View {
 
     private func projectSection(_ section: WorkspaceSection, target: WorkspaceScrollTarget?) -> some View {
         let spacing: CGFloat = model.usesGlass ? 0 : 2
-        return VStack(alignment: .leading, spacing: spacing) {
+        // When services are the only possible rows, their spacing must disappear with them.
+        let hasSessionsOrGroups = !section.entries.isEmpty || section.project?.groups?.isEmpty == false
+        return VStack(alignment: .leading, spacing: hasSessionsOrGroups ? spacing : 0) {
             if let project = section.project {
                 WorkspaceDisclosure(
                     target: target, collapsed: project.isCollapsed, spacing: spacing,
                     hasRows: true
                 ) {
                     let grouped = section.groupedEntries()
-                    return (project.groups ?? []).reduce(1 + (grouped[nil]?.count ?? 0)) { count, group in
+                    let hasServices = WorkspaceServices.shared.rows.contains { $0.project?.id == project.id }
+                    let baseRowCount = (grouped[nil]?.count ?? 0) + (hasServices ? 1 : 0)
+                    return (project.groups ?? []).reduce(baseRowCount) { count, group in
                         count + 1 + (group.isCollapsed ? 0 : (grouped[group.id]?.count ?? 0))
                     }
                 } toggle: {
@@ -157,6 +161,8 @@ struct TerminalWorkspaceView: View {
                 } header: { toggle in
                     projectHeader(project, section: section, toggle: toggle)
                 } rows: {
+                    WorkspaceServiceSidebar(model: model, project: project, page: model.servicePage)
+                        .padding(.top, hasSessionsOrGroups ? 0 : spacing)
                     projectRows(project, section: section, target: target, spacing: spacing)
                 }
             } else {
@@ -173,7 +179,6 @@ struct TerminalWorkspaceView: View {
     @ViewBuilder
     private func projectRows(_ project: WorkspaceProject, section: WorkspaceSection, target: WorkspaceScrollTarget?, spacing: CGFloat) -> some View {
         let grouped = section.groupedEntries()
-        WorkspaceServiceSidebar(model: model, project: project, page: model.servicePage)
         ForEach(project.groups ?? []) { group in
             let subset = WorkspaceSection(project: project, entries: grouped[group.id] ?? [])
             WorkspaceDisclosure(
