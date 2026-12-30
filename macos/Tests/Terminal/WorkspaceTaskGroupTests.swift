@@ -6,11 +6,18 @@ import Testing
 
 @MainActor
 struct WorkspaceTaskGroupTests {
-    @Test(arguments: [false, true])
-    func navigationDuringDisclosureRevealsTheLastRowWithoutAnimatingOtherWindows(changeTabs: Bool) async throws {
+    enum Navigation: CaseIterable {
+        case session, tabs, project, group
+    }
+
+    @Test(arguments: Navigation.allCases)
+    func navigationDuringDisclosureRevealsTheLastRowWithoutAnimatingOtherWindows(change: Navigation) async throws {
         let state = DisclosureState()
         let last = state.rows[15]
-        if changeTabs { state.target = WorkspaceScrollTarget(id: last, tabs: []) }
+        let projectID = change == .group ? UUID() : nil
+        if change != .session {
+            state.target = WorkspaceScrollTarget(id: last, tabs: [], projectID: projectID)
+        }
         let windows = [16, 21].map { count in
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 236, height: 250),
@@ -46,7 +53,12 @@ struct WorkspaceTaskGroupTests {
         let otherDocument = try #require(other.documentView)
         #expect(otherDocument.bounds.height == DisclosureList.height(for: 21))
 
-        state.target = WorkspaceScrollTarget(id: last, tabs: changeTabs ? [ObjectIdentifier(windows[0])] : [])
+        state.target = WorkspaceScrollTarget(
+            id: last,
+            tabs: change == .tabs ? [ObjectIdentifier(windows[0])] : [],
+            projectID: change == .project ? UUID() : projectID,
+            groupID: change == .group ? UUID() : nil
+        )
         await layout()
         await layout()
         #expect(source.documentVisibleRect.maxY == DisclosureList.height(for: 16))

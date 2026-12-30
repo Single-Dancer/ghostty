@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// Changing either the focused split or the native tab list requests a scroll.
+/// A reused sidebar can have the same focused split and tabs after its
+/// session moved. Include its section, but ignore focus timestamps.
 struct WorkspaceScrollTarget: Equatable {
     let id: UUID
     let tabs: [ObjectIdentifier]
+    var projectID: UUID?
+    var groupID: UUID?
 }
 
 /// The catalog is shared, but only the window receiving the click should

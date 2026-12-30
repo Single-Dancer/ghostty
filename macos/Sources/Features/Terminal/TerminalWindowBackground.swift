@@ -44,7 +44,7 @@ struct TerminalWindowBackground: ViewModifier {
         guard let background else { return GHOSTTY_BACKGROUND_IMAGE_SURFACE }
         if hidesImage { return GHOSTTY_BACKGROUND_IMAGE_HIDDEN }
         if background.movie != nil || background.hasMoonlitWind { return GHOSTTY_BACKGROUND_IMAGE_WINDOW }
-        return sidebar.isAvailable && sidebar.isVisible ? GHOSTTY_BACKGROUND_IMAGE_WINDOW : GHOSTTY_BACKGROUND_IMAGE_SURFACE
+        return sidebar.isAvailable && sidebar.isPresented ? GHOSTTY_BACKGROUND_IMAGE_WINDOW : GHOSTTY_BACKGROUND_IMAGE_SURFACE
     }
 
     @ViewBuilder

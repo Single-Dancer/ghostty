@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 extension Ghostty.SurfaceView {
     /// A focused terminal may still be showing history. Wait for the renderer
@@ -131,13 +132,14 @@ extension TerminalSidebarModel {
     func workspaceTreeDidChange() {
         if mode == .workspace { WorkspacePendingCenter.shared.scheduleRefresh() }
         guard let window = current.window else { return }
+        if mode == .workspace { discardInactiveRows(in: window.tabGroup) }
         let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
         guard let sidebar = selected.terminalController?.sidebar,
               sidebar.isVisible || sidebar.showsAgentOverview else { return }
         sidebar.objectWillChange.send()
     }
 
-    func recordWorkspaceFocus(_ surface: Ghostty.SurfaceView?) {
+    func recordWorkspaceFocus(_ surface: Ghostty.SurfaceView?, selectionChanged: Bool = false) {
         guard let surface, let window = current.window, let owner = window.terminalController,
               window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
         let responder = window.firstResponder as? Ghostty.SurfaceView
@@ -146,7 +148,9 @@ extension TerminalSidebarModel {
         if surface.workspaceSession.projectID != nil {
             surface.workspaceSession.lastFocused = Date()
         }
-        if isVisible && (mode == .workspace || previousSession != nil) {
+        // Becoming key and confirming the first responder can both acknowledge
+        // the same selection. Only a changed row or return button needs a redraw.
+        if isVisible && (mode == .workspace || previousSession != nil) && (selectionChanged || previousSession === surface) {
             if previousSession === surface { previousSession = nil }
             objectWillChange.send()
         }
@@ -164,6 +168,16 @@ extension TerminalSidebarModel {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               let window = owner.window,
               windowTabs.contains(where: { $0.window === window }) else { return }
+        if review == nil, mode == .workspace, isPresented, isVisible,
+           let outgoing = current.window, outgoing !== window, outgoing.isKeyWindow {
+            // Finish a pending sidebar reveal before AppKit moves the tab strip.
+            // Commit the incoming tab only if it survives this synchronous
+            // batch of selections. Focus and input must still move immediately.
+            if outgoing.contentView?.needsLayout == true { CATransaction.flush() }
+            DispatchQueue.main.async { [weak window] in
+                if window?.isKeyWindow == true { CATransaction.flush() }
+            }
+        }
         closeServices(restoreFocus: false)
         owner.sidebar.closeServices(restoreFocus: false)
         owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
@@ -173,6 +187,14 @@ extension TerminalSidebarModel {
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
                 owner.updateZoomForNavigation(to: surface)
+            }
+            // A key event can already be queued behind the click. An attached
+            // split must own it before we return to the run loop.
+            if review == nil, window.firstResponder !== surface, window.attachedSheet == nil,
+               owner.workspaceFocus.accepts(surface.id), owner.surfaceTree.contains(surface),
+               surface.window === window, !surface.isHiddenOrHasHiddenAncestor,
+               window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window {
+                window.makeFirstResponder(surface)
             }
         } focus: { [weak owner, weak window, weak surface] in
             // The chosen tab can already have a first responder before it

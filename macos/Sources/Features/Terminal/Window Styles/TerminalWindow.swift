@@ -71,12 +71,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     /// Update notification UI in titlebar
     let updateAccessory = NSTitlebarAccessoryViewController()
 
-    /// Visual indicator that mirrors the selected tab color.
-    private lazy var tabColorIndicator: NSHostingView<TabColorIndicatorView> = {
-        let view = NSHostingView(rootView: TabColorIndicatorView(tabColor: tabColor))
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
+    private let tabAccessory = TerminalTabAccessory()
 
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private(set) var derivedConfig: DerivedConfig = .init()
@@ -103,6 +98,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     /// Glass effect view for liquid glass background when transparency is enabled
     private var glassEffectView: NSView?
     var workspaceControls: WorkspaceGlassToolbar?
+    var titlebarTransparencyBeforeGlass: Bool?
 
     /// Gets the terminal controller from the window controller.
     var terminalController: TerminalController? {
@@ -114,7 +110,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     var tabColor: TerminalTabColor = .none {
         didSet {
             guard tabColor != oldValue else { return }
-            tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
+            tabAccessory.color = tabColor.displayColor
             invalidateRestorableState()
         }
     }
@@ -209,17 +205,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         // Setup the accessory view for tabs that shows our keyboard shortcuts,
         // zoomed state, etc. Note I tried to use SwiftUI here but ran into issues
         // where buttons were not clickable on macOS 15.
-        tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
-
-        let stackView = NSStackView()
-        stackView.orientation = .horizontal
-        stackView.setHuggingPriority(.defaultHigh, for: .horizontal)
-        stackView.spacing = 4
-        stackView.alignment = .centerY
-        stackView.addArrangedSubview(tabColorIndicator)
-        stackView.addArrangedSubview(keyEquivalentLabel)
-        stackView.addArrangedSubview(resetZoomTabButton)
-        tab.accessoryView = stackView
+        tab.accessoryView = tabAccessory
 
         // Get our saved level
         level = UserDefaults.ghostty.value(forKey: Self.defaultLevelKey) as? NSWindow.Level ?? .normal
@@ -367,11 +353,13 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
             tabBarDidDisappear()
         }
         viewModel.isMainWindow = true
+        if titlebarTransparencyBeforeGlass == false { syncWorkspaceTabTitle() }
     }
 
     override func resignMain() {
         super.resignMain()
         viewModel.isMainWindow = false
+        if titlebarTransparencyBeforeGlass == false { syncWorkspaceTabTitle() }
     }
 
     @discardableResult
@@ -486,13 +474,16 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     var keyEquivalent: String? {
         didSet {
-            // When our key equivalent is set, we must update the tab label.
+            // A focus change can affect the color without changing the width.
+            defer {
+                if oldValue != keyEquivalent { tabAccessory.updateSize() }
+            }
             guard let keyEquivalent else {
-                keyEquivalentLabel.attributedStringValue = NSAttributedString()
+                tabAccessory.label.attributedStringValue = NSAttributedString()
                 return
             }
 
-            keyEquivalentLabel.attributedStringValue = NSAttributedString(
+            tabAccessory.label.attributedStringValue = NSAttributedString(
                 string: "\(keyEquivalent) ",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
@@ -501,22 +492,12 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         }
     }
 
-    /// The label that has the key equivalent for tab views.
-    private lazy var keyEquivalentLabel: NSTextField = {
-        let label = NSTextField(labelWithAttributedString: NSAttributedString())
-        label.setContentCompressionResistancePriority(.windowSizeStayPut, for: .horizontal)
-        label.postsFrameChangedNotifications = true
-        return label
-    }()
-
     // MARK: Surface Zoom
 
     /// Set to true if a surface is currently zoomed to show the reset zoom button.
     var surfaceIsZoomed: Bool = false {
         didSet {
-            // Show/hide our reset zoom button depending on if we're zoomed.
-            // We want to show it if we are zoomed.
-            resetZoomTabButton.isHidden = !surfaceIsZoomed
+            tabAccessory.resetButton = surfaceIsZoomed ? resetZoomTabButton : nil
 
             DispatchQueue.main.async {
                 self.viewModel.isSurfaceZoomed = self.surfaceIsZoomed
@@ -529,7 +510,6 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     private func generateResetZoomButton() -> NSButton {
         let button = NSButton()
-        button.isHidden = true
         button.target = terminalController
         button.action = #selector(TerminalController.splitZoom(_:))
         button.isBordered = false
@@ -540,10 +520,6 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         button.contentTintColor = isMainWindow ? .controlAccentColor : .secondaryLabelColor
         button.state = .on
         button.image = NSImage(named: "ResetZoom")
-        button.frame = NSRect(x: 0, y: 0, width: 20, height: 20)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 20).isActive = true
         return button
     }
 
@@ -577,11 +553,17 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     // Find the array of NSTextField responsible for displaying the titlebar's title.
     // In fullscreen mode, there'll be two of them.
     private var titlebarTextFields: [NSTextField] {
-        (titlebarContainer?
-            .firstDescendant(withClassName: "NSTitlebarView")?
-            .descendants(withClassName: "NSTextField")
-            .compactMap { $0 as? NSTextField } ?? [])
-            .filter({ $0.superview?.className == "NSTitlebarView" })
+        guard let titlebar = titlebarContainer?.firstDescendant(withClassName: "NSTitlebarView") else { return [] }
+        // In a regular window the title is a direct child. Walking through
+        // every native tab and its accessories on each frame change is costly.
+        if styleMask.contains(.fullScreen) {
+            return titlebar.descendants(withClassName: "NSTextField")
+                .filter { $0.superview?.className == "NSTitlebarView" }
+                .compactMap { $0 as? NSTextField }
+        }
+        return titlebar.subviews.compactMap { view in
+            view.className == "NSTextField" ? view as? NSTextField : nil
+        }
     }
 
     weak var workspaceContextView: NSView?
@@ -594,9 +576,21 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     // Track frame changes of both the title and the workspace accessory.
     private var titlebarTextFieldFrameCancellables = Set<AnyCancellable>()
 
+    func syncWorkspaceTabTitle() {
+        guard self is TransparentTitlebarTerminalWindow, titlebarFont == nil else { return }
+        let styled = attributedTitle
+        if tab.attributedTitle != styled { tab.attributedTitle = styled }
+    }
+
     // Return a styled representation of our title property.
     var attributedTitle: NSAttributedString? {
-        guard let titlebarFont = titlebarFont else { return nil }
+        guard let titlebarFont else {
+            // Preserve the native selected title. On a transparent titlebar
+            // AppKit renders inactive tabs dimmer than on the original material.
+            guard !isMainWindow, titlebarTransparencyBeforeGlass == false, self is TransparentTitlebarTerminalWindow,
+                  terminalController?.sidebar.mode == .workspace else { return nil }
+            return NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.windowFrameTextColor])
+        }
 
         let attributes: [NSAttributedString.Key: Any] = [
             .font: titlebarFont,
@@ -631,10 +625,8 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     /// Update titlebarTextField's size and font
     func syncWindowTitleAppearance(font: NSFont? = nil) {
-        titlebarTextFields.forEach { field in
-            if let font {
-                field.font = font
-            }
+        if let font {
+            titlebarTextFields.forEach { $0.font = font }
         }
 
         titlebarTextFieldFrameCancellables.removeAll()
@@ -659,7 +651,8 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
             return
         }
 
-        titlebarTextFields.forEach { field in
+        let fields = titlebarTextFields
+        fields.forEach { field in
             setWindowTitleFrameSize(field)
         }
 
@@ -671,7 +664,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         // 3. Resizing the window.
         // 3. Maybe more...
 
-        titlebarTextFields.forEach { field in
+        fields.forEach { field in
             field.postsFrameChangedNotifications = true
             NotificationCenter.default
                 .publisher(for: NSView.frameDidChangeNotification, object: field)
@@ -923,23 +916,67 @@ extension TerminalWindow {
 
 }
 
-/// A small circle indicator displayed in the tab accessory view that shows
-/// the user-assigned tab color. When no color is set, the view is hidden.
-private struct TabColorIndicatorView: View {
-    /// The tab color to display.
-    let tabColor: TerminalTabColor
+/// AppKit moves the whole tab strip between windows. Size each accessory
+/// directly so moving it doesn't rebuild a stack of constraints per tab.
+private final class TerminalTabAccessory: NSView {
+    private let dot: CGFloat = 6
+    private let spacing: CGFloat = 4
+    private let buttonSize: CGFloat = 20
+    let label = NSTextField(labelWithAttributedString: NSAttributedString())
+    var color: NSColor? {
+        didSet { needsDisplay = true }
+    }
 
-    var body: some View {
-        if let color = tabColor.displayColor {
-            Circle()
-                .fill(Color(color))
-                .frame(width: 6, height: 6)
-        } else {
-            Circle()
-                .fill(Color.clear)
-                .frame(width: 6, height: 6)
-                .hidden()
+    // The inline title editor temporarily hides controls. Only a zoom
+    // change should add or remove the space reserved for the button.
+    var resetButton: NSButton? {
+        didSet {
+            guard resetButton !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let resetButton { addSubview(resetButton) }
+            updateSize()
         }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        setContentCompressionResistancePriority(.windowSizeStayPut, for: .horizontal)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic tab accessory") }
+
+    func updateSize() {
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    private var buttonWidth: CGFloat { resetButton == nil ? 0 : spacing + buttonSize }
+
+    override var intrinsicContentSize: NSSize {
+        let text = label.intrinsicContentSize
+        return NSSize(width: dot + spacing + text.width + buttonWidth,
+                      height: max(text.height, resetButton == nil ? dot : buttonSize))
+    }
+
+    override func layout() {
+        super.layout()
+        let rtl = userInterfaceLayoutDirection == .rightToLeft
+        let height = label.intrinsicContentSize.height
+        let rect = NSRect(x: rtl ? buttonWidth : dot + spacing, y: bounds.midY - height / 2,
+                          width: max(0, bounds.width - dot - spacing - buttonWidth), height: height)
+        // NSTextField draws outside its alignment rect on both sides.
+        label.frame = label.frame(forAlignmentRect: rect)
+        resetButton?.frame = NSRect(x: rtl ? 0 : bounds.maxX - buttonSize, y: bounds.midY - buttonSize / 2,
+                                    width: buttonSize, height: buttonSize)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let color else { return }
+        color.setFill()
+        let x = userInterfaceLayoutDirection == .rightToLeft ? bounds.maxX - dot : 0
+        NSBezierPath(ovalIn: NSRect(x: x, y: bounds.midY - dot / 2, width: dot, height: dot)).fill()
     }
 }
 

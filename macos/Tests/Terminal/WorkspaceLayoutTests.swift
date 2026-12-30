@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Testing
 @testable import Ghostty
 
@@ -25,6 +26,29 @@ struct WorkspaceLayoutTests {
         window.tabbingIdentifier = UUID().uuidString
         controller.focusedSurface = view
         return controller
+    }
+
+    @Test func confirmingFocusUpdatesRecencyWithoutPublishingTheSameSelection() throws {
+        let controller = try makeTab()
+        defer { controller.window?.close() }
+        let sidebar = controller.sidebar
+        let surface = try #require(controller.surfaceTree.first)
+        sidebar.recordWorkspaceFocus(surface)
+        let earlier = Date(timeIntervalSince1970: 1)
+        surface.workspaceSession.lastFocused = earlier
+        var updates = 0
+        let observation = sidebar.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+
+        sidebar.recordWorkspaceFocus(surface)
+        let recorded = try #require(surface.workspaceSession.lastFocused)
+        #expect(recorded > earlier)
+        #expect(updates == 0)
+
+        sidebar.previousSession = surface
+        sidebar.recordWorkspaceFocus(surface)
+        #expect(sidebar.previousSession == nil)
+        #expect(updates == 1)
     }
 
     @Test func rejectsStaleTargetsUnrelatedWindowsAndSinglePaneDetachment() throws {

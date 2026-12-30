@@ -70,6 +70,198 @@ struct WorkspaceMergeTests {
         #expect(second.sidebar.tabs.elementsEqual(expected, by: { $0 === $1 }))
     }
 
+    @Test func inactiveWorkspaceAppliesOnlyTheLatestVisibilityBeforePresentation() async throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let first = try makeTab(identifier: identifier, defaults: defaults)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults)
+        defer { second.window?.close() }
+        let parent = try #require(first.window)
+        let child = try #require(second.window)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        first.sidebar.refresh()
+        second.sidebar.refresh()
+        await waitForSidebarRefresh()
+        let originalWidth = second.sidebar.layoutWidth
+        try #require(originalWidth > 0)
+        var updates = 0
+        let observer = second.sidebar.objectWillChange.sink { updates += 1 }
+        defer { observer.cancel() }
+        first.toggleTerminalSidebar(nil)
+        #expect(!second.sidebar.isVisible)
+        first.toggleTerminalSidebar(nil)
+        #expect(second.sidebar.isVisible)
+        first.toggleTerminalSidebar(nil)
+        #expect(updates == 0)
+        #expect(second.sidebar.layoutWidth == originalWidth)
+
+        var prepared = false
+        let selection = NotificationCenter.default.publisher(for: TerminalWindow.willSelectTab, object: child)
+            .sink { _ in
+                prepared = true
+                #expect(second.sidebar.layoutWidth == 0)
+                #expect(second.sidebar.tabs.isEmpty)
+            }
+        defer { selection.cancel() }
+        second.sidebar.current.select()
+        #expect(prepared)
+        second.toggleTerminalSidebar(nil)
+        #expect(second.sidebar.layoutWidth == originalWidth)
+        #expect(second.sidebar.animatesWorkspaceEntrance)
+        // Going back to the window that hid the sidebar must not change its
+        // terminal's column count in the middle of AppKit's tab selection.
+        #expect(first.sidebar.layoutWidth == originalWidth)
+        #expect(first.sidebar.tabs.isEmpty)
+        group.selectedWindow = parent
+        await waitForSidebarRefresh()
+        #expect(first.sidebar.layoutWidth == originalWidth)
+        #expect(first.sidebar.tabs.count == 2)
+        #expect(!first.sidebar.animatesWorkspaceEntrance)
+    }
+
+    @Test func reopeningOnlyPreparesTheWindowThatCollapsedTheWorkspace() async throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let tabs = try (0..<3).map { _ in try makeTab(identifier: identifier, defaults: defaults) }
+        defer { tabs.forEach { $0.window?.close() } }
+        let windows = try tabs.map { try #require($0.window) }
+        try #require(windows[0].addTabbedWindowSafely(windows[1], ordered: .above))
+        try #require(windows[1].addTabbedWindowSafely(windows[2], ordered: .above))
+        let group = try #require(windows[0].tabGroup)
+        group.selectedWindow = windows[0]
+        tabs.forEach { $0.sidebar.refresh() }
+        await waitForSidebarRefresh()
+        tabs[0].toggleTerminalSidebar(nil)
+        for tab in tabs.dropFirst() {
+            tab.sidebar.current.select()
+            await waitForSidebarRefresh()
+            try #require(tab.sidebar.layoutWidth == 0)
+        }
+        tabs[2].toggleTerminalSidebar(nil)
+        #expect(tabs[0].sidebar.layoutWidth == tabs[2].sidebar.layoutWidth)
+        #expect(tabs[0].sidebar.tabs.isEmpty)
+        #expect(tabs[1].sidebar.isVisible)
+        #expect(tabs[1].sidebar.layoutWidth == 0)
+        tabs[1].sidebar.current.select()
+        #expect(tabs[1].sidebar.layoutWidth == tabs[2].sidebar.layoutWidth)
+        #expect(!tabs[1].sidebar.animatesWorkspaceEntrance)
+    }
+
+    @Test func switchingAwayKeepsOnlyTheLastWorkspaceUntilMembershipChanges() async throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let tabs = try (0..<3).map { _ in try makeTab(identifier: identifier, defaults: defaults) }
+        defer { tabs.forEach { $0.window?.close() } }
+        let windows = try tabs.map { try #require($0.window) }
+        try #require(windows[0].addTabbedWindowSafely(windows[1], ordered: .above))
+        try #require(windows[1].addTabbedWindowSafely(windows[2], ordered: .above))
+        let group = try #require(windows[0].tabGroup)
+        group.selectedWindow = windows[0]
+        tabs.forEach { $0.sidebar.refresh() }
+        await waitForSidebarRefresh()
+
+        var updates = [0, 0, 0]
+        let observers = tabs.enumerated().map { index, controller in
+            controller.sidebar.objectWillChange.sink { updates[index] += 1 }
+        }
+        defer { observers.forEach { $0.cancel() } }
+        // Another tab group can evict the one shared previous workspace at
+        // any suspension point. Count these two transitions in one main turn.
+        tabs[1].sidebar.current.select()
+        tabs[0].sidebar.refresh()
+        #expect(tabs[0].sidebar.tabs.isEmpty)
+        #expect(updates[0] == 0)
+
+        // The inactive window has not changed its layout. Hiding and showing
+        // the active sidebar must not unmount its predecessor's rows.
+        tabs[1].toggleTerminalSidebar(nil)
+        #expect(!tabs[0].sidebar.isVisible && tabs[0].sidebar.isPresented)
+        #expect(tabs[0].sidebar.tabs.isEmpty)
+        tabs[1].toggleTerminalSidebar(nil)
+        #expect(tabs[0].sidebar.isVisible && tabs[0].sidebar.tabs.isEmpty)
+        #expect(updates[0] == 0)
+
+        let secondUpdates = updates[1]
+        tabs[2].sidebar.current.select()
+        tabs[1].sidebar.refresh()
+        #expect(updates[0] > 0)
+        #expect(tabs[1].sidebar.tabs.isEmpty)
+        #expect(updates[1] == secondUpdates)
+        tabs[2].sidebar.workspaceTreeDidChange()
+        #expect(updates[1] > secondUpdates)
+
+        // Drain those changes, then let AppKit's selection observer alone
+        // clear the outgoing tab while the incoming rows are ready immediately.
+        await waitForSidebarRefresh()
+        try #require(tabs[2].sidebar.tabs.count == 3)
+        try #require(tabs[1].sidebar.tabs.isEmpty)
+        tabs[1].sidebar.current.select()
+        #expect(tabs[1].sidebar.tabs.count == 3)
+        await waitForSidebarRefresh()
+        #expect(tabs[2].sidebar.tabs.isEmpty)
+        #expect(tabs[1].sidebar.tabs.count == 3)
+    }
+
+    @Test func nativeTabReorderUpdatesShortcutsWithTheSidebarHidden() async throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        let first = try makeTab(identifier: identifier, defaults: defaults)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults)
+        defer { second.window?.close() }
+        let third = try makeTab(identifier: identifier, defaults: defaults)
+        defer { third.window?.close() }
+        let parent = try #require(first.window as? TerminalWindow)
+        let middle = try #require(second.window as? TerminalWindow)
+        let last = try #require(third.window as? TerminalWindow)
+        try #require(parent.addTabbedWindowSafely(middle, ordered: .above))
+        try #require(middle.addTabbedWindowSafely(last, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        first.toggleTerminalSidebar(nil)
+        first.relabelTabs()
+        let shortcuts = group.windows.map { ($0 as? TerminalWindow)?.keyEquivalent }
+        try #require(shortcuts.count == 3 && shortcuts[1] != shortcuts[2])
+        group.removeWindow(last)
+        try #require(parent.addTabbedWindowSafely(last, ordered: .above))
+        group.selectedWindow = parent
+        await waitForSidebarRefresh()
+        #expect(group.windows == [parent, last, middle])
+        #expect(group.windows.map { ($0 as? TerminalWindow)?.keyEquivalent } == shortcuts)
+        #expect(first.sidebar.tabs.isEmpty)
+    }
+
+    @Test func resizingOnlyInvalidatesSidebarRowsWhenTheColumnChanges() throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        let controller = try makeTab(identifier: identifier, defaults: defaults)
+        defer { controller.window?.close() }
+        let sidebar = controller.sidebar
+        sidebar.setMode(.workspace)
+        sidebar.updateWindowWidth(800)
+        var updates = 0
+        let observer = sidebar.objectWillChange.sink { updates += 1 }
+        defer { observer.cancel() }
+
+        sidebar.updateWindowWidth(900)
+        #expect(sidebar.windowWidth == 900)
+        #expect(updates == 0)
+        sidebar.updateWindowWidth(490)
+        #expect(sidebar.layoutWidth == 210)
+        #expect(updates == 1)
+    }
+
     @Test func sidebarWidthsFollowTabsAndPersistSeparatelyByMode() throws {
         let identifier = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: identifier))

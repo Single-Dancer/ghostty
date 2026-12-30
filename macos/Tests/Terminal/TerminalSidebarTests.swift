@@ -184,8 +184,10 @@ struct TerminalSidebarTests {
     }
 
     @MainActor
-    @Test func interruptingSidebarEntranceKeepsTerminalGeometryAndHitTestingInSync() async {
+    @Test(arguments: TerminalSidebarMode.allCases)
+    func interruptingSidebarEntranceKeepsTerminalGeometryAndHitTestingInSync(mode: TerminalSidebarMode) async {
         let sidebar = TerminalSidebarModel()
+        sidebar.setMode(mode)
         let terminal = NSView()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),

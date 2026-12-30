@@ -4,6 +4,34 @@ import Testing
 
 @MainActor
 struct WorkspaceFocusTests {
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func attachedSplitReceivesInputBeforeTheNextRunLoopTurn() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let handle = try #require(app.app)
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workingDirectory = "/dev/null" // No subprocesses are needed to exercise AppKit focus.
+        let first = Ghostty.SurfaceView(handle, baseConfig: config)
+        let second = Ghostty.SurfaceView(handle, baseConfig: config)
+        let last = Ghostty.SurfaceView(handle, baseConfig: config)
+        let tree = try SplitTree(view: first)
+            .inserting(view: second, at: first, direction: .right)
+            .inserting(view: last, at: second, direction: .right)
+        let controller = TerminalController(app, withSurfaceTree: tree)
+        let window = try #require(controller.window)
+        defer { window.close() }
+        // Recovery placeholders normally replace the native surface views.
+        let content = try #require(window.contentView)
+        for view in [first, second, last] { content.addSubview(view) }
+        window.makeKeyAndOrderFront(nil)
+        try #require(window.makeFirstResponder(first))
+        controller.sidebar.selectSession(second)
+        controller.sidebar.selectSession(last)
+
+        // An already queued key event is dispatched to this responder.
+        #expect(window.firstResponder === last)
+    }
+
     @Test func selectingAnotherSplitDoesNotPromoteThePreviousProject() async {
         let focus = WorkspaceFocus()
         let a1 = UUID(), b1 = UUID(), b2 = UUID()

@@ -15,6 +15,60 @@ struct WorkspaceGlassToolbarTests {
         return window
     }
 
+    @Test(arguments: [false, true])
+    func collapsingWorkspaceKeepsTransparentTabBarUntilLeavingGlass(original: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.classic)
+        let window = TransparentTitlebarTerminalWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 768, height: 480),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.titlebarAppearsTransparent = original
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let controller = TerminalController(app, withSurfaceTree: .init())
+        controller.window = window
+        window.title = "Workspace"
+        let sidebar = controller.sidebar
+        sidebar.setMode(.workspace)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let accessories = window.titlebarAccessoryViewControllers
+        let visibility = window.titleVisibility
+        store.select(.liquidGlass)
+        for _ in 0..<2 {
+            try #require(sidebar.showsGlassToolbar && window.titlebarAppearsTransparent)
+            sidebar.setVisible(false)
+            #expect(window.titlebarAppearsTransparent)
+            if !original {
+                let title = try #require(window.tab.attributedTitle)
+                #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .windowFrameTextColor)
+            }
+            #expect(window.titleVisibility == visibility)
+            #expect(window.titlebarAccessoryViewControllers == accessories)
+            #expect(!sidebar.showsGlassToolbar && sidebar.layoutWidth == 0)
+            sidebar.setVisible(true)
+        }
+        sidebar.setVisible(false)
+        store.select(.classic)
+        #expect(window.titlebarAppearsTransparent == original)
+        #expect(window.tab.attributedTitle == nil)
+
+        sidebar.setVisible(true)
+        store.select(.liquidGlass)
+        sidebar.setMode(.light)
+        #expect(window.tab.attributedTitle == nil)
+        sidebar.setMode(.workspace)
+        sidebar.setVisible(false)
+        sidebar.setMode(.light)
+        #expect(window.tab.attributedTitle == nil)
+        #expect(window.titlebarAppearsTransparent == original)
+        #expect(window.titlebarAccessoryViewControllers == accessories)
+    }
+
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
     func restoresLatestToolbarAfterNonNativeFullscreen() throws {
         let suite = UUID().uuidString

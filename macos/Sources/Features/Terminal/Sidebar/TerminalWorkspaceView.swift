@@ -3,13 +3,48 @@ import SwiftUI
 struct TerminalWorkspaceView: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
-    @ObservedObject var catalog = WorkspaceCatalog.shared
+    var catalog = WorkspaceCatalog.shared
     @Environment(\.colorScheme) private var colorScheme
+    @State private var presentation = ProjectPresentation()
     @State private var duplicateShellLabels = Set<WorkspaceShellLabel>()
 
+    // Only the next inactive layout needs this count. Publishing it on
+    // appearance would build all the newly mounted session rows a second time.
+    private final class ProjectPresentation {
+        var eagerCount: Int?
+    }
+
+    private var isActive: Bool { !model.tabs.isEmpty || model.current.window == nil }
+
     var body: some View {
+        // Keep previously shown headers for quick tab switches. Inactive tabs
+        // have no session rows and read the latest catalog when tabs repopulate.
+        if isActive || presentation.eagerCount != nil {
+            projects
+                .onReceive(catalog.objectWillChange) { _ in
+                    if isActive { model.objectWillChange.send() }
+                }
+        }
+    }
+
+    @ViewBuilder private var projects: some View {
         let sections = model.workspaceSections(in: catalog)
-        let target = model.focusedSession.map { WorkspaceScrollTarget(id: $0.id, tabs: model.tabs.map(\.id)) }
+        // Every possible scroll target and the headers above it need their
+        // actual heights on the first layout, including the last split.
+        let eagerCount = isActive
+            ? sections.lastIndex(where: { !$0.entries.isEmpty }).map { $0 + 1 } ?? 0
+            : presentation.eagerCount ?? 0
+        let spacing: CGFloat = model.usesGlass ? 4 : 8
+        let target = model.focusedSession.map { surface in
+            let session = surface.workspaceSession
+            let project = catalog.projects.first { $0.id == session.projectID }
+            return WorkspaceScrollTarget(
+                id: surface.id,
+                tabs: model.tabs.map(\.id),
+                projectID: project?.id,
+                groupID: project?.group(session.groupID)?.id
+            )
+        }
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
             WorkspaceServiceLink(model: model, page: model.servicePage)
@@ -49,9 +84,16 @@ struct TerminalWorkspaceView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: model.usesGlass ? 4 : 8) {
-                        ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: spacing) {
+                        ForEach(sections.prefix(eagerCount)) { section in
                             projectSection(section, target: target)
+                        }
+                        if isActive && eagerCount < sections.count {
+                            LazyVStack(alignment: .leading, spacing: spacing) {
+                                ForEach(sections.dropFirst(eagerCount)) { section in
+                                    projectSection(section, target: target)
+                                }
+                            }
                         }
                     }
                     .padding(.leading, model.usesGlass ? 15 : 7)
@@ -62,7 +104,11 @@ struct TerminalWorkspaceView: View {
                         if duplicates != duplicateShellLabels { duplicateShellLabels = duplicates }
                     }
                 }
-                .onAppear { if let target { proxy.scrollTo(target.id) } }
+                .onAppear {
+                    presentation.eagerCount = eagerCount
+                    if let target { proxy.scrollTo(target.id) }
+                }
+                .onChange(of: eagerCount) { presentation.eagerCount = $0 }
                 .onChange(of: target) { if let target = $0 { proxy.scrollTo(target.id) } }
                 .contentShape(Rectangle())
                 .contextMenu {

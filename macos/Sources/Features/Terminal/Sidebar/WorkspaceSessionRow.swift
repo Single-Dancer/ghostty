@@ -36,9 +36,32 @@ struct WorkspaceSessionRow: View {
     let status: WorkspaceAgentStatus?
     let duplicateShellLabels: Set<WorkspaceShellLabel>
     @State private var hovered = false
-    @State private var title = ""
+    @State private var title: String
     @State private var directory: String?
-    @State private var commandState = SurfaceCommandState()
+    @State private var commandState: SurfaceCommandState
+
+    init(
+        model: TerminalSidebarModel,
+        entry: WorkspaceSection.Entry,
+        section: WorkspaceSection,
+        projects: [WorkspaceProject],
+        selected: Bool,
+        status: WorkspaceAgentStatus?,
+        duplicateShellLabels: Set<WorkspaceShellLabel>
+    ) {
+        self.model = model
+        self.entry = entry
+        self.section = section
+        self.projects = projects
+        self.selected = selected
+        self.status = status
+        self.duplicateShellLabels = duplicateShellLabels
+        // Start at the values the subscriptions will deliver on attachment.
+        // Placeholder labels force a second layout of every newly mounted row.
+        _title = State(initialValue: entry.surface.title)
+        _directory = State(initialValue: TerminalSidebarTab.directoryName(entry.surface.pwd))
+        _commandState = State(initialValue: entry.surface.commandState)
+    }
 
     private var surface: Ghostty.SurfaceView { entry.surface }
     private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }

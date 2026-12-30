@@ -7,6 +7,12 @@ struct TerminalEntrance: ViewModifier {
     static let panel = Self(offset: CGSize(width: 0, height: -4), opacity: 0.6, duration: 0.14)
     static let splitShade = Self(offset: .zero, opacity: 0.45, duration: 0.10)
 
+    static func sidebar(animated: Bool) -> Self {
+        var entrance = Self.sidebar
+        entrance._appeared = State(initialValue: !animated)
+        return entrance
+    }
+
     private let offset: CGSize
     private let opacity: Double
     private let duration: Double

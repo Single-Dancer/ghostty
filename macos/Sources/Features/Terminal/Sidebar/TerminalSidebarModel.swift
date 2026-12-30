@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import GhosttyKit
+import QuartzCore
 import SwiftUI
 
 enum TerminalSidebarMode: String, Codable, CaseIterable {
@@ -102,8 +103,33 @@ final class TerminalSidebarModel: ObservableObject {
     var overviewReview: WorkspaceReviewRequest?
     weak var overviewTarget: Ghostty.SurfaceView?
     weak var previousSession: Ghostty.SurfaceView?
-    @Published private(set) var tabs: [TerminalSidebarTab] = []
-    @Published private(set) var isVisible = true
+    // Let SwiftUI reuse the last workspace’s rows when switching back and forth.
+    // Drop the logical tabs immediately so inactive windows cannot route actions.
+    // On re-entry showWindowTabs always publishes the current group before display.
+    private static weak var previousWorkspace: TerminalSidebarModel?
+    private(set) var tabs: [TerminalSidebarTab] = [] {
+        willSet {
+            if Self.previousWorkspace !== self { objectWillChange.send() }
+        }
+    }
+
+    private static func discardPreviousWorkspace() {
+        let previous = previousWorkspace
+        previousWorkspace = nil
+        previous?.objectWillChange.send()
+    }
+
+    func discardInactiveRows(in group: NSWindowTabGroup?) {
+        guard let group, Self.previousWorkspace?.current.window?.tabGroup === group else { return }
+        Self.discardPreviousWorkspace()
+    }
+
+    // Persistence and new tabs always see the group's latest preference.
+    // Inactive native tabs normally apply it to their views just before selection.
+    private(set) var isVisible = true
+    @Published private(set) var isPresented = true
+    private(set) var animatesWorkspaceEntrance = true
+    private var collapsedHere = false
     @Published private(set) var mode: TerminalSidebarMode = .light
     private static let modeKey = "TerminalSidebarMode"
     private var hasExplicitMode = false
@@ -116,7 +142,12 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private var configuredForeground = Color.primary
     @Published private(set) var theme: TerminalInterfaceTheme = .classic
     @Published private(set) var showsGlassToolbar = false
-    @Published private(set) var windowWidth: CGFloat = 0
+    // Only the titlebar tracks every point of an unconstrained window resize.
+    final class WindowSize: ObservableObject {
+        @Published fileprivate(set) var width: CGFloat = 0
+    }
+    let windowSize = WindowSize()
+    var windowWidth: CGFloat { windowSize.width }
     private var hasInheritedWidths = false
     @Published private var preferredWidths: [TerminalSidebarMode: CGFloat] = [:] {
         didSet {
@@ -132,7 +163,7 @@ final class TerminalSidebarModel: ObservableObject {
     private var windowsObservation: NSKeyValueObservation?
     private var selectionObservation: NSKeyValueObservation?
 
-    var usesGlass: Bool { theme == .liquidGlass && isAvailable && isVisible }
+    var usesGlass: Bool { theme == .liquidGlass && isAvailable && isPresented }
     var foreground: Color { usesGlass ? .primary : configuredForeground }
 
     private static func defaultWidth(for mode: TerminalSidebarMode) -> CGFloat {
@@ -141,11 +172,11 @@ final class TerminalSidebarModel: ObservableObject {
 
     /// Include the classic gutter so theme changes preserve the terminal's column count.
     var preferredLayoutWidth: CGFloat {
-        guard isVisible else { return 0 }
+        guard isPresented else { return 0 }
         return preferredWidths[mode] ?? Self.defaultWidth(for: mode)
     }
 
-    var layoutWidth: CGFloat { isVisible ? constrainedWidth(preferredLayoutWidth) : 0 }
+    var layoutWidth: CGFloat { isPresented ? constrainedWidth(preferredLayoutWidth) : 0 }
 
     /// Align the glass and titlebar with the Git file list without resizing the terminal behind it.
     var glassColumnWidth: CGFloat {
@@ -191,9 +222,13 @@ final class TerminalSidebarModel: ObservableObject {
 
     func updateWindowWidth(_ width: CGFloat) {
         guard windowWidth != width else { return }
-        let previous = glassColumnWidth
-        windowWidth = width
-        if previous != glassColumnWidth { container?.syncSidebarLayout() }
+        let previousGlass = glassColumnWidth
+        let previousLayout = layoutWidth
+        windowSize.width = width
+        if previousLayout != layoutWidth || previousGlass != glassColumnWidth || showsServices || toolRequest != nil {
+            objectWillChange.send()
+        }
+        if previousGlass != glassColumnWidth { container?.syncSidebarLayout() }
     }
 
     func syncWorkspaceToolbar() {
@@ -234,12 +269,21 @@ final class TerminalSidebarModel: ObservableObject {
         hasExplicitMode = true
         guard self.mode != mode else { return }
         if mode == .light {
+            if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
             closeServices()
             WorkspaceServices.shared.detach(self)
             current.window?.terminalController?.closeGitPreview()
         }
+        animatesWorkspaceEntrance = true
+        collapsedHere = false
         self.mode = mode
         if mode == .workspace { WorkspaceServices.shared.attach(self) }
+        // A hidden workspace can switch to top tabs without a visibility change.
+        if mode == .light && !isPresented {
+            syncWorkspaceToolbar()
+        } else if usesGlass {
+            current.window?.syncWorkspaceTabTitle()
+        }
         WorkspacePendingCenter.shared.scheduleRefresh()
         if usesGlass { container?.syncSidebarLayout() }
         current.window?.contentView?.invalidateIntrinsicContentSize()
@@ -299,6 +343,7 @@ final class TerminalSidebarModel: ObservableObject {
         case .workspace:
             isVisible = isAvailable && (!hasExplicitMode || isVisible)
         }
+        isPresented = isVisible
     }
 
     func syncSessionSwitcherShortcut(_ config: Ghostty.Config) {
@@ -336,14 +381,39 @@ final class TerminalSidebarModel: ObservableObject {
         // New tabs inherit their parent's setting before their nib is loaded.
         guard current.window == nil || isAvailable else { return }
         if mode == .light { explicitPosition = visible ? .left : .top }
-        guard isVisible != visible else { return }
+        guard isVisible != visible || isPresented != visible else { return }
         isVisible = visible
+        if mode == .workspace, let window = current.window,
+           let selected = window.tabGroup?.selectedWindow, selected !== window,
+           !showsAgentOverview, !showsServices, gitPreview == nil {
+            // If A hid the sidebar and B reopened it, restore A's column now.
+            // Tabs merely visited while hidden must not all resize with B.
+            if visible && collapsedHere {
+                syncVisibility()
+            } else {
+                window.invalidateRestorableState()
+            }
+            return
+        }
+        syncVisibility(animated: true)
+        refresh()
+    }
+
+    private func syncVisibility(animated: Bool = false) {
+        guard isPresented != isVisible else { return }
+        // A different tab already played the entrance. Restoring its layout
+        // during selection must not animate the same click a second time.
+        animatesWorkspaceEntrance = animated
+        // Only evict the previous workspace when its own column disappears.
+        // A toggle on another tab may never change this window's layout.
+        if !isVisible, Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
+        isPresented = isVisible
         guard let window = current.window else { return }
+        collapsedHere = mode == .workspace && !isVisible && animated
         if theme == .liquidGlass { syncInterfaceTheme() }
         window.syncSidebarTabBar()
         window.contentView?.invalidateIntrinsicContentSize()
         window.invalidateRestorableState()
-        refresh()
     }
 
     var windowTabs: [TerminalSidebarTab] {
@@ -355,13 +425,24 @@ final class TerminalSidebarModel: ObservableObject {
 
     func refresh() {
         guard let window = current.window else { return }
-        let group = isVisible || showsAgentOverview || showsServices ? window.tabGroup : nil
+        let group = window.tabGroup
+        if group?.selectedWindow == nil || group?.selectedWindow === window { syncVisibility() }
         if observedGroup !== group {
             observedGroup = group
             // AppKit can still be moving a tab while KVO is firing. Rebind
             // on the next turn, after the window has joined its new group.
             windowsObservation = group?.observe(\.windows) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.refresh() }
+                DispatchQueue.main.async {
+                    guard let self, let window = self.current.window else { return }
+                    if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
+                    // Native reorders affect shortcuts even with a hidden sidebar.
+                    // Only the selected controller needs to relabel the group.
+                    if window.tabGroup?.selectedWindow === window, let controller = window.terminalController {
+                        controller.relabelTabs()
+                    } else {
+                        self.refresh()
+                    }
+                }
             }
             selectionObservation = group?.observe(\.selectedWindow) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.refresh() }
@@ -370,6 +451,11 @@ final class TerminalSidebarModel: ObservableObject {
 
         guard isVisible, group?.selectedWindow == nil || group?.selectedWindow === window else {
             if !tabs.isEmpty {
+                if mode == .workspace, isVisible, !showsServices, !showsAgentOverview,
+                   gitPreview == nil, group?.selectedWindow != nil {
+                    Self.discardPreviousWorkspace()
+                    Self.previousWorkspace = self
+                }
                 tabs = []
             } else if showsAgentOverview || showsServices {
                 // The hidden sidebar has no published rows to invalidate the sheet.
@@ -381,7 +467,9 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func showWindowTabs() {
+        syncVisibility()
         guard isVisible else { return }
+        if Self.previousWorkspace === self { Self.previousWorkspace = nil }
         let ordered = windowTabs
         if !tabs.elementsEqual(ordered, by: { $0 === $1 }) { tabs = ordered }
     }
@@ -447,6 +535,16 @@ extension TerminalController {
             return
         }
         updateSidebars(visible: !sidebar.isVisible, mode: sidebar.mode)
+
+        // Finish the reveal before the next tab activation can inherit both
+        // terminal layouts. Let this action return before committing the frame.
+        if sidebar.isVisible, let window, window.isKeyWindow, window.tabGroup != nil {
+            DispatchQueue.main.async { [weak window, weak sidebar] in
+                guard let window, window.isKeyWindow, sidebar?.mode == .workspace,
+                      sidebar?.isPresented == true, window.contentView?.needsLayout == true else { return }
+                CATransaction.flush()
+            }
+        }
     }
 
     func setLightTabPosition(_ position: TerminalTabPosition) {

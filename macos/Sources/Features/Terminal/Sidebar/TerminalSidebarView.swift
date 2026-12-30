@@ -5,7 +5,7 @@ struct TerminalSidebarView: View {
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
-        if model.isVisible {
+        if model.isPresented {
             VStack(spacing: 0) {
                 if let previous = model.returnTarget {
                     Button { model.returnToSession(previous) } label: {
@@ -21,7 +21,7 @@ struct TerminalSidebarView: View {
                 }
                 if model.mode == .workspace {
                     TerminalWorkspaceView(model: model)
-                        .modifier(TerminalEntrance.sidebar)
+                        .modifier(TerminalEntrance.sidebar(animated: model.animatesWorkspaceEntrance))
                 } else {
                     tabList
                         .modifier(TerminalEntrance.sidebar)

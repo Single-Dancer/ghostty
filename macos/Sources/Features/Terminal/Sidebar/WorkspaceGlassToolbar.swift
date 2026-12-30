@@ -9,18 +9,29 @@ extension TerminalWindow {
         guard styleMask.contains(.titled) else { return false }
 #if compiler(>=6.2)
         guard #available(macOS 27.0, *) else { return false }
+        let originalTransparency = titlebarTransparencyBeforeGlass
         if model.usesGlass {
+            if originalTransparency == nil { titlebarTransparencyBeforeGlass = titlebarAppearsTransparent }
             if workspaceControls == nil {
                 workspaceControls = WorkspaceGlassToolbar(model: model, window: self)
             }
             workspaceControls?.observeGroupPositions()
             titleVisibility = .hidden
             standardWindowButton(.documentIconButton)?.isHidden = true
-            titlebarAppearsTransparent = true
-        } else if let controls = workspaceControls {
-            controls.remove(from: self)
+            if !titlebarAppearsTransparent { titlebarAppearsTransparent = true }
+        } else {
+            workspaceControls?.remove(from: self)
             workspaceControls = nil
+            // Changing material makes AppKit detach and reattach the entire
+            // native tab strip. Keep it stable across workspace toggles.
+            let keepTransparent = self is TransparentTitlebarTerminalWindow &&
+                model.mode == .workspace && model.theme == .liquidGlass
+            if !keepTransparent, let original = titlebarTransparencyBeforeGlass {
+                titlebarTransparencyBeforeGlass = nil
+                if titlebarAppearsTransparent != original { titlebarAppearsTransparent = original }
+            }
         }
+        if originalTransparency != titlebarTransparencyBeforeGlass { syncWorkspaceTabTitle() }
 #endif
         return workspaceControls != nil
     }
@@ -32,7 +43,6 @@ extension TerminalWindow {
 final class WorkspaceGlassToolbar {
     private let leading = NSTitlebarAccessoryViewController()
     private let trailing = NSTitlebarAccessoryViewController()
-    private let originalTransparency: Bool
     private let originalVisibility: NSWindow.TitleVisibility
     private let originalIconHidden: Bool
     private var positionObservers: Set<AnyCancellable> = []
@@ -43,7 +53,6 @@ final class WorkspaceGlassToolbar {
     @available(macOS 27.0, *)
     init(model: TerminalSidebarModel, window: TerminalWindow) {
         originalVisibility = window.titleVisibility
-        originalTransparency = window.titlebarAppearsTransparent
         originalIconHidden = window.standardWindowButton(.documentIconButton)?.isHidden ?? false
 #if compiler(>=6.2)
         leading.layoutAttribute = .left
@@ -52,12 +61,12 @@ final class WorkspaceGlassToolbar {
         let search = NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage())
         leading.view = Self.group([
             inset, search,
-            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: false).interfaceLanguage()),
+            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, size: model.windowSize, context: false).interfaceLanguage()),
         ])
         trailing.layoutAttribute = .right
         let actions = NonDraggableHostingView(rootView: WorkspaceToolbarActions(model: model).interfaceLanguage())
         trailing.view = Self.group([
-            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, context: true).interfaceLanguage()),
+            NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, size: model.windowSize, context: true).interfaceLanguage()),
             actions,
         ])
         for accessory in [leading, trailing] {
@@ -135,7 +144,6 @@ final class WorkspaceGlassToolbar {
         updateWidth?.isActive = false
         leading.removeFromParent()
         trailing.removeFromParent()
-        window.titlebarAppearsTransparent = originalTransparency
         window.titleVisibility = originalVisibility
         // AppKit skips creating the proxy if the directory changed while the title
         // was hidden, for example when restoring focus after the command palette.
@@ -210,10 +218,11 @@ private struct WorkspaceToolbarTitle: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var tab: TerminalSidebarTab
+    @ObservedObject var size: TerminalSidebarModel.WindowSize
     let context: Bool
 
     var body: some View {
-        let remaining = model.windowWidth - model.glassColumnWidth - 145 - TerminalDisplayOptions.accessoryWidth
+        let remaining = size.width - model.glassColumnWidth - 145 - TerminalDisplayOptions.accessoryWidth
         let titleWidth = min(260, remaining * 0.48)
         if context {
             let width = min(540, remaining - titleWidth)
