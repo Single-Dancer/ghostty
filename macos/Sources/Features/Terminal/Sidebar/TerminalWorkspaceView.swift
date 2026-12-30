@@ -198,13 +198,15 @@ struct TerminalWorkspaceView: View {
         rows(WorkspaceSection(project: project, entries: grouped[nil] ?? []), selection: target?.id)
     }
 
-    private func rows(_ section: WorkspaceSection, selection: UUID?) -> some View {
-        ForEach(section.entries) { entry in
-            WorkspaceSessionRow(
-                model: model, entry: entry, section: section,
-                projects: catalog.projects, selected: !model.showsServices && entry.id == selection,
-                status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels
-            )
+    @ViewBuilder private func rows(_ section: WorkspaceSection, selection: UUID?) -> some View {
+        if !section.entries.isEmpty {
+            WorkspaceSessionList(section.entries, model: model, selection: selection) { entry, selected in
+                WorkspaceSessionRow(
+                    model: model, entry: entry, section: section,
+                    projects: catalog.projects, selected: selected,
+                    status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels
+                )
+            }
         }
     }
 

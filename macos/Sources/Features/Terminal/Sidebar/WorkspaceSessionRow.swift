@@ -66,6 +66,8 @@ struct WorkspaceSessionRow: View {
     private var surface: Ghostty.SurfaceView { entry.surface }
     private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
 
+    static func height(usesGlass: Bool) -> CGFloat { usesGlass ? 42 : 41 }
+
     var body: some View {
         let isProjectSession = section.project != nil
         Button { model.selectSession(surface) } label: {
@@ -93,15 +95,17 @@ struct WorkspaceSessionRow: View {
             }
             .padding(.horizontal, model.usesGlass ? 9 : 12)
             .padding(.leading, isProjectSession && model.usesGlass ? 15 : 0)
-            .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 42 : 41, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Self.height(usesGlass: model.usesGlass), alignment: .leading)
             .contentShape(Rectangle())
+            .anchorPreference(key: WorkspaceSessionSelection.self, value: .bounds) { selected ? $0 : nil }
             .background {
+                let highlight = hovered && !selected
                 if model.usesGlass {
-                    GlassSidebarSelection(selected: selected, hovered: hovered)
+                    GlassSidebarSelection(selected: false, hovered: highlight)
                 } else {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(selected ? Color.accentColor.opacity(0.23) : model.foreground.opacity(hovered ? 0.07 : 0))
-                        .modifier(SidebarHighlightMotion(selected: selected, hovered: hovered))
+                        .fill(model.foreground.opacity(highlight ? 0.07 : 0))
+                        .modifier(SidebarHighlightMotion(selected: false, hovered: highlight))
                 }
             }
         }
