@@ -41,9 +41,27 @@ struct ButtonFeedback: ViewModifier {
     let pressed: Bool
     var style = FeedbackButtonStyle()
     @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(enabled ? 1 : 0.45)
+            .overlay {
+                ButtonFeedbackOverlay(pressed: pressed, hovered: hovered, style: style)
+            }
+            .onHover { inside in
+                if style.showsHover { hovered = inside }
+            }
+    }
+}
+
+struct ButtonFeedbackOverlay: View {
+    let pressed: Bool
+    let hovered: Bool
+    let style: FeedbackButtonStyle
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var hovered = false
 
     private enum Phase { case idle, hover, down }
 
@@ -53,20 +71,7 @@ struct ButtonFeedback: ViewModifier {
         return style.showsHover && hovered ? .hover : .idle
     }
 
-    func body(content: Content) -> some View {
-        content
-            .opacity(enabled ? 1 : 0.45)
-            .overlay {
-                feedback
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .onHover { inside in
-                if style.showsHover { hovered = inside }
-            }
-    }
-
-    private var feedback: some View {
+    var body: some View {
         let down = state == .down
         let increased = contrast == .increased
         let fill = down ? 0.18 : state == .hover ? 0.075 : 0
@@ -77,6 +82,8 @@ struct ButtonFeedback: ViewModifier {
             .inset(by: down && !reduceMotion ? 1 : 0)
         return shape.fill(style.color.opacity(fill))
             .overlay(shape.strokeBorder(style.color.opacity(border)))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
             .animation(reduceMotion || down ? nil : .easeOut(duration: state == .hover ? 0.10 : 0.14), value: state)
     }
 }

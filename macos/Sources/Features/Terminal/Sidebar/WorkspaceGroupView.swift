@@ -13,7 +13,7 @@ struct WorkspaceGroupHeader: View {
         let selected = section.sessions.contains { $0 === model.focusedSession }
         let instances = Set(section.sessions.compactMap { $0.workspaceAgent?.instanceID })
         let pending = center.snapshot.pending.filter { instances.contains($0.id) }.count
-        HStack(spacing: 2) {
+        WorkspaceHeader(model: model) {
             Button(action: toggle) {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
@@ -33,19 +33,21 @@ struct WorkspaceGroupHeader: View {
                     }
                 }
                 .font(.system(size: 12, weight: .medium))
+                .padding(.leading, 3)
                 .frame(minHeight: 26)
                 .contentShape(Rectangle())
             }
             .accessibilityHint(group.isCollapsed ? localized("Expand Task Group") : localized("Collapse Task Group"))
+        } actions: {
             Button(action: newSession) {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
-                    .frame(width: 24, height: 26).contentShape(Rectangle())
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .accessibilityLabel(localized("New session in \(group.name)"))
             .help("New Session in Task Group")
         }
-        .padding(.leading, 22)
+        .padding(.leading, 19)
         .contextMenu {
             Button("New Session…", action: newSession)
             Button("New Shell") { model.openSession(in: project, groupID: group.id) }

@@ -97,6 +97,97 @@ struct ControlFeedbackTests {
         }
     }
 
+    @Test func projectHeaderSharesRowFeedbackButKeepsActionsIndependent() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        catalog.rename(project.id, to: "Build")
+        let model = TerminalSidebarModel()
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
+            .interfaceLanguage()
+            .frame(width: 236, height: 400)
+            .background(Color.white)
+            .environment(\.colorScheme, .light))
+        let window = show(host)
+        defer { window.close() }
+
+        // Probe blank pixels inside the chevron, title and add regions.
+        let columns: [CGFloat] = [14, 125, 210]
+        let idle = try sample(host, at: columns, y: 85)
+        let add = CGPoint(x: 217, y: 91)
+        let addRegion = CGRect(origin: add, size: .zero).insetBy(dx: -16, dy: -16)
+        let idleAdd = try snapshot(host, in: addRegion)
+        for column in [CGFloat(17), 80, add.x] {
+            try send(.leftMouseDown, in: host, x: column, y: add.y)
+            let pressed = try sample(host, at: columns, y: 85)
+            let adding = column == add.x
+            for index in columns.indices {
+                let highlighted = idle[index] - pressed[index] > 0.1
+                #expect(highlighted == (!adding || index == 2))
+            }
+            if adding {
+                // Reduce Motion removes the press inset. Compare the actual
+                // pixel extents so either appearance must still be square.
+                let pressedAdd = try snapshot(host, in: addRegion)
+                let highlight = try changedBounds(from: idleAdd, to: pressedAdd)
+                #expect(!highlight.isNull)
+                #expect(highlight.width == highlight.height)
+            }
+            try send(.leftMouseDragged, in: host, x: 280, y: add.y)
+            try send(.leftMouseUp, in: host, x: 280, y: add.y)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            #expect(try sample(host, at: columns, y: 85) == idle)
+        }
+        #expect(model.newSessionRequest == nil)
+        #expect(catalog.projects.first?.isCollapsed == false)
+        try checkProjectMenu(in: host, center: CGPoint(x: add.x - 26, y: add.y))
+        #expect(model.toolRequest == nil)
+        #expect(model.newSessionRequest == nil)
+        try send(.leftMouseDown, in: host, x: add.x, y: add.y)
+        try send(.leftMouseUp, in: host, x: add.x, y: add.y)
+        #expect(model.newSessionRequest?.project.id == project.id)
+    }
+
+    private func checkProjectMenu(in host: NSView, center: CGPoint) throws {
+        let region = CGRect(origin: center, size: .zero).insetBy(dx: -16, dy: -16)
+        let idle = try snapshot(host, in: region)
+        var tracking: Result<NSBitmapImageRep, Error>?
+        let capture: @MainActor () -> Void = {
+            tracking = Result { try snapshot(host, in: region) }
+        }
+        let notifications = NotificationCenter.default
+        let observer = notifications.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu else { return }
+                // AppKit tracks the popup in a nested run loop. Capture the
+                // button there, before dismissal removes its pressed state.
+                let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        defer { menu.cancelTracking() }
+                        #expect(menu.item(withTitle: localized("Browse Files…")) != nil)
+                        capture()
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+        defer { notifications.removeObserver(observer) }
+        // Inside the square's corner, outside the native symbol's bounds.
+        try send(.leftMouseDown, in: host, x: center.x + 10, y: center.y - 10)
+        // SwiftUI can defer presenting the menu until the next event loop turn.
+        let deadline = Date(timeIntervalSinceNow: 1)
+        while tracking == nil && Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        try send(.leftMouseUp, in: host, x: center.x + 10, y: center.y - 10)
+        let pressed = try #require(tracking).get()
+        let highlight = try changedBounds(from: idle, to: pressed)
+        #expect(!highlight.isNull)
+        #expect(highlight.width == highlight.height)
+    }
+
     @Test func selectedTabStillRespondsWithoutMovingItsEdge() throws {
         let model = TerminalSidebarModel()
         model.current.title = "Build"
@@ -182,10 +273,29 @@ struct ControlFeedbackTests {
         ))
     }
 
-    private func sample(_ host: NSView, at columns: [CGFloat], y: CGFloat? = nil) throws -> [CGFloat] {
+    private func snapshot(_ host: NSView, in rect: CGRect) throws -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded()
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: rect))
+        host.cacheDisplay(in: rect, to: bitmap)
+        return bitmap
+    }
+
+    private func changedBounds(from idle: NSBitmapImageRep, to pressed: NSBitmapImageRep) throws -> CGRect {
+        try #require(idle.pixelsWide == pressed.pixelsWide && idle.pixelsHigh == pressed.pixelsHigh)
+        var bounds = CGRect.null
+        for y in 0..<idle.pixelsHigh {
+            for x in 0..<idle.pixelsWide {
+                let before = try #require(idle.colorAt(x: x, y: y))
+                let after = try #require(pressed.colorAt(x: x, y: y))
+                guard abs(before.redComponent - after.redComponent) > 0.1 else { continue }
+                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        return bounds
+    }
+
+    private func sample(_ host: NSView, at columns: [CGFloat], y: CGFloat? = nil) throws -> [CGFloat] {
+        let bitmap = try snapshot(host, in: host.bounds)
         let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
         return try columns.map { column in
             let color = try #require(bitmap.colorAt(x: Int(column * scale), y: Int((y ?? host.bounds.midY) * scale)))

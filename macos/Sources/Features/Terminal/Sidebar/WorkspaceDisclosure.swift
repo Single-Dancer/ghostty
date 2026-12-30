@@ -10,6 +10,45 @@ struct WorkspaceScrollTarget: Equatable {
     var reactivation: UInt64 = 0
 }
 
+/// Disclosure and navigation keep separate actions, but share one highlight
+/// across the row. Accessory buttons still track their own square labels.
+struct WorkspaceHeader<Primary: View, Actions: View>: View {
+    let model: TerminalSidebarModel
+    @ViewBuilder let primary: () -> Primary
+    @ViewBuilder let actions: () -> Actions
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            HStack(spacing: 0, content: primary)
+                .buttonStyle(RowButtonStyle())
+                .onHover { hovered = $0 }
+            actions()
+        }
+        .padding(.trailing, model.usesGlass ? 2 : 0)
+        .overlayPreferenceValue(RowPressed.self) { pressed in
+            ButtonFeedbackOverlay(
+                pressed: pressed, hovered: hovered,
+                style: FeedbackButtonStyle(cornerRadius: 8, color: model.foreground)
+            )
+        }
+    }
+
+    private struct RowButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.preference(key: RowPressed.self, value: configuration.isPressed)
+        }
+    }
+
+    private struct RowPressed: PreferenceKey {
+        static var defaultValue: Bool { false }
+
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
+    }
+}
+
 /// The catalog is shared, but only the window receiving the click should
 /// animate. Other windows may have many more rows in the same project.
 struct WorkspaceDisclosure<Header: View, Rows: View>: View {

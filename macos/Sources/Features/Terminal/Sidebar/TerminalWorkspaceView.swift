@@ -218,12 +218,13 @@ struct TerminalWorkspaceView: View {
     private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection, toggle: @escaping () -> Void) -> some View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
         let selectedHeader = project.isCollapsed && selected
-        return HStack(spacing: 2) {
+        let height: CGFloat = model.usesGlass ? 31 : 28
+        return WorkspaceHeader(model: model) {
             Button(action: toggle) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(project.isCollapsed ? 0 : 90))
-                    .frame(width: 20, height: 28)
+                    .frame(width: 20, height: height)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(project.isCollapsed ? localized("Expand Project") : localized("Collapse Project"))
@@ -244,25 +245,27 @@ struct TerminalWorkspaceView: View {
                         .truncationMode(.middle)
                 }
                 .font(.system(size: model.usesGlass ? 14 : 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 31 : 28, alignment: .leading)
+                .padding(.leading, 2)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(Text(verbatim: project.name))
             .accessibilityAddTraits(selectedHeader ? .isSelected : [])
             .help(project.directory.path)
+        } actions: {
             Menu {
                 WorkspaceToolMenu(model: model, project: project)
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 24, height: 28)
+                Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .menuStyle(.button).menuIndicator(.hidden).fixedSize()
             .help("Project Tools")
             .accessibilityLabel(localized("Tools for \(project.name)"))
             if project.conversations?.isEmpty == false {
                 Button { model.historyProject = project } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 13))
-                        .frame(width: 24, height: 28)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .help("Recent Conversations")
@@ -271,13 +274,12 @@ struct TerminalWorkspaceView: View {
             Button { model.newSessionRequest = .init(project: project) } label: {
                 Image(systemName: "plus")
                     .font(.system(size: model.usesGlass ? 13 : 12, weight: .medium))
-                    .frame(width: 24, height: 28)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(localized("New session in \(project.name)"))
             .help("Start a Codex, Claude Code, or shell session")
         }
-        .padding(.trailing, model.usesGlass ? 2 : 0)
         .background {
             if model.usesGlass && selectedHeader {
                 GlassSidebarSelection(selected: true, hovered: false)
