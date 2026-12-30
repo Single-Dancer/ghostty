@@ -9,9 +9,9 @@ struct MoonlitPerformance {
         "夷则", "南吕", "无射", "应钟", "清黄钟", "清大吕", "清太簇", "清夹钟",
     ]
 
-    // The score and any in-flight transition survive a narrow window's
-    // Metal layer. All updates run on the renderer's serial queue.
-    final class Progress {
+    // A detached tab copies the whole performance, including any unfinished
+    // transition. Its next pluck must not move the original window's moon.
+    struct Progress {
         // A 1/8-lit crescent is one score away from full. At the same angular
         // speed the remaining arc to new moon takes about five more plucks.
         private static let crescentAngle = acos(2.0 * 0.125 - 1)
@@ -44,7 +44,7 @@ struct MoonlitPerformance {
             return SIMD2(Float(horizontal), Float(cos(angle)))
         }
 
-        fileprivate func nextPitch() -> Int {
+        fileprivate mutating func nextPitch() -> Int {
             let count = MoonlitPerformance.pitchNames.count
             let pitch = plucks % count
             plucks += 1
@@ -60,7 +60,7 @@ struct MoonlitPerformance {
             return pitch
         }
 
-        private func nextInterval(after pitch: Int) -> TimeInterval {
+        private mutating func nextInterval(after pitch: Int) -> TimeInterval {
             // Three fast gaps and one slow gap still give the oldest of four
             // drifting seals its full 2.8 seconds to fade.
             if intervalsLeft == 0 {
@@ -78,20 +78,20 @@ struct MoonlitPerformance {
             return 0.48...0.65
         }
 
-        fileprivate func finishCommand() {
+        fileprivate mutating func finishCommand() {
             // Independent commands keep the same debounce regardless of the phrase.
             guard interval > 0, interval != 0.6 else { return }
             interval = 0.6
             stepsPerSecond = 1 / interval
         }
 
-        fileprivate func advance(by seconds: TimeInterval) {
+        fileprivate mutating func advance(by seconds: TimeInterval) {
             if !readyForPluck { elapsed += seconds }
             remainingSteps = max(0, remainingSteps - seconds * stepsPerSecond)
         }
     }
 
-    private let progress: Progress
+    private(set) var progress: Progress
     private(set) var active = false
 
     init(progress: Progress = Progress()) {

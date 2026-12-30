@@ -1,6 +1,6 @@
 import CoreText
 import Foundation
-import IOSurface
+import Metal
 import QuartzCore
 import Testing
 @testable import Ghostty
@@ -10,39 +10,39 @@ private extension MoonlitPerformance {
 }
 
 struct MoonlitPerformanceTests {
-    @Test @MainActor func firstFrameSurvivesSkippedDrawablesAndIsNotReusedAfterPresentation() throws {
-        let surface = try #require(IOSurfaceCreate([
-            kIOSurfaceWidth: 4, kIOSurfaceHeight: 4, kIOSurfaceBytesPerElement: 4,
-        ] as CFDictionary))
-        let layer = CALayer()
-        var first = MoonlitRenderer.FirstFrame()
-        #expect(!first.show(nil, on: layer))
-        #expect(first.show(surface, on: layer))
+    @Test @MainActor func handoffReplacesTransparentContentsWithoutStackingOrAnimating() throws {
+        let renderer = try #require(MoonlitRenderer.shared)
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let old = try #require(MoonlitFrame(device: device, width: 4, height: 4))
+        let shared = try #require(MoonlitFrame(device: device, width: 8, height: 4))
+        let layer = renderer.makeLayer()
+        layer.contents = old.surface
+        let output = MoonlitRenderer.Output(layer: layer, frame: shared)
+        #expect(!(layer is CAMetalLayer))
+        #expect(layer.contents as AnyObject? === shared.surface)
+        #expect(layer.sublayers?.isEmpty != false)
         layer.bounds.size = CGSize(width: 1200, height: 564)
         layer.layoutIfNeeded()
-        let overlay = try #require(layer.sublayers?.first)
-        #expect(overlay.bounds.size == layer.bounds.size)
-        #expect(overlay.animationKeys()?.isEmpty != false)
-        let skipped = first.didPresent(at: 0)
-        #expect(!skipped)
-        #expect(layer.sublayers?.count == 1)
-        let presented = first.didPresent(at: 1)
-        #expect(presented)
-        let lateRetry = first.takeRetryIfNeeded(staticFrameVisible: true)
-        #expect(!lateRetry)
-        #expect(overlay.animationKeys()?.isEmpty != false)
-        #expect(!first.show(surface, on: layer))
-        #expect(layer.sublayers?.isEmpty != false)
+        #expect(output.layer.contentsGravity == .resize)
+        #expect(layer.contents as AnyObject? === shared.surface)
+        #expect(layer.animationKeys()?.isEmpty != false)
     }
 
-    @Test @MainActor func aSkippedStaticFrameOnlyRetriesOnceWhileVisible() {
-        var first = MoonlitRenderer.FirstFrame()
-        let hidden = first.takeRetryIfNeeded(staticFrameVisible: false)
-        #expect(!hidden)
-        let retry = first.takeRetryIfNeeded(staticFrameVisible: true)
-        #expect(retry)
-        let repeated = first.takeRetryIfNeeded(staticFrameVisible: true)
-        #expect(!repeated)
+    @Test @MainActor func aSkippedStaticFrameRetriesOnceAfterBusyRendersFinish() async throws {
+        let output = MoonlitRenderer.Output(layer: CALayer(), frame: nil)
+        let renders = DispatchGroup()
+        renders.enter()
+        var attempts = 0
+        output.retryIfNeeded(for: 1, after: nil) { attempts += 1 }
+        output.staticFrameVisible = true
+        output.retryIfNeeded(for: 2, after: renders) { attempts += 1 }
+        output.retryIfNeeded(for: 3, after: nil) { attempts += 1 }
+        // Simulate a resize that keeps all GPU slots busy past the retry delay.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(attempts == 0)
+        renders.leave()
+        for _ in 0..<100 where attempts == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(attempts == 1)
     }
 
     @Test @MainActor func commandEndOverridesStaleProgressOnlyInItsOwnPane() {
@@ -138,8 +138,7 @@ struct MoonlitPerformanceTests {
     }
 
     @Test func interruptedWaningContinuesFromTheVisiblePhase() {
-        let progress = MoonlitPerformance.Progress()
-        var scene = MoonlitPerformance(progress: progress)
+        var scene = MoonlitPerformance()
         for _ in 0..<16 {
             scene.setPlaying(true, animated: true)
             scene.setPlaying(false, animated: true)
@@ -150,7 +149,7 @@ struct MoonlitPerformanceTests {
         let partial = scene.moonLight
         #expect(partial.x < 0 && partial.y > 0.99)
         scene.pause()
-        var restored = MoonlitPerformance(progress: progress)
+        var restored = MoonlitPerformance(progress: scene.progress)
         #expect(restored.moonLight == partial)
         for _ in 0..<5 { restored.advance(by: 0.2) }
         #expect(restored.moonLight.x < partial.x)
@@ -159,8 +158,7 @@ struct MoonlitPerformanceTests {
 
     @Test(arguments: [6, 10, 20], [false, true])
     func sustainedCommandResumesThroughFullMoon(frameRate: Int, rebuild: Bool) throws {
-        let progress = MoonlitPerformance.Progress()
-        var scene = MoonlitPerformance(progress: progress)
+        var scene = MoonlitPerformance()
         let frame = 1.0 / Double(frameRate)
         scene.setPlaying(true, animated: true)
         for pitch: UInt16 in [15, 0] {
@@ -173,7 +171,7 @@ struct MoonlitPerformanceTests {
             let partial = scene.moonLight
             scene.pause()
             if rebuild {
-                scene = MoonlitPerformance(progress: progress)
+                scene = MoonlitPerformance(progress: scene.progress)
                 scene.setPlaying(true, animated: true)
             }
             #expect(scene.moonLight == partial)
@@ -197,13 +195,12 @@ struct MoonlitPerformanceTests {
     }
 
     @Test func rebuildingTheBackgroundPreservesMoonAndPitchWithinOneWindow() {
-        let progress = MoonlitPerformance.Progress()
-        var scene = MoonlitPerformance(progress: progress)
+        var scene = MoonlitPerformance()
         scene.setPlaying(true, animated: true)
         scene.advance(by: 0.2)
         let partial = scene.moonIllumination
         scene.pause()
-        var restored = MoonlitPerformance(progress: progress)
+        var restored = MoonlitPerformance(progress: scene.progress)
         #expect(restored.moonIllumination == partial)
         #expect(restored.notes.isEmpty)
         #expect(MoonlitPerformance().moonIllumination < partial)

@@ -9,7 +9,7 @@ struct TerminalWindowBackground: ViewModifier {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hidesImage = false
-    @State private var moonlitProgress = MoonlitPerformance.Progress()
+    @State private var moonlitSession = MoonlitWindowSession()
     @State private var movie: Ghostty.BackgroundImage?
 
     func body(content: Content) -> some View {
@@ -67,7 +67,7 @@ struct TerminalWindowBackground: ViewModifier {
                     .overlay {
                         if background.hasMoonlitWind {
                             // The animated sky begins just above the moon (186 of 992 points).
-                            MoonlitWindView(reduceMotion: reduceMotion, progress: moonlitProgress)
+                            MoonlitWindView(reduceMotion: reduceMotion, session: moonlitSession)
                                 .padding(.top, frame.height * (186.0 / 992.0))
                         } else if let asset = background.movie {
                             TerminalBackgroundMovie(asset: asset)

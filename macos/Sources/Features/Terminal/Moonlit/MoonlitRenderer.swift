@@ -1,4 +1,3 @@
-import IOSurface
 import Metal
 import QuartzCore
 
@@ -26,7 +25,7 @@ final class MoonlitRenderer {
     private let pitchAtlas: MTLTexture
     private let noise: MTLTexture
     private let initialWind = MoonlitWind()
-    @MainActor private var initialFrame: IOSurfaceRef?
+    @MainActor private var initialFrame: MoonlitFrame?
     private static let segments = 80
     private var points = [SIMD4<Float>](repeating: .zero, count: 2 * (segments + 1))
 
@@ -79,164 +78,227 @@ final class MoonlitRenderer {
     // A single transparent overlay for tabs that have never drawn. It uses
     // the same artwork coordinates at every window size and no swap chain.
     private func makeInitialFrame() {
-        let width = 800
-        let height = 407
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false
-        )
-        descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
-        descriptor.usage = .renderTarget
-        guard let surface = IOSurfaceCreate([
-            kIOSurfaceWidth: width, kIOSurfaceHeight: height,
-            kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: 0x42475241 // BGRA
-        ] as CFDictionary),
-              let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0),
-              let command = encode(initialWind, performance: MoonlitPerformance(), into: texture) else {
+        guard let frame = MoonlitFrame(device: device, width: 800, height: 407),
+              let command = encode(initialWind, performance: MoonlitPerformance(), into: frame.texture) else {
             Ghostty.logger.warning("Could not prepare the shared Moonlit frame")
             return
         }
         command.addCompletedHandler { [weak self] buffer in
             guard buffer.status == .completed else { return }
-            DispatchQueue.main.async { self?.initialFrame = surface }
+            DispatchQueue.main.async { self?.initialFrame = frame }
         }
         command.commit()
     }
 
-    /// Keep the Metal layer visible so presentation callbacks still fire.
-    /// A dropped drawable must not uncover the bare artwork underneath.
-    @MainActor struct FirstFrame {
-        private var placeholder: CALayer? = CALayer()
-        private var retried = false
+    @MainActor func makeLayer() -> CALayer {
+        let layer = CALayer()
+        layer.isOpaque = false
+        layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        return layer
+    }
 
-        mutating func takeRetryIfNeeded(staticFrameVisible: Bool) -> Bool {
-            guard staticFrameVisible, placeholder != nil, !retried else { return false }
-            retried = true
-            return true
+    /// A fresh output identifies each selection, even when reusing the same
+    /// layer. Only the serial renderer queue accesses renderSize.
+    final class Output: @unchecked Sendable {
+        @MainActor let layer: CALayer
+        fileprivate var renderSize = CGSize.zero
+        @MainActor fileprivate var requestedSize = CGSize.zero {
+            didSet { retrySequence = nil }
+        }
+        @MainActor var staticFrameVisible = false {
+            didSet { if !staticFrameVisible { retrySequence = nil } }
+        }
+        @MainActor fileprivate var retrySequence: UInt64?
+        @MainActor private var displayedFrame: MoonlitFrame?
+
+        @MainActor init(layer: CALayer, frame: MoonlitFrame?) {
+            self.layer = layer
+            display(frame)
         }
 
-        func show(_ frame: IOSurfaceRef?, on layer: CALayer) -> Bool {
-            guard let placeholder, let frame, placeholder.superlayer == nil else { return false }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            // AppKit can resize the tab in a separate transaction. The
-            // placeholder must track its bounds without a second animation.
-            placeholder.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
-            placeholder.contents = frame
-            placeholder.frame = layer.bounds
-            placeholder.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-            layer.addSublayer(placeholder)
-            return true
+        @MainActor func retryIfNeeded(
+            for sequence: UInt64, after renders: DispatchGroup?, _ redraw: @escaping @MainActor @Sendable () -> Void
+        ) {
+            guard staticFrameVisible, retrySequence == nil else { return }
+            retrySequence = sequence
+            // A static view has no timer. On a full pool, wait for older
+            // renders and give Core Animation time to release their slots.
+            let retry: @Sendable () -> Void = { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+                    guard self?.retrySequence == sequence else { return }
+                    redraw()
+                }
+            }
+            if let renders { renders.notify(queue: .main, execute: retry) } else { retry() }
         }
 
-        mutating func didPresent(at time: CFTimeInterval) -> Bool {
-            guard time > 0 else { return false }
+        @MainActor fileprivate func display(_ frame: MoonlitFrame?) {
+            // The wind and notes are translucent. Blending the handoff
+            // frame over a tab's previous contents would draw both at once.
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            placeholder?.removeFromSuperlayer()
-            placeholder = nil
-            return true
+            layer.contents = frame?.surface
+            CATransaction.commit()
+            displayedFrame = frame
+            retrySequence = nil
+        }
+
+        @MainActor fileprivate func hide(unlessReusedBy current: Output?) {
+            if current?.layer === layer {
+                displayedFrame = nil
+            } else {
+                display(nil)
+            }
         }
     }
 
-    /// The layer is hosted by AppKit. All animation state and Metal work
-    /// run on the renderer's serial queue so nextDrawable never blocks input.
-    final class Scene {
-        let layer = CAMetalLayer()
+    /// One clock per tab group. All mutations of the simulation, timer and
+    /// active output are ordered on the renderer's serial queue.
+    final class Scene: @unchecked Sendable {
         private let renderer: MoonlitRenderer
-        private var wind = MoonlitWind()
-        private var waitingForPresentation = true
-        @MainActor private var firstFrame = FirstFrame()
-        @MainActor var staticFrameVisible = false
-        private var performance: MoonlitPerformance
-        private var previousTime: CFTimeInterval?
+        private var playback: MoonlitPlayback
         private var timer: DispatchSourceTimer?
-        private var frameRate = 0
+        private var frames = MoonlitFramePool()
+        private let inFlight = DispatchGroup()
+        private var sequence: UInt64 = 0
+        @MainActor private weak var latestOutput: Output?
+        @MainActor private var lastFrame: MoonlitFrame?
+        @MainActor private var lastCompleted: UInt64 = 0
 
-        @MainActor init(renderer: MoonlitRenderer, progress: MoonlitPerformance.Progress) {
+        @MainActor init(renderer: MoonlitRenderer, copying source: Scene? = nil) {
             self.renderer = renderer
-            self.performance = MoonlitPerformance(progress: progress)
-            layer.device = renderer.device
-            layer.pixelFormat = .bgra8Unorm
-            layer.isOpaque = false
-            layer.maximumDrawableCount = 2
+            playback = MoonlitPlayback(wind: renderer.initialWind)
+            guard let source else { return }
+            let inherited = source.lastFrame
+            lastFrame = inherited
+            renderer.worker.async { [weak self] in
+                // A detached, hidden window may retain its snapshot indefinitely.
+                if let inherited { source.frames.relinquish(inherited) }
+                self?.playback = MoonlitPlayback(wind: source.playback.wind, performance: source.playback.performance)
+            }
         }
 
         deinit {
             timer?.cancel()
         }
 
-        @MainActor func prepareFrame() {
-            let showing = firstFrame.show(renderer.initialFrame, on: layer)
-            schedule(rate: 0, redraw: true, matchInitialWind: showing)
+        @MainActor func makeOutput(for layer: CALayer, size: CGSize) -> Output {
+            let output = Output(layer: layer, frame: lastFrame ?? renderer.initialFrame)
+            latestOutput = output
+            resize(output, to: size)
+            return output
         }
 
-        func setPlaying(_ playing: Bool) {
-            renderer.worker.async { [weak self] in
-                guard let self else { return }
-                performance.setPlaying(playing, animated: frameRate > 0)
+        @MainActor func resize(_ output: Output, to size: CGSize) {
+            guard output.requestedSize != size else { return }
+            output.requestedSize = size
+            renderer.worker.async { [weak output] in output?.renderSize = size }
+        }
+
+        /// Drawing an incoming tab before AppKit selects it must neither
+        /// advance time nor take the clock away from the current tab.
+        func prepareFrame(on output: Output) {
+            renderer.worker.async { [weak self, weak output] in
+                guard let self, let output else { return }
+                render(on: output)
             }
         }
 
-        func schedule(rate: Int, redraw: Bool, matchInitialWind: Bool = false) {
-            renderer.worker.async { [weak self] in
-                guard let self else { return }
-                if matchInitialWind && waitingForPresentation { wind = renderer.initialWind }
-                if frameRate != rate { setFrameRate(rate) }
-                if rate == 0 && redraw { render() }
+        @MainActor func show(_ output: Output, rate: Int, playing: Bool, redraw: Bool) {
+            latestOutput = output
+            renderer.worker.async { [weak self, weak output] in
+                guard let self, let output else { return }
+                let previousRate = playback.frameRate
+                playback.show(output, rate: rate, playing: playing)
+                if previousRate != rate { updateTimer() }
+                // A new timer fires immediately, including after a pause.
+                if redraw && (rate == 0 || previousRate == rate) { render(on: output) }
             }
         }
 
-        private func setFrameRate(_ rate: Int) {
-            frameRate = rate
+        @MainActor func hide(_ output: Output, pause: Bool) {
+            if latestOutput === output { latestOutput = nil }
+            output.hide(unlessReusedBy: latestOutput)
+            renderer.worker.async { [weak self] in
+                guard let self else { return }
+                playback.hide(output, pause: pause)
+                if playback.frameRate == 0 { stopTimer() }
+                if pause && playback.output == nil { frames = MoonlitFramePool() }
+            }
+        }
+
+        func setPlaying(_ playing: Bool, on output: Output) {
+            renderer.worker.async { [weak self, weak output] in
+                guard let output else { return }
+                self?.playback.setPlaying(playing, on: output)
+            }
+        }
+
+        private func stopTimer() {
             timer?.cancel()
             timer = nil
-            previousTime = nil
-            guard rate > 0 else {
-                performance.pause()
-                return
-            }
+        }
+
+        private func updateTimer() {
+            stopTimer()
+            let rate = playback.frameRate
+            guard rate > 0 else { return }
             let timer = DispatchSource.makeTimerSource(queue: renderer.worker)
             timer.schedule(deadline: .now(), repeating: 1 / Double(rate), leeway: .milliseconds(4))
-            timer.setEventHandler { [weak self] in self?.render() }
+            timer.setEventHandler { [weak self] in self?.tick() }
             self.timer = timer
             timer.resume()
         }
 
-        private func render() {
-            guard layer.drawableSize.width > 0, layer.drawableSize.height > 0 else { return }
-            if frameRate > 0 {
-                let now = CACurrentMediaTime()
-                if let previousTime {
-                    let step = now - previousTime
-                    wind.advance(by: step)
-                    performance.advance(by: step)
-                }
-                previousTime = now
-            }
-            guard let drawable = layer.nextDrawable(),
-                  let command = renderer.encode(wind, performance: performance, into: drawable.texture) else {
-                if waitingForPresentation { checkPresentation(at: 0) }
+        private func tick() {
+            guard playback.frameRate > 0, let output = playback.output else {
+                stopTimer()
                 return
             }
-            if waitingForPresentation {
-                drawable.addPresentedHandler { [weak self] frame in
-                    self?.checkPresentation(at: frame.presentedTime)
+            playback.advance(to: CACurrentMediaTime())
+            render(on: output)
+        }
+
+        private func render(on output: Output) {
+            let size = output.renderSize
+            guard size.width > 0, size.height > 0 else { return }
+            sequence += 1
+            let submitted = sequence
+            let complete: @Sendable (MoonlitFrame?, Bool) -> Void = { [weak self, weak output] frame, busy in
+                DispatchQueue.main.async { [weak self, weak output] in
+                    guard let output, output.requestedSize == size else { return }
+                    self?.didComplete(on: output, sequence: submitted, frame: frame, poolBusy: busy)
                 }
             }
-            command.present(drawable)
+            guard let frame = frames.acquire(device: renderer.device, size: size) else {
+                complete(nil, frames.isFull)
+                return
+            }
+            guard let command = renderer.encode(playback.wind, performance: playback.performance, into: frame.texture) else {
+                complete(nil, false)
+                return
+            }
+            inFlight.enter()
+            command.addCompletedHandler { [inFlight] buffer in
+                complete(buffer.status == .completed ? frame : nil, false)
+                inFlight.leave()
+            }
             command.commit()
         }
 
-        private func checkPresentation(at time: CFTimeInterval) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if firstFrame.didPresent(at: time) {
-                    renderer.worker.async { self.waitingForPresentation = false }
-                } else if firstFrame.takeRetryIfNeeded(staticFrameVisible: staticFrameVisible) {
-                    // Static scenes have no timer to recover a skipped drawable.
-                    schedule(rate: 0, redraw: true)
+        @MainActor func didComplete(on output: Output, sequence: UInt64, frame: MoonlitFrame?, poolBusy: Bool = false) {
+            // Earlier animated frames can finish after the first static
+            // request. They must not replace it or cancel its pending retry.
+            guard latestOutput === output, sequence > lastCompleted, sequence > (output.retrySequence ?? 0) else { return }
+            if let frame {
+                guard output.requestedSize == CGSize(width: frame.texture.width, height: frame.texture.height) else { return }
+                lastCompleted = sequence
+                lastFrame = frame
+                output.display(frame)
+            } else {
+                output.retryIfNeeded(for: sequence, after: poolBusy ? inFlight : nil) { [weak self, weak output] in
+                    guard let self, let output, latestOutput === output, sequence > lastCompleted else { return }
+                    prepareFrame(on: output)
                 }
             }
         }
