@@ -407,7 +407,7 @@ private struct CommandRow: View {
             .cornerRadius(5)
         }
         .help(option.description ?? "")
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 5, showsHover: false))
         .onHover { hovering in
             hoveredID = hovering ? option.id : nil
         }

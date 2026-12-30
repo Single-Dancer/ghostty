@@ -38,7 +38,14 @@ struct NonNativeFullscreenTests {
         // Exercise the real group transition without hiding the menu bar or Dock.
         group.removeWindow(windows[0])
         remaining.setLightTabPosition(.top)
-        if mode == .workspace { remaining.showProjectWorkspace(nil) }
+        if mode == .workspace {
+            remaining.showProjectWorkspace(nil)
+            // The third tab inherited the mode while showing compact top tabs.
+            // AppKit can select it directly, before the next group notification.
+            let background = controllers[2].sidebar
+            #expect(background.layoutWidth == remaining.sidebar.layoutWidth)
+            #expect(!background.animatesWorkspaceEntrance)
+        }
         try #require(returning.sidebar.lightTabPosition == .left)
         try #require(returning.sidebar.layoutWidth > 0)
         saved.restoreTabGroup(for: windows[0])

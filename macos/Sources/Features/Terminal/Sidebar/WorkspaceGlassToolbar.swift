@@ -193,7 +193,7 @@ private struct WorkspaceToolbarActions: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            WorkspaceLayoutButton(model: model).frame(width: 30, height: 25)
+            WorkspaceLayoutButton(model: model, buttonSize: TerminalDisplayOptions.buttonSize)
             Divider().frame(height: 14)
             Button { model.current.window?.terminalController?.newTab(nil) } label: {
                 Image(systemName: "plus").frame(width: 30, height: 25).contentShape(Rectangle())
@@ -210,11 +210,11 @@ private struct WorkspaceToolbarActions: View {
 @available(macOS 27.0, *)
 private extension View {
     func workspaceControlGroup() -> some View {
-        self.buttonStyle(.plain)
+        self.buttonStyle(FeedbackButtonStyle(cornerRadius: 7))
             .focusable(false)
             .font(.system(size: 14, weight: .medium))
             .padding(.horizontal, 2)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 9))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

@@ -89,14 +89,15 @@ struct WorkspaceReviewCommentRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                Button(comment.resolved ? localized("Reopen") : localized("Resolve")) {
-                    notes.toggleResolved(comment.id)
+                Button { notes.toggleResolved(comment.id) } label: {
+                    StableButtonTitle(title: localized("Resolve"), alternate: localized("Reopen"), showAlternate: comment.resolved)
                 }
                 if let baseline = comment.baseline {
                     if !baseline.expired { Button("Compare Rework", action: compare) }
                 } else {
-                    if version == comment.version, !comment.resolved {
+                    if version == comment.version {
                         Button("Edit", action: edit)
+                            .hidden(when: comment.resolved)
                     }
                     Button(role: .destructive) {
                         notes.removeDraft(comment.id)

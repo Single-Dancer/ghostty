@@ -308,7 +308,7 @@ struct WorkspaceOverviewView: View {
             }
             WorkspaceOverviewSections(section: $section, hidden: hidden, unread: unread, width: size.width)
             Spacer(minLength: 0)
-            if size.width >= 720 && section == .sessions {
+            if size.width >= 720 {
                 Button {
                     layout = grid ? "list" : "grid"
                 } label: {
@@ -316,6 +316,8 @@ struct WorkspaceOverviewView: View {
                     Label(title, systemImage: grid ? "list.bullet" : "square.grid.2x2")
                         .labelStyle(.iconOnly).frame(width: 26, height: 26).help(title)
                 }
+                // Keep the section picker and adjacent controls in place on every page.
+                .hidden(when: section != .sessions)
             }
             Button { hidden.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 28, height: 26)
@@ -375,7 +377,7 @@ struct WorkspaceOverviewView: View {
                                     .background(model.background)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FeedbackButtonStyle(showsHover: false))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
                     }

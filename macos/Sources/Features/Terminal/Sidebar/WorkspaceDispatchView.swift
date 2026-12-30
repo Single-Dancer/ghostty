@@ -126,7 +126,7 @@ struct WorkspaceDispatchView: View {
                 Button { drafts.removeAll { $0.id == draft.id } } label: {
                     Image(systemName: "minus.circle")
                 }
-                .buttonStyle(.borderless).disabled(drafts.count == 1 || required).accessibilityLabel("Remove Task")
+                .buttonStyle(.feedback).disabled(drafts.count == 1 || required).accessibilityLabel("Remove Task")
                 .help(required ? localized("Remove this task from its dependents first.") : localized("Remove Task"))
             }
             if !separate && (!trees.isEmpty || draft.checkout != nil) {

@@ -179,7 +179,9 @@ private struct TabColorSwatch: View {
             .font(.system(size: 16))
             .frame(width: 20, height: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 10))
+        .accessibilityLabel(color.localizedName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(color.localizedName)
     }
 }

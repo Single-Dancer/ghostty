@@ -15,7 +15,7 @@ struct TerminalSidebarView: View {
                             .padding(.horizontal, 14)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FeedbackButtonStyle(color: model.foreground))
                     .focusable(false)
                     .help(previous.title)
                 }
@@ -154,7 +154,7 @@ private struct SidebarTabRow: View {
         Button(action: tab.select) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .truncationMode(.middle)
                 if let directory = tab.directory {
                     HStack(spacing: 5) {
@@ -182,7 +182,7 @@ private struct SidebarTabRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 9, showsHover: false, color: foreground))
         .focusable(false)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])

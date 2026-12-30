@@ -153,7 +153,7 @@ struct GitIndexButton: View {
                 switch placement {
                 case .group:
                     Button(unstage ? localized("Unstage Group") : localized("Stage Group"), action: changeIndex)
-                        .font(.callout).buttonStyle(.borderless)
+                        .font(.callout).buttonStyle(.feedback)
                         .foregroundStyle(.tint).frame(minHeight: 28)
                 case .row:
                     Button(action: changeIndex) {

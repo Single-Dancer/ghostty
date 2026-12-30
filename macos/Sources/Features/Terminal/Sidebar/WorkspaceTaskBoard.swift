@@ -61,7 +61,7 @@ struct WorkspaceTaskBoard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.feedback)
             .help(title)
             .accessibilityLabel(localized("Open \(title)"))
             if stage == .attention || stage == .waiting {

@@ -259,11 +259,15 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func inheritLayout(from source: TerminalSidebarModel) {
+        let enteringWorkspace = mode == .light && source.mode == .workspace
         hasInheritedWidths = !source.preferredWidths.isEmpty
         if preferredWidths != source.preferredWidths { preferredWidths = source.preferredWidths }
         applyLayout(mode: source.mode, visible: source.isVisible, lightTabPosition: source.lightTabPosition)
-        // A new native tab mounts its own view for the sidebar already on screen.
-        if current.window == nil, mode == .workspace, isPresented {
+        // A native tab selection can bypass makeKeyAndOrderFront. Replace the
+        // compact column with the workspace in the same layout pass. Subsequent
+        // visibility toggles within the workspace still wait for selection.
+        if enteringWorkspace { syncVisibility() }
+        if current.window == nil || enteringWorkspace, mode == .workspace, isPresented {
             animatesWorkspaceEntrance = false
         }
     }

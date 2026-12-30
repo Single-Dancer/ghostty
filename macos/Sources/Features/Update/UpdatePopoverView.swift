@@ -209,7 +209,7 @@ private struct UpdateAvailableView: View {
                     .background(Color(nsColor: .controlBackgroundColor))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.feedback)
             }
         }
     }

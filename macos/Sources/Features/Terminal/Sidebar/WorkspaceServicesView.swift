@@ -155,43 +155,65 @@ struct WorkspaceServicesView: View {
                     }.help("Launch Templates").accessibilityLabel("Launch Templates")
                 }
             }
-            .padding(.horizontal, 9).frame(height: 30).buttonStyle(.borderless)
+            .padding(.horizontal, 9).frame(height: 30).buttonStyle(.feedback)
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 5))
             ForEach(members) { row in
-                service(row, width: width).id(row.id)
+                WorkspaceServiceTableRow(model: model, row: row, width: width, protected: protected, selected: page.selected == row.id)
+                    .id(row.id)
             }
         }
     }
+}
 
-    private func service(_ row: WorkspaceServiceRow, width: CGFloat) -> some View {
-        let selected = page.selected == row.id
-        return HStack(spacing: 8) {
-            Button { page.selected = row.id } label: {
-                Text(verbatim: row.displayName(hidden: protected))
-                    .fontWeight(.medium).padding(.leading, width > 400 ? 21 : 0)
-                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
-                    .contentShape(Rectangle())
+struct WorkspaceServiceTableRow: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
+    let model: TerminalSidebarModel
+    let row: WorkspaceServiceRow
+    let width: CGFloat
+    let protected: Bool
+    let selected: Bool
+
+    var body: some View {
+        let name = row.displayName(hidden: protected)
+        HStack(spacing: 8) {
+            Text(verbatim: name)
+                .fontWeight(.medium).padding(.leading, width > 400 ? 21 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            WorkspaceServicePort(model: model, row: row, protected: protected)
+                .frame(width: 56)
+                .allowsHitTesting(row.primary != nil && !protected)
+            Group {
+                HStack(spacing: 5) {
+                    WorkspaceServiceBadge(state: row.state)
+                    Text(row.state.title).minimumScaleFactor(0.78)
+                }.frame(width: width < 360 ? 62 : 92, alignment: .leading)
+                if width >= 650 {
+                    Text(verbatim: row.cpu).frame(width: 66, alignment: .leading)
+                    Text(verbatim: row.memory).frame(width: 88, alignment: .leading)
+                    Text(verbatim: row.uptime).frame(width: 82, alignment: .leading)
+                }
             }
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(row.state.title).accessibilityIdentifier("WorkspaceServiceRow")
-            WorkspaceServicePort(model: model, row: row, protected: protected).frame(width: 56)
-            HStack(spacing: 5) {
-                WorkspaceServiceBadge(state: row.state)
-                Text(row.state.title).minimumScaleFactor(0.78)
-            }.frame(width: width < 360 ? 62 : 92, alignment: .leading)
-            if width >= 650 {
-                Text(verbatim: row.cpu).frame(width: 66, alignment: .leading)
-                Text(verbatim: row.memory).frame(width: 88, alignment: .leading)
-                Text(verbatim: row.uptime).frame(width: 82, alignment: .leading)
-            }
+            .allowsHitTesting(false)
             Menu { WorkspaceServiceActions(model: model, row: row, protected: protected) } label: {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).accessibilityLabel("Service Actions")
         }
-        .lineLimit(1).truncationMode(.middle).monospacedDigit().buttonStyle(.plain)
+        .lineLimit(1).truncationMode(.middle).monospacedDigit()
         .padding(.horizontal, 7)
-        .contentShape(Rectangle()).onTapGesture { page.selected = row.id }
+        .background {
+            // One selection target behind the cells leaves the port and menu
+            // independently clickable without nesting buttons.
+            Button { model.servicePage.selected = row.id } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(FeedbackButtonStyle(cornerRadius: 5))
+            .accessibilityLabel(Text(verbatim: name))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityValue(row.state.title).accessibilityIdentifier("WorkspaceServiceRow")
+        }
         .background(Color.accentColor.opacity(selected ? 0.24 : 0), in: RoundedRectangle(cornerRadius: 5))
         .contextMenu { WorkspaceServiceActions(model: model, row: row, protected: protected) }
     }

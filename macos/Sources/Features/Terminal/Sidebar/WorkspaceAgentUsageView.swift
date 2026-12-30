@@ -42,7 +42,7 @@ private struct WorkspaceUsageRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.feedback)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 28) { metrics }.fixedSize()
                 VStack(alignment: .leading, spacing: 8) { metrics }

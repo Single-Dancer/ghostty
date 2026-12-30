@@ -525,31 +525,14 @@ extension Ghostty {
         }
 
         struct SearchButtonStyle: ButtonStyle {
-            @State private var isHovered = false
-
             func makeBody(configuration: Configuration) -> some View {
                 configuration.label
-                    .foregroundStyle(isHovered || configuration.isPressed ? .primary : .secondary)
+                    .foregroundStyle(configuration.isPressed ? .primary : .secondary)
                     .padding(.horizontal, 2)
                     .frame(height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(backgroundColor(isPressed: configuration.isPressed))
-                    )
-                    .onHover { hovering in
-                        isHovered = hovering
-                    }
+                    .contentShape(Rectangle())
+                    .modifier(ButtonFeedback(pressed: configuration.isPressed))
                     .backport.pointerStyle(.link)
-            }
-
-            private func backgroundColor(isPressed: Bool) -> Color {
-                if isPressed {
-                    return Color.primary.opacity(0.2)
-                } else if isHovered {
-                    return Color.primary.opacity(0.1)
-                } else {
-                    return Color.clear
-                }
             }
         }
     }
@@ -848,6 +831,7 @@ extension Ghostty {
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
             }
             .contentShape(Capsule())
+            .feedbackButton(cornerRadius: 16) { isShowingPopover.toggle() }
             .backport.pointerStyle(.link)
             .popover(isPresented: $isShowingPopover, arrowEdge: position.popoverEdge) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -879,9 +863,6 @@ extension Ghostty {
                 .frame(maxWidth: 400)
                 .fixedSize(horizontal: false, vertical: true)
                 .interfaceLanguage()
-            }
-            .onTapGesture {
-                isShowingPopover.toggle()
             }
         }
 
@@ -1039,9 +1020,10 @@ extension Ghostty {
                     .padding(.vertical, 4)
                     .background(badgeBackground)
                     .foregroundStyle(badgeColor)
-                    .onTapGesture {
+                    .feedbackButton(cornerRadius: 8) {
                         showingPopover = true
                     }
+                    .accessibilityLabel("Read-only terminal")
                     .backport.pointerStyle(.link)
                     .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
                         ReadonlyPopoverView(onDisable: onDisable, isPresented: $showingPopover)
@@ -1052,8 +1034,6 @@ extension Ghostty {
 
                 Spacer()
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Read-only terminal")
         }
 
         private var badgeBackground: some View {

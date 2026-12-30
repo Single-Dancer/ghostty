@@ -30,10 +30,13 @@ struct WorkspaceNewSessionView: View {
         catalog.projects.first { $0.id == project.id }?.groups ?? []
     }
 
-    private var action: String {
-        if creating { return localized("Creating…") }
-        if created != nil { return localized("Retry Launch") }
-        return separate ? localized("Create Worktree and Start") : localized("Create Session")
+    private var actionLabel: some View {
+        let session = localized("Create Session")
+        let worktree = localized("Create Worktree and Start")
+        let retry = localized("Retry Launch")
+        let progress = localized("Creating…")
+        let start = created != nil ? retry : (separate ? worktree : session)
+        return StableButtonTitle(creating ? progress : start, fitting: [session, worktree, retry, progress])
     }
 
     var body: some View {
@@ -134,8 +137,12 @@ struct WorkspaceNewSessionView: View {
             }
             HStack {
                 Spacer()
-                Button(created == nil ? localized("Cancel") : localized("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(action, action: create).keyboardShortcut(.defaultAction)
+                Button { dismiss() } label: {
+                    StableButtonTitle(title: localized("Cancel"), alternate: localized("Close"), showAlternate: created != nil)
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(action: create) { actionLabel }
+                    .keyboardShortcut(.defaultAction)
                     .disabled(separate && (branch.isEmpty || repository == nil))
             }
         }

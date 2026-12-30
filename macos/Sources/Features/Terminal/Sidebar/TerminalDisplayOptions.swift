@@ -40,7 +40,7 @@ struct TerminalDisplayOptions: View {
             displayOptionsButton
         }
         .font(.system(size: 14, weight: .medium))
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: Self.buttonRadius))
         .focusable(false)
         .interfaceLanguage()
         .frame(width: Self.accessoryWidth, height: Self.titleHeight, alignment: .leading)

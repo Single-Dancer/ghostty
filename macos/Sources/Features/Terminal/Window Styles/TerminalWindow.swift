@@ -526,7 +526,10 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         let button = NSButton()
         button.target = terminalController
         button.action = #selector(TerminalController.splitZoom(_:))
-        button.isBordered = false
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.controlSize = .small
+        button.imagePosition = .imageOnly
         button.allowsExpansionToolTips = true
         languageObservation = InterfaceLanguageStore.shared.observe { [weak button] in
             button?.toolTip = localized("Reset Zoom")
@@ -900,10 +903,10 @@ extension TerminalWindow {
                     Button(action: action) {
                         Image("ResetZoom")
                             .foregroundColor(viewModel.isMainWindow ? .accentColor : .secondary)
+                            .frame(width: 20, height: 20)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.feedback)
                     .help("Reset Split Zoom")
-                    .frame(width: 20, height: 20)
                     Spacer()
                 }
                 // With a toolbar, the window title is taller, so we need more padding

@@ -135,7 +135,7 @@ struct WorkspaceAgentLink: View {
                 .onHover { hovered = $0 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 8, showsHover: compact || !model.usesGlass, color: model.foreground))
         .focusable(false)
         .accessibilityLabel(all ? localized("All agents, \(count)") : localized("Pending, \(count)"))
         .help(helpText)
@@ -151,7 +151,7 @@ struct WorkspaceAgentLink: View {
                                 WorkspaceAgentListRow(surface: surface, agent: agent)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FeedbackButtonStyle(showsHover: false))
                     }
                 }
                 .padding(8)
@@ -193,11 +193,15 @@ private struct WorkspaceAgentListRow: View {
 struct WorkspaceAgentBadge: View {
     let status: WorkspaceAgentStatus
     var compact = false
+    var reservesUnreadSpace = false
 
     var body: some View {
         HStack(spacing: 4) {
-            if status.unread {
-                Circle().fill(Color.blue).frame(width: 6, height: 6).accessibilityLabel("New Reply")
+            if status.unread || reservesUnreadSpace {
+                Circle().fill(status.unread ? Color.blue : .clear)
+                    .frame(width: 6, height: 6)
+                    .accessibilityLabel("New Reply")
+                    .accessibilityHidden(!status.unread)
             }
             if compact && (status.phase.needsResponse || status.phase == .running) {
                 Circle().fill(color).frame(width: 8, height: 8)

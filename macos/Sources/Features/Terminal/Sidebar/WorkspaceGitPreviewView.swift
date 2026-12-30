@@ -66,7 +66,7 @@ struct WorkspaceGitPreviewView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
-            .buttonStyle(.plain)
+            .buttonStyle(.feedback)
             .onChange(of: layout.compact) { compact in
                 if !compact { review.hideFiles = false }
                 if compact && !review.showDetail { review.showFileList() }

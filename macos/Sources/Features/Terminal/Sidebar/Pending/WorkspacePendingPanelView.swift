@@ -45,7 +45,7 @@ struct WorkspacePendingPanelView: View {
             }
             footer
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.feedback)
         .lineLimit(1)
     }
 
@@ -172,11 +172,22 @@ struct WorkspacePendingPanelView: View {
                 if let row = state.selected {
                     if !row.isPrivate {
                         let open = state.previewID != nil
-                        shortcut(open ? "esc" : pendingPanelText("Space"),
-                                 open ? pendingPanelText("Hide") : localized("Preview"),
-                                 panel.togglePreview)
+                        let title = open ? pendingPanelText("Hide") : localized("Preview")
+                        Button(action: panel.togglePreview) {
+                            ZStack {
+                                shortcut(pendingPanelText("Space"), localized("Preview")).hidden(when: open)
+                                shortcut("esc", pendingPanelText("Hide")).hidden(when: !open)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(title)
+                        .help(title)
                     }
-                    shortcut(nil, pendingPanelText("Jump")) { center.visit(row) }
+                    Button { center.visit(row) } label: {
+                        shortcut(nil, pendingPanelText("Jump"))
+                    }
+                    .accessibilityLabel(pendingPanelText("Jump"))
+                    .help(pendingPanelText("Jump"))
                 }
             }
             .frame(height: 42)
@@ -218,24 +229,20 @@ struct WorkspacePendingPanelView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func shortcut(_ key: String?, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Group {
-                    if let key { Text(key) } else { Image(systemName: "return") }
-                }
-                .font(.system(size: 10.5, weight: .medium))
-                .padding(.horizontal, 5)
-                .frame(minWidth: 22, minHeight: 18)
-                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-                .fixedSize()
-                Text(title).font(.system(size: 11.5)).foregroundStyle(Color.pendingDetail)
+    private func shortcut(_ key: String?, _ title: String) -> some View {
+        HStack(spacing: 5) {
+            Group {
+                if let key { Text(key) } else { Image(systemName: "return") }
             }
-            .frame(height: 30)
-            .contentShape(Rectangle())
+            .font(.system(size: 10.5, weight: .medium))
+            .padding(.horizontal, 5)
+            .frame(minWidth: 22, minHeight: 18)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+            .fixedSize()
+            Text(title).font(.system(size: 11.5)).foregroundStyle(Color.pendingDetail)
         }
-        .accessibilityLabel(title)
-        .help(title)
+        .frame(height: 30)
+        .contentShape(Rectangle())
     }
 }

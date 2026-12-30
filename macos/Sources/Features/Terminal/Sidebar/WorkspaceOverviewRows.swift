@@ -49,7 +49,7 @@ struct WorkspaceOverviewList: View {
                         Button { open(session.surface) } label: {
                             Image(systemName: "arrow.up.right").frame(width: 22, height: 26)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.feedback)
                         .accessibilityLabel(localized("Open \(session.title(hidden: hidden))"))
                     }
                     if !hidden, preview == session.id {
@@ -70,8 +70,8 @@ struct WorkspaceOverviewList: View {
             Divider()
             HStack {
                 if !hidden {
-                    Button(preview == selection ? localized("Hide Preview") : localized("Preview")) {
-                        preview = preview == selection ? nil : selection
+                    Button { preview = preview == selection ? nil : selection } label: {
+                        StableButtonTitle(title: localized("Preview"), alternate: localized("Hide Preview"), showAlternate: preview == selection)
                     }
                     .keyboardShortcut(focused ? KeyboardShortcut(.space, modifiers: []) : nil)
                 }

@@ -48,6 +48,7 @@ struct GitHistoryRow: View {
                 }
                 .frame(height: height).contentShape(Rectangle())
             }
+            .buttonStyle(FeedbackButtonStyle(showsHover: false))
             .accessibilityHint("View Commit Changes")
             .accessibilityValue(parentLabel)
             .accessibilityAddTraits(selected ? .isSelected : [])

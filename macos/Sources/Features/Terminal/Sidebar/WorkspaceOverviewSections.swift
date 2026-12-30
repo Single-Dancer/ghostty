@@ -32,11 +32,12 @@ struct WorkspaceOverviewSections: View {
             }
             HStack(spacing: 6) {
                 picker.pickerStyle(.menu).frame(maxWidth: 168)
-                if unread > 0 && section != .inbox {
+                if unread > 0 {
                     Button { section = .inbox } label: {
                         Label("\(unread)", systemImage: "bell.fill").monospacedDigit()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.feedback)
+                    .hidden(when: section == .inbox)
                     .accessibilityLabel(localized("Notifications, \(unread) unread"))
                 }
             }

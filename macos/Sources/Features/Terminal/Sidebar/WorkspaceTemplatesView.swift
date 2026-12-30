@@ -128,7 +128,7 @@ struct WorkspaceTemplatesView: View {
                                 Button { removing = template } label: {
                                     Image(systemName: "trash").frame(width: 24, height: 24)
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.feedback)
                                 .accessibilityLabel(localized("Remove template “\(template.name)”?"))
                             }.padding(.vertical, 10)
                             Divider()

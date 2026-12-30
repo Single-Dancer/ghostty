@@ -50,9 +50,10 @@ struct SecureInputOverlay: View {
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.gray, lineWidth: 1)
                     )
-                    .onTapGesture {
+                    .feedbackButton(cornerRadius: 12) {
                         isPopover = true
                     }
+                    .accessibilityLabel("Secure Keyboard Entry")
                     .backport.pointerStyle(.link)
                     .popover(isPresented: $isPopover, arrowEdge: .bottom) {
                         Text("""

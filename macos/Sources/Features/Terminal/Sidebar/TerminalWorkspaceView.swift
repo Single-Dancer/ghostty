@@ -136,7 +136,7 @@ struct TerminalWorkspaceView: View {
             }
             .disabled(catalog.storageError != nil)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(color: model.foreground))
         .focusable(false)
     }
 

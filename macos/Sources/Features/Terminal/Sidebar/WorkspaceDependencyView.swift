@@ -75,7 +75,7 @@ struct WorkspaceDependencyView: View {
                 .frame(minHeight: 32)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.feedback)
             .popover(isPresented: $showing) {
                 details(batches, in: visible).interfaceLanguage()
             }

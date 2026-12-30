@@ -75,7 +75,7 @@ struct WorkspaceSessionRow: View {
                 sessionIcon
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: displayTitle)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .font(.system(size: 13, weight: .medium))
                     detail
                         .font(.system(size: 11))
                         .foregroundStyle(model.foreground.opacity(model.usesGlass ? 0.83 : 0.65))
@@ -87,7 +87,8 @@ struct WorkspaceSessionRow: View {
                 .frame(maxWidth: model.usesGlass ? .infinity : nil, alignment: .leading)
                 if let status {
                     if !model.usesGlass { Spacer(minLength: 0) }
-                    WorkspaceAgentBadge(status: status, compact: model.usesGlass)
+                    // Focusing a live session can clear its unread dot without changing its phase.
+                    WorkspaceAgentBadge(status: status, compact: model.usesGlass, reservesUnreadSpace: !status.phase.finished)
                 } else if commandState.isRunning || commandState.failedExitCode != nil {
                     if !model.usesGlass { Spacer(minLength: 0) }
                     WorkspaceCommandBadge(state: commandState, compact: model.usesGlass)
@@ -109,6 +110,7 @@ struct WorkspaceSessionRow: View {
                 }
             }
         }
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 7, showsHover: false, color: model.foreground))
         .focusable(false)
         .padding(.leading, isProjectSession && !model.usesGlass ? 13 : 0)
         .onDrag {

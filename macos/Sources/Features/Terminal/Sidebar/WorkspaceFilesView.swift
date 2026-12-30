@@ -64,7 +64,9 @@ struct WorkspaceFilesView: View {
                 Divider()
                 HStack {
                     if let selected {
-                        Button(copied ? localized("Copied") : localized("Copy Path")) { use(root, selected, paste: false) }
+                        Button { use(root, selected, paste: false) } label: {
+                            StableButtonTitle(title: localized("Copy Path"), alternate: localized("Copied"), showAlternate: copied)
+                        }
                         Button("Insert Path in Terminal") { use(root, selected, paste: true) }
                             .disabled(source == nil)
                     } else {
@@ -192,21 +194,22 @@ private struct WorkspaceFilesList: View {
         } label: {
             HStack(spacing: 6) {
                 if item.folder {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
+                    Image(systemName: "chevron.right").font(.caption2)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 10)
                     Image(systemName: "folder").foregroundStyle(Color.accentColor)
                 } else {
                     Image(systemName: item.isMarkdown ? "doc.richtext" : "doc.text").foregroundStyle(.secondary)
                 }
                 Text(verbatim: query.isEmpty ? item.name : item.path)
                     .lineLimit(1).truncationMode(.middle)
-                    .fontWeight(active ? .medium : .regular)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 6).frame(minHeight: 27)
             .contentShape(Rectangle())
             .background(Color.accentColor.opacity(active ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.feedback)
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(item.path)
     }

@@ -110,11 +110,11 @@ struct WorkspaceSnapshotsView: View {
                                 .contentShape(Rectangle())
                                 .padding(.vertical, 10)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.feedback)
                             Button { request = Request(snapshot: snapshot, confirmation: nil) } label: {
                                 Image(systemName: "trash").frame(width: 26, height: 26)
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.feedback)
                             .accessibilityLabel(localized("Remove snapshot “\(snapshot.name)”"))
                         }
                         Divider()

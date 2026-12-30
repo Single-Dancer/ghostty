@@ -128,8 +128,10 @@ struct GitHistoryComparison: View {
             TextField("From SHA", text: $from)
             Image(systemName: "arrow.right").foregroundStyle(.secondary)
             TextField("To SHA", text: $to)
-            Button(from.isEmpty != to.isEmpty ? localized("View") : localized("Compare")) {
+            Button {
                 if let comparison { open(comparison) }
+            } label: {
+                StableButtonTitle(title: localized("Compare"), alternate: localized("View"), showAlternate: from.isEmpty != to.isEmpty)
             }
             .buttonStyle(.bordered).disabled(comparison == nil)
             .fixedSize()

@@ -73,7 +73,7 @@ struct UpdatePill: View {
             .foregroundColor(model.foregroundColor)
             .contentShape(Capsule())
         })
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 14, preservesLabelShape: true))
         .help(model.text)
         .accessibilityLabel(model.text)
     }

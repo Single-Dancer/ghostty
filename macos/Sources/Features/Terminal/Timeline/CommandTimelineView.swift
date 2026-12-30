@@ -29,7 +29,7 @@ struct TimelineClock: View {
                             in: RoundedRectangle(cornerRadius: radius))
         }
         .modifier(TerminalPanelGlass(enabled: model.theme == .liquidGlass, cornerRadius: radius))
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: radius))
         .focusable(false)
         .font(.system(size: 14, weight: .medium))
         .help(timelineText("Command Timeline"))
@@ -109,7 +109,7 @@ private struct CommandTimelineView: View {
                 Button { panel.close() } label: {
                     Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain).accessibilityLabel(localized("Close"))
+                .buttonStyle(.feedback).accessibilityLabel(localized("Close"))
             }
             if panel.protected {
                 Text(timelineText("Terminal output is unavailable or protected.")).foregroundStyle(.secondary)
@@ -156,7 +156,7 @@ private struct CommandTimelineView: View {
                     .onSubmit { panel.move(by: 0) }
                 if !panel.query.isEmpty {
                     Button { panel.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel(timelineText("Clear Search"))
+                        .buttonStyle(.feedback).accessibilityLabel(timelineText("Clear Search"))
                 }
             }
             .padding(.horizontal, 9).frame(height: 30)
@@ -174,7 +174,7 @@ private struct CommandTimelineView: View {
                                         in: RoundedRectangle(cornerRadius: 6))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.feedback)
                     .accessibilityAddTraits(panel.failedOnly == failed ? .isSelected : [])
                     .accessibilityIdentifier(failed ? "CommandTimelineFailed" : "CommandTimelineAll")
                 }
@@ -297,7 +297,7 @@ private struct TimelineRow: View {
             .background(selected ? Color.accentColor.opacity(0.23) : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.feedback)
         .accessibilityLabel([record.command, time, record.elapsed, record.status].joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

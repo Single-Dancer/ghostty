@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceLayoutButton: View {
     @ObservedObject var model: TerminalSidebarModel
+    var buttonSize = CGSize(width: 24, height: 24)
     @State private var layout: WorkspaceLayout?
     @State private var selection: (WorkspaceLayout, WorkspaceLayout.Action)?
 
@@ -11,7 +12,7 @@ struct WorkspaceLayoutButton: View {
                 layout = WorkspaceLayout(id: target.id)
             }
         } label: {
-            Image(systemName: "rectangle.split.2x1").frame(width: 24, height: 24)
+            Image(systemName: "rectangle.split.2x1").frame(width: buttonSize.width, height: buttonSize.height)
         }
         .disabled(model.focusedSession == nil)
         .help("Show Sessions in Splits")
@@ -119,7 +120,7 @@ private struct WorkspaceLayoutPicker: View {
             .background(hovered == entry.id ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 7, showsHover: false))
         .onHover { hovered = $0 ? entry.id : nil }
         .help("Move this session without stopping its processes")
     }

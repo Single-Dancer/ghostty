@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceServiceBadge: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let state: WorkspaceServiceState
 
     private var symbol: String {
@@ -110,6 +111,7 @@ extension WorkspaceServiceRow {
 }
 
 struct WorkspaceServicePort: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let row: WorkspaceServiceRow
     let protected: Bool
@@ -123,7 +125,7 @@ struct WorkspaceServicePort: View {
                 } label: {
                     Text(verbatim: ":\(endpoint.port)").foregroundColor(web ? .accentColor : .secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.feedback)
                 .help(web ? localized("Open Local Address") : localized("Copy Address"))
             } else {
                 Text(verbatim: row.port.map { ":\($0)" } ?? "—").foregroundStyle(.secondary)

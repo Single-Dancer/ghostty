@@ -16,7 +16,7 @@ struct CyclingIconView: View {
         .onHover { hovering in
             viewModel.isHovering = hovering
         }
-        .onTapGesture {
+        .feedbackButton(cornerRadius: 24) {
             viewModel.advanceToNextIcon()
         }
         .contextMenu {

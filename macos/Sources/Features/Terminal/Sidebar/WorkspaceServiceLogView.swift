@@ -84,6 +84,7 @@ struct WorkspaceServiceLogView: View {
         HStack(spacing: 9) {
             Button { frozen = frozen == nil ? visible : nil } label: {
                 Image(systemName: frozen == nil ? "pause.fill" : "play.fill")
+                    .frame(width: 14)
             }.help(frozen == nil ? localized("Pause") : localized("Resume Following"))
             .accessibilityLabel(frozen == nil ? localized("Pause") : localized("Resume Following"))
             Toggle(isOn: $errors) { Image(systemName: "exclamationmark.triangle") }

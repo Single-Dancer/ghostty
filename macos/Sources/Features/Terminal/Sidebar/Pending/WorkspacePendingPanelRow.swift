@@ -32,6 +32,7 @@ struct WorkspacePendingPanelRow: View {
                 .frame(height: WorkspacePendingPanelState.rowHeight - 2)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(FeedbackButtonStyle(cornerRadius: 14, showsHover: false))
             .accessibilityLabel(row.accessibilityLabel(at: now))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("WorkspacePendingSession")

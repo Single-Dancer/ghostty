@@ -83,7 +83,7 @@ struct WorkspaceAgentInbox: View {
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.feedback)
             .help(localized("Open \(title)"))
             Divider()
         }

@@ -204,7 +204,7 @@ private struct WorkspaceSessionSwitcher: View {
                 }
                 Spacer()
                 Button("Cancel  esc") { finish(nil) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.feedback)
                     .focusable(false)
             }
             .font(.caption)
@@ -272,7 +272,7 @@ private struct WorkspaceSessionSwitcher: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedbackButtonStyle(cornerRadius: 7, showsHover: false))
         .focusable(false)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovering in hovered = hovering ? entry.id : nil }

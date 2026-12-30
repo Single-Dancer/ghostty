@@ -87,7 +87,7 @@ private struct GitFileRow: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: path.lastPathComponent)
-                        .fontWeight(selected ? .medium : .regular).truncationMode(.middle)
+                        .truncationMode(.middle)
                     if let previous = file.oldPath {
                         Text(verbatim: "← " + previous).font(.caption).foregroundStyle(secondary)
                             .truncationMode(.head)

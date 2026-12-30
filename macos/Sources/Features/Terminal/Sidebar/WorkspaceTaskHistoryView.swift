@@ -63,7 +63,7 @@ struct WorkspaceTaskHistoryView: View {
                         Text(verbatim: task.decision?.title ?? task.phase.title).font(.callout)
                     }.contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.feedback)
                 let label = archived ? localized("Unarchive") : localized("Archive")
                 Button { history.archive(task.id, archived: !archived) } label: {
                     Label(label, systemImage: archived ? "tray.and.arrow.up" : "archivebox").labelStyle(.iconOnly)
