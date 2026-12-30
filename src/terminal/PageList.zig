@@ -1749,7 +1749,10 @@ const ReflowCursor = struct {
             self.new_rows -= 1;
         }
 
-        self.copyRowMetadata(src_row);
+        // A wider destination can already contain the start of a prompt.
+        // Merging a soft continuation must not replace that row's marker.
+        if (!self.pending_wrap and self.page_row.semantic_prompt == .none)
+            self.copyRowMetadata(src_row);
 
         var x: usize = 0;
         while (x < cols_len) {
@@ -1757,6 +1760,11 @@ const ReflowCursor = struct {
                 self.page_row.wrap = true;
                 try self.cursorScrollOrNewPage(list, cap);
                 self.copyRowMetadata(src_row);
+                // Splitting one input into multiple rows must not create
+                // more jump-to-prompt targets.
+                if (x > 0 and src_row.semantic_prompt == .prompt and
+                    cells[x].semantic_content != .output)
+                    self.page_row.semantic_prompt = .prompt_continuation;
                 self.page_row.wrap_continuation = true;
             }
 

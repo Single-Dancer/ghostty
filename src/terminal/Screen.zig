@@ -83,6 +83,9 @@ else
 /// Semantic prompt (OSC133) state.
 semantic_prompt: SemanticPrompt = .disabled,
 
+/// Enabled by the macOS host on the primary screen only.
+timeline: @import("command_timeline.zig") = .{},
+
 /// Dirty flags for the renderer.
 dirty: Dirty = .{},
 
@@ -351,6 +354,7 @@ pub fn init(
 }
 
 pub fn deinit(self: *Screen) void {
+    self.timeline.reset(self);
     if (comptime build_options.kitty_graphics) {
         self.kitty_images.deinit(self.alloc, self);
     }
@@ -431,6 +435,7 @@ pub fn memoryUsage(self: *const Screen) MemoryUsage {
 /// - Disables protection mode
 ///
 pub fn reset(self: *Screen) void {
+    self.timeline.reset(self);
     // Reset our pages
     self.pages.reset();
 
@@ -1796,6 +1801,7 @@ pub inline fn eraseHistory(
     }
 
     self.pages.eraseHistory(bl);
+    self.timeline.prune(self);
     self.cursorReload();
 
     // Erasing rows shifts the placements below them, so placements may
@@ -1830,6 +1836,13 @@ pub fn clearRows(
 ) void {
     defer self.assertIntegrity();
 
+    if (self.timeline.enabled) {
+        if (self.pages.pin(tl)) |first| {
+            var last = if (bl) |bottom| self.pages.pin(bottom) else null;
+            if (last) |*pin| pin.x = self.pages.cols - 1;
+            self.timeline.eraseRows(self, first, last);
+        }
+    }
     var it = self.pages.pageIterator(.right_down, tl, bl);
     while (it.next()) |chunk| {
         const page = chunk.node.page();

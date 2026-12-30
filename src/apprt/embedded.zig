@@ -1521,6 +1521,10 @@ pub const Inspector = struct {
 
 // C API
 pub const CAPI = struct {
+    comptime {
+        _ = @import("embedded_command_timeline.zig");
+    }
+
     /// This is the same as Surface.KeyEvent but this is the raw C API version.
     const KeyEvent = extern struct {
         action: input.Action,

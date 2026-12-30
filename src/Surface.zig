@@ -3446,7 +3446,7 @@ pub fn textCallback(self: *Surface, text: []const u8) !void {
     crash.sentry.thread_state = self.crashThreadState();
     defer crash.sentry.thread_state = null;
 
-    try self.completeClipboardPaste(text, true);
+    try self.completeClipboardPaste(text, true, null);
 }
 
 /// Callback for when the surface is fully visible or not, regardless
@@ -6052,6 +6052,7 @@ pub fn completeClipboardRequest(
         .paste => try self.completeClipboardPaste(
             clipboardTextContent(complete.contents) orelse "",
             complete.confirmed,
+            null,
         ),
 
         .list => |clipboard| if (!try self.completeClipboardPasteEvent(
@@ -6290,16 +6291,32 @@ fn startClipboardRequest(
     return try self.rt_surface.clipboardRequest(loc, effective_req);
 }
 
+/// Fill only an intact single-line command. Never defer a timeline action
+/// to a later paste confirmation or accept bytes supplied by another record.
+pub fn pasteTimelineCommand(self: *Surface, id: u64, data: []const u8) !void {
+    for (data) |byte| if (byte < 0x20 or byte == 0x7f) return error.UnsafePaste;
+    try self.completeClipboardPaste(data, false, id);
+}
+
 fn completeClipboardPaste(
     self: *Surface,
     data: []const u8,
     allow_unsafe: bool,
+    timeline_id: ?u64,
 ) !void {
     if (data.len == 0) return;
 
     const encode_opts: input.paste.Options = encode_opts: {
         self.renderer_state.mutex.lockUncancelable(global.io());
         defer self.renderer_state.mutex.unlock(global.io());
+        if (timeline_id) |id| {
+            const term = &self.io.terminal;
+            const screen = term.screens.active;
+            const entry = screen.timeline.get(id) orelse return error.UnsafePaste;
+            if (self.readonly or term.flags.password_input or term.screens.active_key != .primary or
+                !screen.timeline.emptyPrompt(screen) or entry.incomplete or
+                !std.mem.eql(u8, data, entry.command)) return error.UnsafePaste;
+        }
         const opts: input.paste.Options = .fromTerminal(&self.io.terminal);
 
         // If we have paste protection enabled, we detect unsafe pastes and return

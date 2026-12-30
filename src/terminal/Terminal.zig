@@ -2208,10 +2208,7 @@ pub fn semanticPrompt(
             // nested more deeply). If no aid is specified, treat as an
             // aid whose value is the empty string.
 
-            // Ghostty:
-            // We don't currently do explicit command tracking in any way
-            // so there is no need to terminate prior commands. We just
-            // perform the `A` action.
+            // Reuse A including its execution boundary.
             try self.semanticPrompt(.{
                 .action = .fresh_line_new_prompt,
                 .options_unvalidated = cmd.options_unvalidated,
@@ -2272,6 +2269,9 @@ pub fn semanticPrompt(
             self.screens.active.cursorSetSemanticContent(.output);
         },
     }
+    const active = self.screens.active;
+    if (active.timeline.enabled)
+        try active.timeline.update(active, cmd, self.getPwd(), self.flags.password_input);
 }
 
 // OSC 133;L
@@ -3656,6 +3656,12 @@ pub fn eraseLine(
     // All modes will clear the pending wrap state and we know we have
     // a valid mode at this point.
     self.screens.active.cursor.pending_wrap = false;
+
+    const screen = self.screens.active;
+    if (screen.timeline.enabled) {
+        const row = screen.cursor.page_pin.left(screen.cursor.x);
+        screen.timeline.invalidateRange(screen, row.right(start), row.right(end - 1));
+    }
 
     // We always mark our row as dirty
     self.screens.active.cursorMarkDirty();
@@ -17589,4 +17595,278 @@ test "Terminal: lastCommandBlock omits secondary prompts and preserves hard and 
     defer block.deinit(alloc);
     try testing.expectEqualStrings("echo abc \\\n你好e\u{301}defghi", block.command);
     try testing.expectEqualStrings("result", block.output);
+}
+
+test "command timeline keeps two runs distinct across reflow and discards erased history" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 32, .rows = 6 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    const run = prompt ++ "check-api\r\n\x1b]133;C\x07";
+    try term.setPwd("/first");
+    stream.nextSlice(run ++ "错误 401 e\u{301} example\r\n\x1b]133;D;1\x07");
+    const first = screen.timeline.previous(0).?.id;
+    try term.setPwd("/second");
+    stream.nextSlice(run ++ "pass\r\n\x1b]133;D;0\x07" ++ prompt ++ "\r\n" ++ prompt ++ "draft");
+    const second = screen.timeline.previous(0).?;
+    try testing.expect(second.id != first);
+    try testing.expectEqual(0, second.exit_code.?);
+    try testing.expectEqual(first, screen.timeline.previous(second.id).?.id);
+    try testing.expect(!screen.timeline.emptyPrompt(screen));
+    try term.resize(alloc, .{ .cols = 8, .rows = 6 });
+    const failed = screen.timeline.get(first).?;
+    try testing.expectEqualStrings("/first", failed.cwd.?);
+    try testing.expectEqual(1, failed.exit_code.?);
+    try testing.expect(failed.duration_ms != null);
+    try testing.expectEqualStrings("check-api", failed.command);
+    const page = try failed.read(screen, alloc, .{}, false);
+    defer page.deinit(alloc);
+    try testing.expectEqualStrings("错误 401 e\u{301} example", page.text);
+    stream.nextSlice("\x1b[3J");
+    try testing.expect(screen.timeline.get(first) == null);
+}
+
+test "command timeline omits drafts and blanks and never carries an exit through a reset" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 32, .rows = 12 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A;aid=42\x07$ \x1b]133;B\x07";
+    const start = "\r\n\x1b]133;C\x07";
+    stream.nextSlice(prompt ++ start ++ "\x1b]133;D;7\x07" ++ prompt);
+    try testing.expect(screen.timeline.previous(0) == null);
+    try testing.expect(screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("sleep 5\x1b[7D");
+    try testing.expect(!screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("\x1b[7C" ++ start);
+    const run = screen.timeline.previous(0).?;
+    try testing.expect(run.running);
+    try testing.expect(!screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("\x1b]133;P;k=s\x07\x1b]133;D;9;aid=other\x07");
+    try testing.expect(run.running);
+    stream.nextSlice(prompt);
+    try testing.expect(!run.running);
+    try testing.expect(run.exit_code == null);
+    try testing.expect(screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("true" ++ start ++ "\x1b]133;D;0\x07" ++ prompt);
+    const silent = screen.timeline.previous(0).?;
+    const page = try silent.read(screen, alloc, .{}, false);
+    defer page.deinit(alloc);
+    try testing.expectEqualStrings("", page.text);
+}
+
+test "command timeline never includes a nested shell prompt or a later invocation" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 40, .rows = 10 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const run = "\x1b]133;A;aid=outer\x07$ \x1b]133;B\x07check\r\n\x1b]133;C\x07";
+    stream.nextSlice(run ++ "first\r\n\x1b]133;A;aid=inner\x07> \x1b]133;B\x07draft");
+    const first = screen.timeline.previous(0).?;
+    const id = first.id;
+    const page = try first.read(screen, alloc, .{}, true);
+    defer page.deinit(alloc);
+    try testing.expectEqualStrings("first", page.text);
+    stream.nextSlice("\r\n\x1b]133;C\x07second\r\n\x1b]133;D;1;aid=inner\x07");
+    try testing.expect(screen.timeline.get(id).?.exit_code == null);
+    var stale = page.cursor;
+    stale.done = false;
+    stale.rows += 1;
+    try testing.expectError(error.OutputChanged, screen.timeline.get(id).?.read(screen, alloc, stale, false));
+    term.fullReset();
+    stream.nextSlice(run ++ "new\r\n\x1b]133;D;0\x07");
+    try testing.expect(screen.timeline.get(id) == null);
+    try testing.expect(screen.timeline.previous(0).?.id > id);
+}
+
+test "command timeline reads paged output at its original upper bound" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 48, .rows = 10 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07check\r\n\x1b]133;C\x07");
+    for (0..520) |_| stream.nextSlice("错误 401 e\u{301}\r\n");
+    stream.nextSlice("last");
+    const entry = screen.timeline.previous(0).?;
+    const page = try entry.read(screen, alloc, .{}, true);
+    defer page.deinit(alloc);
+    try testing.expect(!page.cursor.done);
+    try testing.expectEqual(page.cells.len, page.text.len);
+    try testing.expectEqual(2, page.cells[0].width);
+    stream.nextSlice(" late\r\n\x1b]133;D;1\x07");
+    const tail = try entry.read(screen, alloc, page.cursor, false);
+    defer tail.deinit(alloc);
+    try testing.expect(tail.cursor.done);
+    try testing.expect(std.mem.endsWith(u8, tail.text, "\nlast"));
+    try testing.expectEqual(520, std.mem.count(u8, page.text, "401") + std.mem.count(u8, tail.text, "401"));
+}
+
+test "command timeline does not reuse a cleared screen position" {
+    try expectTimelineReplacement(true, "\x1b[2J");
+}
+
+test "command timeline invalidates a completed execution when the prompt row is reused" {
+    try expectTimelineReplacement(true, "\x1b[2K");
+    try expectTimelineReplacement(true, "");
+}
+
+test "command timeline discards a running command on home and full erase" {
+    try expectTimelineReplacement(false, "\x1b[2J");
+}
+
+fn expectTimelineReplacement(completed: bool, erase: []const u8) !void {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 40, .rows = 8 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const run = "\x1b]133;A\x07$ \x1b]133;B\x07check\r\n\x1b]133;C\x07";
+    stream.nextSlice(run ++ "old\r\n");
+    if (completed) stream.nextSlice("\x1b]133;D;1\x07");
+    const original = screen.timeline.previous(0).?.id;
+    stream.nextSlice("\x1b[H");
+    if (erase.len != 0) {
+        stream.nextSlice(erase);
+        try testing.expect(screen.timeline.get(original) == null);
+    }
+    stream.nextSlice(run ++ "new\r\n\x1b]133;D;0\x07");
+    try testing.expect(screen.timeline.get(original) == null);
+    const newest = screen.timeline.previous(0).?;
+    try testing.expect(newest.id != original);
+    try testing.expect(screen.timeline.previous(newest.id) == null);
+}
+
+test "command timeline preserves hard continuations and rejects ambiguous tab gaps" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 25, .rows = 12 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    const submitted = "\r\n\x1b]133;C\x07\x1b]133;D;0\x07";
+    stream.nextSlice(prompt ++ "echo first\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07echo second" ++ submitted);
+    try testing.expectEqualStrings("echo first\necho second", screen.timeline.previous(0).?.command);
+    stream.nextSlice(prompt ++ "echo abcdefghijklmnopqrstuvwxyz" ++ submitted);
+    const wrapped = screen.timeline.previous(0).?;
+    try testing.expectEqualStrings("echo abcdefghijklmnopqrstuvwxyz", wrapped.command);
+    try testing.expect(!wrapped.incomplete);
+    stream.nextSlice(prompt ++ "echo\tword" ++ submitted);
+    const ambiguous = screen.timeline.previous(0).?;
+    try testing.expect(ambiguous.incomplete);
+    try testing.expectEqualStrings("echo  word", ambiguous.command);
+}
+
+test "command timeline distinguishes a multiline shell prompt from a continued draft" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 40, .rows = 8 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const secondary = "\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07";
+    stream.nextSlice("\x1b]133;A\x07project" ++ secondary);
+    try testing.expect(screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("echo one" ++ secondary);
+    try testing.expect(!screen.timeline.emptyPrompt(screen));
+    stream.nextSlice("two\r\n\x1b]133;C\x07");
+    try testing.expectEqualStrings("echo one\ntwo", screen.timeline.previous(0).?.command);
+}
+
+test "command timeline keeps the last input cell when C arrives before an automatic wrap" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 8, .rows = 8 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const submit = "\x1b]133;A\x07$ \x1b]133;B\x07echo 1\x1b]133;C\x07";
+    stream.nextSlice(submit ++ "result\x1b]133;D;0\x07");
+    const run = screen.timeline.previous(0).?;
+    const id = run.id;
+    try testing.expectEqualStrings("echo 1", run.command);
+    try testing.expect(run.hasOutput(screen));
+    const result = try run.read(screen, alloc, .{}, false);
+    defer result.deinit(alloc);
+    try testing.expectEqualStrings("result", result.text);
+    stream.nextSlice(submit ++ "\x1b]133;D;0\x07");
+    const silent = screen.timeline.previous(0).?;
+    try testing.expect(!silent.hasOutput(screen));
+    const empty = try silent.read(screen, alloc, .{}, false);
+    defer empty.deinit(alloc);
+    try testing.expectEqualStrings("", empty.text);
+
+    try testing.expect(screen.timeline.get(id) != null);
+    try term.resize(alloc, .{ .cols = 16, .rows = 8 });
+    const wider = screen.timeline.get(id) orelse return error.MissingCommand;
+    const input = try wider.read(screen, alloc, .{ .command = true }, true);
+    defer input.deinit(alloc);
+    try testing.expectEqualStrings("echo 1", input.text);
+    const output = try wider.read(screen, alloc, .{}, false);
+    defer output.deinit(alloc);
+    try testing.expectEqualStrings("result", output.text);
+}
+
+test "command timeline keeps a wrapped input when widening joins its prompt and continuation" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 8, .rows = 8 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07echo testing\r\n\x1b]133;C\x07testing\r\n\x1b]133;D;0\x07");
+    const id = screen.timeline.previous(0).?.id;
+    for ([_]size.CellCountInt{ 5, 10, 16 }) |cols| {
+        try term.resize(alloc, .{ .cols = cols, .rows = 8 });
+        const entry = screen.timeline.get(id) orelse return error.MissingCommand;
+        try testing.expectEqualStrings("echo testing", entry.command);
+        const result = try entry.read(screen, alloc, .{}, false);
+        defer result.deinit(alloc);
+        try testing.expectEqualStrings("testing", result.text);
+        var prompts = screen.pages.promptIterator(.right_down, .{ .screen = .{} }, null);
+        try testing.expect(prompts.next().?.eql(entry.prompt.*));
+        try testing.expect(prompts.next() == null);
+    }
+}
+
+test "command timeline can search past a long input preview" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 80, .rows = 24, .max_scrollback_bytes = null });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07echo ");
+    const digits: [1000]u8 = @splat('0');
+    for (0..70) |_| stream.nextSlice(&digits);
+    stream.nextSlice(" tail-marker\r\n\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07ready> \x1b]133;B\x07");
+    const entry = screen.timeline.previous(0) orelse return error.MissingCommand;
+    try testing.expect(entry.incomplete);
+    const preview = try entry.read(screen, alloc, .{ .command = true }, false);
+    defer preview.deinit(alloc);
+    try testing.expect(!preview.cursor.done);
+    const remainder = try entry.read(screen, alloc, preview.cursor, false);
+    defer remainder.deinit(alloc);
+    try testing.expect(remainder.cursor.done);
+    try testing.expect(std.mem.endsWith(u8, remainder.text, " tail-marker"));
 }

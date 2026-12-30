@@ -1254,6 +1254,51 @@ GHOSTTY_API bool ghostty_output_reader_next(ghostty_output_reader_t, ghostty_str
 GHOSTTY_API void ghostty_output_reader_free(ghostty_output_reader_t);
 // Search and reveal the newest result once it is available.
 GHOSTTY_API bool ghostty_surface_search_latest(ghostty_surface_t, const char*, uintptr_t);
+// OSC 133 command timeline. IDs are local to one surface. Negative durations
+// and exit codes mean unavailable. Row coordinates are relative to the prompt,
+// except first/last which are viewport-relative (and may be negative).
+typedef struct {
+  uint64_t revision;
+  uint16_t cols;
+  bool integrated, editable, valid;
+  int64_t first, last;
+  uint32_t left, top;
+} ghostty_timeline_status_s;
+
+typedef struct {
+  uint64_t id;
+  int64_t started_ms, duration_ms;
+  int32_t exit_code;
+  bool running, incomplete, has_output;
+  ghostty_string_s command, cwd;
+} ghostty_timeline_record_s;
+
+typedef struct {
+  uint32_t next_row, rows;
+  uint16_t last_col, cols;
+  bool command, done;
+} ghostty_timeline_cursor_s;
+
+typedef struct {
+  uint32_t row;
+  uint16_t x, width;
+} ghostty_timeline_cell_s;
+
+typedef struct {
+  ghostty_string_s text;
+  const ghostty_timeline_cell_s* cells;
+} ghostty_timeline_chunk_s;
+
+GHOSTTY_API bool ghostty_surface_timeline_status(ghostty_surface_t, uint64_t, ghostty_timeline_status_s*);
+// Start with before=0. ID zero is EOF. Free command/cwd with ghostty_string_free.
+GHOSTTY_API bool ghostty_surface_timeline_previous(ghostty_surface_t, uint64_t, ghostty_timeline_record_s*);
+// Zero-initialize the cursor, optionally set command, then read until done.
+// When requested, cells maps each UTF-8 byte to its original terminal cell.
+GHOSTTY_API bool ghostty_surface_timeline_read(ghostty_surface_t, uint64_t, ghostty_timeline_cursor_s*, bool, ghostty_timeline_chunk_s*);
+GHOSTTY_API void ghostty_timeline_chunk_free(ghostty_timeline_chunk_s);
+GHOSTTY_API bool ghostty_surface_timeline_reveal(ghostty_surface_t, uint64_t, uint32_t, uint16_t);
+GHOSTTY_API bool ghostty_surface_timeline_fill(ghostty_surface_t, uint64_t, const char*, uintptr_t);
+
 // Read the most recent command and its output using OSC 133 prompt marks.
 // Returns false if no prompt block exists or password input is active.
 // Free each non-null output string with ghostty_string_free.

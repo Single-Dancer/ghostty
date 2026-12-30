@@ -299,6 +299,7 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
         };
     });
     errdefer term.deinit(alloc);
+    term.screens.active.timeline.enabled = is_macos;
 
     // The default palette may be an allocator-owned copy, so it is set
     // once the terminal owns its memory and can release it on deinit.
@@ -625,8 +626,13 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
         // Clear our selection
         self.terminal.screens.active.clearSelection();
 
-        // Clear our scrollback
-        if (history) self.terminal.eraseDisplay(.scrollback, false);
+        // At a prompt ED2 may move visible rows back into history. A user
+        // clearing the entire terminal must also invalidate those executions.
+        if (history) {
+            const screen = self.terminal.screens.active;
+            if (screen.timeline.enabled) screen.timeline.clearHistory(screen);
+            self.terminal.eraseDisplay(.scrollback, false);
+        }
 
         // If we're not at a prompt, we just delete above the cursor.
         if (!self.terminal.cursorIsAtPrompt()) {
