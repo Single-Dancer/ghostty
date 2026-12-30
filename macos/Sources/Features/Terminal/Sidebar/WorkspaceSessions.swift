@@ -39,6 +39,15 @@ final class WorkspaceFocus {
         return !isSelecting || pending?.target == id
     }
 
+    // AppKit can start a newer selection inside makeFirstResponder, even for
+    // the same split. Only retire the retry belonging to this activation.
+    func finishImmediately(_ task: Task<Void, Never>) -> Bool {
+        guard pending?.task == task, !task.isCancelled else { return false }
+        pending = nil
+        task.cancel()
+        return true
+    }
+
     @discardableResult
     func select(_ id: UUID, review: Bool = false, activate: () -> Void, focus: @escaping () -> Attempt) -> Task<Void, Never> {
         pending?.task.cancel()
@@ -181,20 +190,12 @@ extension TerminalSidebarModel {
         closeServices(restoreFocus: false)
         owner.sidebar.closeServices(restoreFocus: false)
         owner.sidebar.revealSession(surface.workspaceSession, in: .shared)
-        owner.workspaceFocus.select(surface.id, review: review != nil) {
+        let selection = owner.workspaceFocus.select(surface.id, review: review != nil) {
             // Explicit selection takes precedence over the covered split's old focus.
             owner.closeGitPreview(restoreFocus: false)
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
                 owner.updateZoomForNavigation(to: surface)
-            }
-            // A key event can already be queued behind the click. An attached
-            // split must own it before we return to the run loop.
-            if review == nil, window.firstResponder !== surface, window.attachedSheet == nil,
-               owner.workspaceFocus.accepts(surface.id), owner.surfaceTree.contains(surface),
-               surface.window === window, !surface.isHiddenOrHasHiddenAncestor,
-               window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window {
-                window.makeFirstResponder(surface)
             }
         } focus: { [weak owner, weak window, weak surface] in
             // The chosen tab can already have a first responder before it
@@ -215,6 +216,20 @@ extension TerminalSidebarModel {
             }
             return .finished
         }
+
+        // A queued keystroke can reach either the responder or a menu action
+        // before SwiftUI reports the new focused value to the controller.
+        guard review == nil, !selection.isCancelled, window.windowController === owner,
+              window.attachedSheet == nil, owner.surfaceTree.contains(surface),
+              surface.window === window, !surface.isHiddenOrHasHiddenAncestor,
+              window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window,
+              window.firstResponder === surface || window.makeFirstResponder(surface),
+              window.firstResponder === surface, owner.workspaceFocus.finishImmediately(selection) else { return }
+        guard owner.focusedSurface !== surface else {
+            owner.sidebar.recordWorkspaceFocus(surface)
+            return
+        }
+        owner.focusedSurfaceDidChange(to: surface)
     }
 
     func assign(_ surface: Ghostty.SurfaceView, to projectID: UUID?) {

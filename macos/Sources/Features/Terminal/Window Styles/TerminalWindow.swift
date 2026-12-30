@@ -236,7 +236,20 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
            let host = terminalController?.terminalViewContainer?.focusedGitPreviewHost, firstResponder !== host {
             return super.makeFirstResponder(host)
         }
+        let previous = firstResponder as? Ghostty.SurfaceView
         let accepted = super.makeFirstResponder(responder)
+        // A native click can reverse a sidebar selection before SwiftUI sees
+        // either change. Menu actions need the accepted split immediately.
+        if accepted, let previous, let surface = responder as? Ghostty.SurfaceView,
+           previous !== surface, firstResponder === surface,
+           let controller = terminalController, controller.focusedSurface === previous,
+           !controller.workspaceFocus.isSelecting, !controller.commandPaletteIsShowing, attachedSheet == nil,
+           tabGroup?.selectedWindow == nil || tabGroup?.selectedWindow === self,
+           previous.window === self, surface.window === self,
+           !previous.isHiddenOrHasHiddenAncestor, !surface.isHiddenOrHasHiddenAncestor,
+           controller.surfaceTree.contains(previous), controller.surfaceTree.contains(surface) {
+            controller.focusedSurfaceDidChange(to: surface)
+        }
         if accepted, responder is WorkspaceDiffDocument,
            let review = terminalController?.sidebar.gitPreview, review.focus != .code {
             review.focus = .code

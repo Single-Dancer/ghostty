@@ -4,8 +4,9 @@ import Testing
 
 @MainActor
 struct WorkspaceFocusTests {
-    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func attachedSplitReceivesInputBeforeTheNextRunLoopTurn() throws {
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate },
+          arguments: TerminalSidebarMode.allCases)
+    func attachedSplitReceivesInputBeforeTheNextRunLoopTurn(mode: TerminalSidebarMode) async throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let handle = try #require(app.app)
         var config = Ghostty.SurfaceConfiguration()
@@ -18,6 +19,7 @@ struct WorkspaceFocusTests {
             .inserting(view: second, at: first, direction: .right)
             .inserting(view: last, at: second, direction: .right)
         let controller = TerminalController(app, withSurfaceTree: tree)
+        controller.sidebar.setMode(mode)
         let window = try #require(controller.window)
         defer { window.close() }
         // Recovery placeholders normally replace the native surface views.
@@ -25,11 +27,72 @@ struct WorkspaceFocusTests {
         for view in [first, second, last] { content.addSubview(view) }
         window.makeKeyAndOrderFront(nil)
         try #require(window.makeFirstResponder(first))
+        controller.focusedSurfaceDidChange(to: first)
         controller.sidebar.selectSession(second)
+        #expect(controller.focusedSurface === second)
         controller.sidebar.selectSession(last)
 
-        // An already queued key event is dispatched to this responder.
+        // Text goes to the responder, while Close and Zoom use the controller.
         #expect(window.firstResponder === last)
+        #expect(controller.focusedSurface === last)
+        #expect(controller.sidebar.focusedSession === last)
+
+        // A native click can return to the original split before SwiftUI
+        // observes any change. Always drain the main queue, even after success.
+        try #require(window.makeFirstResponder(first))
+        #expect(controller.focusedSurface === first)
+        #expect(controller.sidebar.focusedSession === first)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        for _ in 0..<100 where controller.workspaceFocus.isSelecting {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!controller.workspaceFocus.isSelecting)
+        #expect(window.firstResponder === first)
+        #expect(controller.focusedSurface === first)
+        #expect(controller.sidebar.focusedSession === first)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func aReviewStartedDuringResponderTransferKeepsItsOwnSelection() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspaceSession.projectID = UUID()
+        config.workingDirectory = "/dev/null"
+        let surface = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        let controller = TerminalController(app, withSurfaceTree: .init(view: surface))
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let responder = ReentrantResponder()
+        content.addSubview(surface)
+        content.addSubview(responder)
+        window.makeKeyAndOrderFront(nil)
+        try #require(window.makeFirstResponder(responder))
+        let focus = controller.workspaceFocus
+        var review: Task<Void, Never>?
+        responder.onResign = {
+            review = focus.select(surface.id, review: true) {} focus: { .finished }
+        }
+
+        controller.sidebar.selectSession(surface)
+        let current = try #require(review)
+        #expect(focus.openingReview)
+        #expect(!current.isCancelled)
+        await current.value
+        #expect(!focus.isSelecting)
+    }
+
+    private final class ReentrantResponder: NSView {
+        var onResign: (() -> Void)?
+        override var acceptsFirstResponder: Bool { true }
+        override func resignFirstResponder() -> Bool {
+            let callback = onResign
+            onResign = nil
+            callback?()
+            return super.resignFirstResponder()
+        }
     }
 
     @Test func selectingAnotherSplitDoesNotPromoteThePreviousProject() async {
