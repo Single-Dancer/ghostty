@@ -7,6 +7,7 @@ def main [
     --scheme: string = "Ghostty"       # Xcode scheme (Ghostty, DockTilePlugin)
     --configuration: string = "Debug"  # Build configuration (Debug, Release, ReleaseLocal)
     --action: string = "build"         # xcodebuild action (build, test, clean, etc.)
+    ...settings: string                # Additional xcodebuild KEY=VALUE settings
 ] {
     let project = ($env.FILE_PWD | path join "Ghostty.xcodeproj")
     let build_dir = ($env.FILE_PWD | path join "build")
@@ -19,14 +20,23 @@ def main [
         []
     }
 
+    # Keep an explicitly selected Xcode when the system uses Command Line Tools.
+    let developer_dir = if "DEVELOPER_DIR" in $env {
+        [$"DEVELOPER_DIR=($env.DEVELOPER_DIR)"]
+    } else {
+        []
+    }
+
     (^env -i
         $"HOME=($env.HOME)"
         "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+        ...$developer_dir
         xcodebuild
         -project $project
         -scheme $scheme
         -configuration $configuration
         $"SYMROOT=($build_dir)"
+        ...$settings
         ...$skip_testing
         $action)
 }
