@@ -80,7 +80,7 @@ struct TerminalCommandPaletteView: View {
             let sidebar = controller.sidebar
             if sidebar.toolRequest != nil || sidebar.newSessionRequest != nil ||
                 sidebar.groupRequest != nil || sidebar.historyProject != nil ||
-                sidebar.showsAgentOverview || sidebar.gitPreview != nil ||
+                sidebar.showsAgentOverview || sidebar.gitPreview != nil || sidebar.timeline != nil ||
                 sidebar.isSessionSwitcherActive {
                 return false
             }

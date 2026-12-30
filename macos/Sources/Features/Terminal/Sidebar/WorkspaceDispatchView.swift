@@ -5,6 +5,7 @@ struct WorkspaceDispatchView: View {
     let project: WorkspaceProject
     let cancel: (() -> Void)?
     let serviceLog: WorkspaceServiceLogHandoff?
+    let timeline: TimelineHandoff?
     @State private var drafts: [WorkspaceTaskDraft]
     @State private var context: String
     @State private var groupID: UUID?
@@ -19,19 +20,21 @@ struct WorkspaceDispatchView: View {
 
     init(
         model: TerminalSidebarModel, project: WorkspaceProject, context: String = "",
-        initialDraft: WorkspaceTaskDraft? = nil, serviceLog: WorkspaceServiceLogHandoff? = nil, cancel: (() -> Void)? = nil
+        initialDraft: WorkspaceTaskDraft? = nil, serviceLog: WorkspaceServiceLogHandoff? = nil,
+        timeline: TimelineHandoff? = nil, cancel: (() -> Void)? = nil
     ) {
         self.model = model
         self.project = project
         self.cancel = cancel
         self.serviceLog = serviceLog
+        self.timeline = timeline
         _context = State(initialValue: context)
         _drafts = State(initialValue: initialDraft.map { [$0] } ?? (context.isEmpty ? [.init(), .init()] : [.init()]))
     }
 
     var body: some View {
         let size = model.current.window?.contentView?.bounds.size ?? CGSize(width: 720, height: 640)
-        let trees = model.dispatchTrees(in: project, including: serviceLog?.tree)
+        let trees = model.dispatchTrees(in: project, including: serviceLog?.tree ?? timeline?.checkout?.worktree)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(preview == nil ? localized("Assign Agent Tasks") : localized("Review Tasks"))
@@ -40,6 +43,9 @@ struct WorkspaceDispatchView: View {
                 Text(verbatim: project.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Divider()
+            if timeline?.truncated == true {
+                Text(timelineText("Context truncated to 24 KiB. Review before sending.")).foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let preview {
@@ -80,6 +86,17 @@ struct WorkspaceDispatchView: View {
         .disabled(pending != nil)
         .interactiveDismissDisabled(pending != nil)
         .onDisappear { pending?.cancel() }
+        .task {
+            guard let timeline else { return }
+            while !Task.isCancelled {
+                guard timeline.isCurrent else {
+                    pending?.cancel()
+                    dismiss()
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            }
+        }
     }
 
     @ViewBuilder
@@ -96,7 +113,7 @@ struct WorkspaceDispatchView: View {
         }
         Text("Shared Context").font(.headline)
         TextField("Optional context sent to every agent", text: $context, axis: .vertical)
-            .lineLimit(2...6).textFieldStyle(.roundedBorder)
+            .lineLimit(2...(timeline == nil ? 6 : 10)).textFieldStyle(.roundedBorder)
         ForEach($drafts) { $draft in
             let required = drafts.contains { $0.prerequisites.contains(draft.id) }
             Divider()
@@ -190,6 +207,7 @@ struct WorkspaceDispatchView: View {
 
     private func prepare(trees: [WorkspaceWorktree]) {
         perform {
+            try timeline?.check()
             var tasks = drafts
             if separate {
                 for index in tasks.indices {
@@ -200,12 +218,13 @@ struct WorkspaceDispatchView: View {
             }
             let dispatch = try WorkspaceDispatch(
                 project: project, groupID: groupID, trees: trees, drafts: tasks, context: context,
-                servicePrivacyGeneration: serviceLog?.privacyGeneration
+                servicePrivacyGeneration: serviceLog?.privacyGeneration ?? timeline?.privacyGeneration
             )
             try dispatch.check(in: catalog)
             isolation = separate ? try await WorkspaceIsolation(dispatch: dispatch) : nil
             try Task.checkCancellation()
             try dispatch.checkServicePrivacy()
+            try timeline?.check()
             preview = dispatch
         }
     }
@@ -213,6 +232,7 @@ struct WorkspaceDispatchView: View {
     private func send(_ dispatch: WorkspaceDispatch) {
         guard model.pendingDispatch == nil else { return }
         perform {
+            try timeline?.check()
             // Worktree provisioning has persistent side effects. Check the
             // launch mode before provisioning and again after awaiting Git.
             guard model.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
@@ -232,6 +252,7 @@ struct WorkspaceDispatchView: View {
             guard model.mode.canDispatchAgentTasks else { throw WorkspaceDispatchError.workspaceRequired }
             try ready.check(in: catalog)
             guard model.pendingDispatch == nil else { throw WorkspaceLaunchError.cannotCreateTab }
+            try timeline?.check()
             model.pendingDispatch = ready
             dismiss()
         }

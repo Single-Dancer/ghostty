@@ -13,8 +13,9 @@ extension TerminalWindow {
 
 struct TerminalDisplayOptions: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
-    private static let buttonSize = CGSize(width: 30, height: 25)
-    private static let buttonSpacing: CGFloat = 4
+    static let buttonSize = CGSize(width: 30, height: 25)
+    static let buttonSpacing: CGFloat = 4
+    static let buttonRadius: CGFloat = 9
     private static let buttonsWidth = 2 * buttonSize.width + buttonSpacing
     static let accessoryWidth: CGFloat = {
         if #available(macOS 26.0, *) { return buttonsWidth + 19 }
@@ -31,7 +32,7 @@ struct TerminalDisplayOptions: View {
                     .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                     .contentShape(Rectangle())
             }
-            .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
+            .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: Self.buttonRadius))
             .help(action)
             .accessibilityLabel(action)
             .disabled(model.gitPreview != nil)
@@ -42,7 +43,7 @@ struct TerminalDisplayOptions: View {
         .buttonStyle(.plain)
         .focusable(false)
         .interfaceLanguage()
-        .frame(width: Self.accessoryWidth, height: titleHeight, alignment: .leading)
+        .frame(width: Self.accessoryWidth, height: Self.titleHeight, alignment: .leading)
     }
 
     private var displayOptionsButton: some View {
@@ -51,7 +52,7 @@ struct TerminalDisplayOptions: View {
                 .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                 .contentShape(Rectangle())
         }
-        .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: 9))
+        .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: Self.buttonRadius))
         .help(localized("Display Options (\(currentOptions))"))
         .accessibilityLabel("Display Options")
         .accessibilityValue(currentOptions)
@@ -132,7 +133,7 @@ struct TerminalDisplayOptions: View {
         }
     }
 
-    private var titleHeight: CGFloat {
+    static var titleHeight: CGFloat {
         if #available(macOS 26.0, *) { return 32 }
         return 28
     }

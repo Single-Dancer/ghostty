@@ -99,6 +99,32 @@ struct TerminalDisplayOptionsTests {
     }
 
     @Test(arguments: [TerminalSidebarMode.light, .workspace])
+    func timelineClockAlignsWithDisplayControls(mode: TerminalSidebarMode) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (controller, window) = try makeWindow()
+        defer { window.close() }
+        // The classic titlebar has just the clock and the display controls.
+        let store = TerminalThemeStore(defaults: defaults, supportsLiquidGlass: false)
+        controller.sidebar.setMode(mode)
+        controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        // Layout the titlebar offscreen so the test does not change key windows.
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        let controls = try #require(window.displayOptionsView)
+        let clock = try #require(window.titlebarAccessoryViewControllers.first {
+            $0.layoutAttribute == .right && $0.view !== controls
+        }?.view)
+        let bar = try #require(window.titlebarContainer)
+        let displayFrame = controls.convert(controls.bounds, to: bar)
+        let clockFrame = clock.convert(clock.bounds, to: bar)
+        try #require(displayFrame.height > 0 && clockFrame.height > 0)
+        #expect(clockFrame.midY == displayFrame.midY)
+        #expect(clockFrame.height == displayFrame.height)
+        #expect(clockFrame.maxX == displayFrame.minX)
+    }
+
+    @Test(arguments: [TerminalSidebarMode.light, .workspace])
     func sidebarButtonAndShortcutToggleTwice(mode: TerminalSidebarMode) async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -167,6 +167,9 @@ extension Ghostty {
         // detected with the set_password_input_cb on the Ghostty state.
         var passwordInput: Bool = false {
             didSet {
+                if passwordInput {
+                    (window?.windowController as? TerminalController)?.sidebar.timeline?.refreshProtection()
+                }
                 if passwordInput != oldValue, (window?.windowController as? TerminalController)?.sidebar.mode == .workspace {
                     WorkspaceServices.shared.updateProtection()
                 }

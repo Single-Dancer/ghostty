@@ -8,6 +8,7 @@ struct WorkspaceToolRequest: Identifiable {
         case commands(WorkspaceProject, WorkspaceWorktree?)
         case serviceEditor(WorkspaceProject, WorkspaceCommand?)
         case serviceStart(WorkspaceServiceRow, occupant: WorkspaceServiceRow? = nil)
+        case timeline(TimelineHandoff)
         case serviceDispatch(WorkspaceProject, WorkspaceTaskDraft, WorkspaceServiceLogHandoff)
         case dispatch(WorkspaceProject, context: String = "", initialDraft: WorkspaceTaskDraft? = nil)
         case filePreview(URL, line: Int?)
@@ -33,6 +34,11 @@ struct WorkspaceToolRequest: Identifiable {
         case .serviceStart(let row, let occupant):
             WorkspaceServiceGuard(model: model) {
                 WorkspaceServiceLaunchView(model: model, row: row, occupant: occupant)
+            }
+        case .timeline(let handoff):
+            WorkspaceServiceGuard(model: model, generation: handoff.privacyGeneration) {
+                WorkspaceDispatchView(model: model, project: handoff.project, context: handoff.context,
+                                      initialDraft: handoff.draft, timeline: handoff)
             }
         case .serviceDispatch(let project, let draft, let handoff):
             WorkspaceServiceGuard(model: model, generation: handoff.privacyGeneration) {

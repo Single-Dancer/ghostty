@@ -226,7 +226,7 @@ private struct WorkspaceToolbarTitle: View {
     let context: Bool
 
     var body: some View {
-        let remaining = size.width - model.glassColumnWidth - 145 - TerminalDisplayOptions.accessoryWidth
+        let remaining = size.width - model.glassColumnWidth - 145 - TerminalDisplayOptions.accessoryWidth - TimelineClock.width
         let titleWidth = min(260, remaining * 0.48)
         if context {
             let width = min(540, remaining - titleWidth)

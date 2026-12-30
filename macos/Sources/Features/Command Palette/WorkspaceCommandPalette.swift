@@ -61,6 +61,7 @@ enum WorkspaceCommandPalette {
         var openProjectCommands: (UUID) -> Void = { _ in }
         var assignAgentTasks: (UUID) -> Void = { _ in }
         var openConversationHistory: (UUID) -> Void = { _ in }
+        var toggleCommandTimeline: () -> Void = {}
         var copyLastCommandOutput: () -> Void = {}
         var sendLastCommandOutputToAgent: () -> Void = {}
     }
@@ -112,6 +113,13 @@ enum WorkspaceCommandPalette {
         }
 
         if !context.passwordInput {
+            options.append(option(
+                id: "command-timeline",
+                title: timelineText("Terminal: Command Timeline"),
+                originalTitle: "Terminal: Command Timeline",
+                leadingIcon: "clock.arrow.circlepath",
+                action: handlers.toggleCommandTimeline
+            ))
             options.append(option(
                 id: "copy-last-command-output",
                 title: localized("Terminal: Copy Last Command Output"),
@@ -494,6 +502,12 @@ enum WorkspaceCommandPalette {
             openConversationHistory: { [weak controller] projectID in
                 performProjectAction(projectID, in: controller) { controller, project in
                     controller.sidebar.historyProject = project
+                }
+            },
+            toggleCommandTimeline: { [weak controller, weak surfaceView] in
+                DispatchQueue.main.async {
+                    guard let controller, let surfaceView, controller.focusedSurface === surfaceView else { return }
+                    controller.toggleCommandTimeline()
                 }
             },
             copyLastCommandOutput: { [weak surfaceView] in

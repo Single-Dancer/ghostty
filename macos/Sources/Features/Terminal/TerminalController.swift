@@ -1154,6 +1154,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Keep the split tree in a stable sibling when the sidebar is toggled.
         let container = TerminalViewContainer {
             WorkspaceServicesPresenter(model: sidebar, terminal: TerminalView(ghostty: ghostty, viewModel: self, delegate: self))
+            .modifier(TimelinePresenter(model: sidebar))
             .modifier(TerminalWindowBackground(ghostty: ghostty, sidebar: sidebar))
             .modifier(WorkspaceOverviewBackdrop(model: sidebar))
             .modifier(WorkspaceToolPresenter(model: sidebar))
@@ -1273,7 +1274,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         return false
     }
 
+    override func windowDidResignKey(_ notification: Notification) {
+        sidebar.timeline?.close(restore: false)
+        super.windowDidResignKey(notification)
+    }
+
     override func windowWillClose(_ notification: Notification) {
+        sidebar.timeline?.close(restore: false)
         if sidebar.mode == .workspace { WorkspaceServices.shared.detach(sidebar) }
         closeGitPreview(restoreFocus: false)
         WorkspacePendingCenter.shared.willClose(self)
@@ -1578,6 +1585,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// Rebind title, directory and appearance while moving panes. Only a real
     /// focus event should mark replies read or update workspace recency.
     override func bindFocusedSurface(_ surface: Ghostty.SurfaceView?) {
+        if surface !== focusedSurface { sidebar.timeline?.close(restore: false) }
         super.bindFocusedSurface(surface)
 
         // We always cancel our event listener

@@ -1465,6 +1465,12 @@ class BaseTerminalController: NSWindowController,
         guard (self as? TerminalController)?.sidebar.showsServices != true else { return }
         commandPaletteIsShowing.toggle()
         if commandPaletteIsShowing {
+            if let timeline = (self as? TerminalController)?.sidebar.timeline {
+                // SwiftUI removes the search field on its next update. Detach
+                // the shared field editor now so it can't edit the old query.
+                if timeline.searchFocused { window?.makeFirstResponder(nil) }
+                timeline.close(restore: false)
+            }
             // Fix the incorrect focus when toggling from InlineTitleEditor
             // When toggling the command palette from the inline title editor,
             // the first responder state of the surface is changed quickly from true to false.

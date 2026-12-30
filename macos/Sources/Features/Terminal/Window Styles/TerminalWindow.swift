@@ -269,6 +269,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if consumeDisplayOptionsEscape(event) || consumeTerminalShortcut(event) || consumeServicesClose(event) { return }
+        if handleTimelineKey(event) { return }
         if event.type == .keyDown, terminalController?.sidebar.showsServices == true, attachedSheet == nil,
            event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            event.keyCode == Ghostty.Input.Key.escape.keyCode, terminalController?.sidebar.showsDisplayOptions == false,

@@ -4,6 +4,16 @@ import Testing
 
 @Suite
 struct WorkspaceCommandPaletteTests {
+    @Test(arguments: [TerminalSidebarMode.light, .workspace])
+    func timelineIsAvailableWithTheSidebarClosed(mode: TerminalSidebarMode) {
+        let context = WorkspaceCommandPalette.Context(
+            sidebarAvailable: true, sidebarVisible: false, sidebarMode: mode,
+            sessionSwitcherSymbols: nil, passwordInput: false
+        )
+        let options = WorkspaceCommandPalette.options(for: context, handlers: .init())
+        #expect(options.filteredAndSorted(query: "command timeline").contains { $0.id == .workspace("command-timeline") })
+    }
+
     @Test
     func buildsAllCoreWorkspaceActionsAndRoutesHandlers() {
         let projectA = WorkspaceCommandPalette.ProjectItem(
@@ -151,7 +161,10 @@ struct WorkspaceCommandPaletteTests {
         if sidebarAvailable {
             expected = [.workspace("toggle-sidebar"), .workspace("mode-workspace"), .workspace("quick-switch-session")]
         }
-        if !passwordInput { expected.insert(.workspace("copy-last-command-output")) }
+        if !passwordInput {
+            expected.insert(.workspace("copy-last-command-output"))
+            expected.insert(.workspace("command-timeline"))
+        }
         #expect(Set(options.map(\.id)) == expected)
     }
 

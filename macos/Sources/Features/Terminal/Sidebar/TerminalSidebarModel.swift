@@ -65,12 +65,14 @@ final class TerminalSidebarModel: ObservableObject {
     private static let minimumWidth = minimumContentWidth + 2 * inset
     private static let minimumTerminalWidth: CGFloat = 280
     let current = TerminalSidebarTab()
+    @Published var timeline: CommandTimeline?
     @Published var toolRequest: WorkspaceToolRequest?
     @Published var newSessionRequest: WorkspaceSessionRequest?
     @Published var groupRequest: WorkspaceGroupRequest?
     @Published var historyProject: WorkspaceProject?
     @Published var gitPreview: WorkspaceGitPreview? {
         didSet {
+            if gitPreview != nil { timeline?.close(restore: false) }
             if usesGlass, (oldValue == nil) != (gitPreview == nil) { container?.syncSidebarLayout() }
         }
     }
@@ -87,7 +89,10 @@ final class TerminalSidebarModel: ObservableObject {
     @Published var showsServices = false {
         didSet {
             guard oldValue != showsServices else { return }
-            if showsServices { current.window?.terminalController?.commandPaletteIsShowing = false }
+            if showsServices {
+                timeline?.close(restore: false)
+                current.window?.terminalController?.commandPaletteIsShowing = false
+            }
             if !isVisible { refresh() }
         }
     }
@@ -232,7 +237,7 @@ final class TerminalSidebarModel: ObservableObject {
         let previousGlass = glassColumnWidth
         let previousLayout = layoutWidth
         windowSize.width = width
-        if previousLayout != layoutWidth || previousGlass != glassColumnWidth || showsServices || toolRequest != nil {
+        if previousLayout != layoutWidth || previousGlass != glassColumnWidth || showsServices || toolRequest != nil || timeline != nil {
             objectWillChange.send()
         }
         if previousGlass != glassColumnWidth { container?.syncSidebarLayout() }
@@ -275,6 +280,7 @@ final class TerminalSidebarModel: ObservableObject {
         // Restored tabs can explicitly select light mode before the window loads.
         hasExplicitMode = true
         guard self.mode != mode else { return }
+        timeline?.close(restore: false)
         if mode == .light {
             if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
             closeServices()
@@ -323,6 +329,7 @@ final class TerminalSidebarModel: ObservableObject {
         // Install first so the button stays at the same edge even when a saved
         // glass preference adds its titlebar controls immediately on subscription.
         window.installDisplayOptions(self, store: store)
+        window.installTimelineClock(self)
         themeObservation = store.$selection.sink { [weak self] selection in
             guard let self, self.theme != selection else { return }
             self.theme = selection
