@@ -31,25 +31,12 @@ struct WorkspaceTaskGroupTests {
             state.click = nil
             windows.forEach { $0.close() }
         }
-        func layout() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-            for window in windows {
-                window.contentView?.needsLayout = true
-                window.contentView?.layoutSubtreeIfNeeded()
-            }
-        }
-        func scrollView(in view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView { return scroll }
-            return view.subviews.lazy.compactMap(scrollView(in:)).first
-        }
-        await layout()
+        await layout(windows)
         let source = try #require(windows[0].contentView.flatMap(scrollView(in:)))
         let other = try #require(windows[1].contentView.flatMap(scrollView(in:)))
         let click = try #require(state.click)
         click()
-        await layout()
+        await layout(windows)
         let otherDocument = try #require(other.documentView)
         #expect(otherDocument.bounds.height == DisclosureList.height(for: 21))
 
@@ -59,9 +46,126 @@ struct WorkspaceTaskGroupTests {
             projectID: change == .project ? UUID() : projectID,
             groupID: change == .group ? UUID() : nil
         )
-        await layout()
-        await layout()
+        await layout(windows)
+        await layout(windows)
         #expect(source.documentVisibleRect.maxY == DisclosureList.height(for: 16))
+    }
+
+    private func layout(_ windows: [NSWindow]) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        for window in windows {
+            window.contentView?.needsLayout = true
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap(scrollView(in:)).first
+    }
+
+    private func scrollableCatalog(defaults: UserDefaults) throws -> (WorkspaceCatalog, UUID) {
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        for index in 0..<12 { _ = try catalog.saveGroup(in: project.id, name: "Group \(index)") }
+        return (catalog, project.id)
+    }
+
+    private func workspaceWindow(model: TerminalSidebarModel, catalog: WorkspaceCatalog) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 236, height: 320),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog))
+        return window
+    }
+
+    @Test func collapsingProjectRefreshesOnlyTheProjectList() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (catalog, projectID) = try scrollableCatalog(defaults: defaults)
+        let model = TerminalSidebarModel()
+        let window = workspaceWindow(model: model, catalog: catalog)
+        defer { window.close() }
+        await layout([window])
+        let scroll = try #require(window.contentView.flatMap(scrollView(in:)))
+        let document = try #require(scroll.documentView)
+        let expanded = document.bounds.height
+        try #require(expanded > scroll.documentVisibleRect.height)
+        var updates = 0
+        let observation = model.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+
+        catalog.toggleCollapsed(for: projectID)
+        await layout([window])
+        await layout([window])
+        #expect(document.bounds.height < expanded)
+        #expect(updates == 0)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func reactivatingCachedWorkspaceRevealsTheSameFocusedSession() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let handle = try #require(app.app)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let (catalog, projectID) = try scrollableCatalog(defaults: defaults)
+
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null"
+        config.workspaceSession.projectID = projectID
+        let surface = Ghostty.SurfaceView(handle, baseConfig: config)
+        let first = TerminalController(app, withSurfaceTree: .init(view: surface))
+        let second = TerminalController(app, withSurfaceTree: .init())
+        defer {
+            first.window?.close()
+            second.window?.close()
+        }
+        for controller in [first, second] {
+            let window = TerminalWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 320),
+                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.tabbingIdentifier = suite
+            controller.window = window
+            controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+        }
+        first.focusedSurface = surface
+        let parent = try #require(first.window)
+        let child = try #require(second.window)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        first.sidebar.refresh()
+        // Keep the real list mounted throughout so onAppear cannot mask a missed navigation.
+        let host = workspaceWindow(model: first.sidebar, catalog: catalog)
+        defer { host.close() }
+        await layout([host])
+        await layout([host])
+        let scroll = try #require(host.contentView.flatMap(scrollView(in:)))
+        let document = try #require(scroll.documentView)
+        // The session is the last row, followed only by the 6 pt bottom padding.
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        first.sidebar.refresh()
+        await layout([host])
+        try #require(scroll.documentVisibleRect.maxY < document.bounds.height - 100)
+
+        group.selectedWindow = child
+        first.sidebar.refresh()
+        try #require(first.sidebar.tabs.isEmpty)
+        group.selectedWindow = parent
+        first.sidebar.refresh()
+        await layout([host])
+        await layout([host])
+        #expect(scroll.documentVisibleRect.maxY >= document.bounds.height - 6)
     }
 
     private final class DisclosureState: ObservableObject {

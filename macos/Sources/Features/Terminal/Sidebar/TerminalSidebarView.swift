@@ -27,7 +27,7 @@ struct TerminalSidebarView: View {
                         .modifier(TerminalEntrance.sidebar)
                 }
                 if !model.tabs.isEmpty {
-                    SidebarResourceBar(expanded: model.usesGlass && model.contentWidth >= 220)
+                    SidebarResourceFooter(model: model, tab: model.current)
                         .frame(minHeight: model.usesGlass ? 52 : 25)
                         .foregroundStyle(model.foreground.opacity(model.usesGlass ? 0.9 : 0.75))
                         .overlay(alignment: .top) {
@@ -197,6 +197,18 @@ private struct SidebarTabRow: View {
             Button("Change Tab Title…", action: tab.rename)
             Divider()
             Button("Close Tab", action: tab.close)
+        }
+    }
+}
+
+/// A cached list keeps its geometry, but only the selected tab needs live samples.
+private struct SidebarResourceFooter: View {
+    @ObservedObject var model: TerminalSidebarModel
+    @ObservedObject var tab: TerminalSidebarTab
+
+    var body: some View {
+        if !model.tabs.isEmpty {
+            SidebarResourceBar(expanded: model.usesGlass && model.contentWidth >= 220)
         }
     }
 }

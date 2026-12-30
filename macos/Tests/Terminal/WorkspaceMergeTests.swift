@@ -6,7 +6,9 @@ import Testing
 @MainActor
 @Suite(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
 struct WorkspaceMergeTests {
-    private func makeTab(identifier: String, defaults: UserDefaults) throws -> TerminalController {
+    private func makeTab(
+        identifier: String, defaults: UserDefaults, themeStore: TerminalThemeStore? = nil
+    ) throws -> TerminalController {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         // Use an empty split tree so exercising AppKit tabbing starts no shell.
         let controller = TerminalController(app, withSurfaceTree: .init())
@@ -19,7 +21,7 @@ struct WorkspaceMergeTests {
         window.isReleasedWhenClosed = false
         window.tabbingIdentifier = identifier
         controller.window = window
-        controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+        controller.sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: themeStore, defaults: defaults)
         return controller
     }
 
@@ -152,6 +154,48 @@ struct WorkspaceMergeTests {
         tabs[1].sidebar.current.select()
         #expect(tabs[1].sidebar.layoutWidth == tabs[2].sidebar.layoutWidth)
         #expect(!tabs[1].sidebar.animatesWorkspaceEntrance)
+    }
+
+    @Test func cachingRowsDetachesInactiveWorkspaceContext() throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let store = TerminalThemeStore(defaults: defaults, supportsLiquidGlass: false)
+        let first = try makeTab(identifier: identifier, defaults: defaults, themeStore: store)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults, themeStore: store)
+        defer { second.window?.close() }
+        let window = try #require(first.window as? TerminalWindow)
+        let other = try #require(second.window)
+        try #require(window.addTabbedWindowSafely(other, ordered: .above))
+        let group = try #require(window.tabGroup)
+        group.selectedWindow = window
+        first.sidebar.refresh()
+        first.sidebar.current.location = .init(id: UUID(), path: "/tmp", pending: false)
+        window.installWorkspaceContext(first.sidebar)
+        let context = try #require(window.workspaceContextView)
+        // AppKit doesn't lay out an offscreen accessory between tab changes.
+        func contextWidth() -> CGFloat {
+            context.setFrameSize(context.fittingSize)
+            context.needsLayout = true
+            context.layoutSubtreeIfNeeded()
+            return context.fittingSize.width
+        }
+        try #require(contextWidth() > 0)
+
+        var updates = 0
+        let observer = first.sidebar.objectWillChange.sink { updates += 1 }
+        defer { observer.cancel() }
+        group.selectedWindow = other
+        first.sidebar.refresh()
+        #expect(first.sidebar.tabs.isEmpty)
+        #expect(updates == 0)
+        #expect(contextWidth() == 0)
+
+        group.selectedWindow = window
+        first.sidebar.refresh()
+        #expect(contextWidth() > 0)
     }
 
     @Test func switchingAwayKeepsOnlyTheLastWorkspaceUntilMembershipChanges() async throws {

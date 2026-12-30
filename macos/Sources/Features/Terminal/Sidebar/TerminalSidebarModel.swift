@@ -107,9 +107,16 @@ final class TerminalSidebarModel: ObservableObject {
     // Drop the logical tabs immediately so inactive windows cannot route actions.
     // On re-entry showWindowTabs always publishes the current group before display.
     private static weak var previousWorkspace: TerminalSidebarModel?
+    private(set) var workspaceReactivation: UInt64 = 0
     private(set) var tabs: [TerminalSidebarTab] = [] {
         willSet {
-            if Self.previousWorkspace !== self { objectWillChange.send() }
+            if Self.previousWorkspace === self {
+                // Keep the list mounted, but let the title and footer detach
+                // their Git watcher and resource sampler on this tab.
+                current.objectWillChange.send()
+            } else {
+                objectWillChange.send()
+            }
         }
     }
 
@@ -470,7 +477,10 @@ final class TerminalSidebarModel: ObservableObject {
     func showWindowTabs() {
         syncVisibility()
         guard isVisible else { return }
-        if Self.previousWorkspace === self { Self.previousWorkspace = nil }
+        if Self.previousWorkspace === self {
+            Self.previousWorkspace = nil
+            workspaceReactivation &+= 1
+        }
         let ordered = windowTabs
         if !tabs.elementsEqual(ordered, by: { $0 === $1 }) { tabs = ordered }
     }

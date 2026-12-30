@@ -5,12 +5,12 @@ struct TerminalWorkspaceView: View {
     @ObservedObject var model: TerminalSidebarModel
     var catalog = WorkspaceCatalog.shared
     @Environment(\.colorScheme) private var colorScheme
-    @State private var presentation = ProjectPresentation()
+    @StateObject private var presentation = ProjectPresentation()
     @State private var duplicateShellLabels = Set<WorkspaceShellLabel>()
 
     // Only the next inactive layout needs this count. Publishing it on
     // appearance would build all the newly mounted session rows a second time.
-    private final class ProjectPresentation {
+    private final class ProjectPresentation: ObservableObject {
         var eagerCount: Int?
     }
 
@@ -22,7 +22,9 @@ struct TerminalWorkspaceView: View {
         if isActive || presentation.eagerCount != nil {
             projects
                 .onReceive(catalog.objectWillChange) { _ in
-                    if isActive { model.objectWillChange.send() }
+                    // Catalog edits only affect this list. The titlebar and
+                    // terminal background also observe the sidebar model.
+                    if isActive { presentation.objectWillChange.send() }
                 }
         }
     }
@@ -42,7 +44,8 @@ struct TerminalWorkspaceView: View {
                 id: surface.id,
                 tabs: model.tabs.map(\.id),
                 projectID: project?.id,
-                groupID: project?.group(session.groupID)?.id
+                groupID: project?.group(session.groupID)?.id,
+                reactivation: model.workspaceReactivation
             )
         }
         VStack(spacing: 0) {

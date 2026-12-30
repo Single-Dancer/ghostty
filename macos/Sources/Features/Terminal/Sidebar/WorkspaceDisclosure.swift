@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// A reused sidebar can have the same focused split and tabs after its
-/// session moved. Include its section, but ignore focus timestamps.
+/// Returning to a cached sidebar must reveal its focused row even if the
+/// session and tab order are unchanged. Ordinary focus confirmations do not.
 struct WorkspaceScrollTarget: Equatable {
     let id: UUID
     let tabs: [ObjectIdentifier]
     var projectID: UUID?
     var groupID: UUID?
+    var reactivation: UInt64 = 0
 }
 
 /// The catalog is shared, but only the window receiving the click should
