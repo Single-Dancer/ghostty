@@ -6,6 +6,7 @@
 
 - 由 AppKit 布局窗口控件和标题栏附件。通过 [TerminalInterfaceTheme](Sources/Features/Terminal/TerminalInterfaceTheme.swift) 判断是否支持液态玻璃，保留经典主题和旧系统路径。
 - 液态玻璃主题使用 AppKit 的紧凑工具栏。按当前系统实测，标题栏高 40，玻璃高 24，垂直居中，上下各留 8。折叠侧栏时保持高度，经典主题沿用原有窗口布局。
+- 液态玻璃工作区的搜索按钮点击区域右缘距侧栏分界线 11 点。进入和退出原生全屏时保持对齐，窄窗口空间不足时优先避让右侧按钮。
 - [显示选项](Sources/Features/Terminal/Sidebar/TerminalDisplayOptions.swift)、时间线、[搜索和分段按钮](Sources/Features/Terminal/Sidebar/WorkspaceGlassToolbar.swift) 的点击区域统一为 28 × 28。玻璃轮廓从点击区域外缘向内收 2，圆角半径 9。独立按钮的点击区域之间留 6。分隔线独立，点它不会触发任何一侧。
 - 时间线、切换侧栏和显示选项按钮的上下留白、按钮间隙与右侧余白均可拖动窗口。玻璃轮廓外的 2 点仍属于按钮。
 - [玻璃按钮](Sources/Features/Terminal/TerminalPanelGlass.swift) 保留系统材质和原有轮廓。悬停和按下时，黑色背景的不透明度分别为 7.5% 和 18%。不再画内圈、内缩底板或第二层描边。按下时图标位置、外形尺寸和相邻按钮保持不变。

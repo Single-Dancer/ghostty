@@ -69,6 +69,16 @@ cat "$E/terminal-ready.txt"
 
 核对 `$E/capture-before`、`$E/capture-after` 各 16 张 PNG 和 `windows.jsonl`。深色窗口宽 1100、768、390 点，浅色宽 768 点，高均为 360 点。若两轮分属不同会话，用 `"$V/macos-capture" compare "$BEFORE_DIR" "$AFTER_DIR"` 指定对应截图目录。打开 `$E/compare.html`，逐项检查 `idle` 默认、`hover` 悬停、`pressed` 按下和 `cancel` 取消。确认按压沿原玻璃轮廓变深、无额外内圈、移出松开后复原。对比命令只校验文件和像素尺寸，仍需人工检查状态变化。该流程不覆盖真实终端输入、其他按钮或物理鼠标操作。
 
+### 原生全屏进退
+
+验证原生全屏时，在上面的 `before`、`after`、`compare` 三条命令中都加上 `--fullscreen`，例如 `"$V/macos-capture" after --fullscreen`。将指针停在主屏中央，允许测试窗口短暂切换桌面空间。该选项复用录屏和激活权限，不会移动指针。
+
+每轮多保存两张图。1100 点深色窗口由真实 `TerminalController` 进入主屏原生全屏（`fullscreen-idle.png`），再退出并恢复原窗口（`restored-1100-idle.png`）。使用空终端树和隔离侧栏，等待控制器收到系统回调。允许本窗口自己的全屏标题栏子窗口覆盖主窗口，仍检查其他遮挡。
+
+`windows.jsonl` 的 `positions` 以点记录各控件的水平边距、距标题栏顶部的距离、宽和高。搜索和标题从主窗口左侧量起，操作按钮组、时间线和显示选项从右侧量起。系统菜单栏出现时，AppKit 可能将整条标题栏下移，截图和垂直对齐检查都从实际标题栏顶部开始。
+
+`before` 允许记录已有偏移，`after` 在保留截图后自动检查进退全屏的两组位置是否与 `dark-1100-idle` 一致。全屏图宽度随主屏变化，目测请用相同缩放比例。该流程核对布局稳定后的结果，不会主动唤出菜单栏。
+
 ## XCUITest 与截图
 
 - 单独跑 UI 自动化前先退出手动实例。用 `open -a Xcode macos/Ghostty.xcodeproj` 打开工程，选择 `Ghostty` scheme 和 My Mac，在 Test Navigator 逐项运行 `GhosttyUITests`。命令面板选 `GhosttyCommandPaletteTests/testDismissingCommandPalette`，焦点选 `GhosttyMouseStateTests/testSearchFocusState` 及 `testSelectionFocusChange`。`testSelectCommandWithMouse` 会关闭全部窗口，只在完全隔离的测试会话中使用。
