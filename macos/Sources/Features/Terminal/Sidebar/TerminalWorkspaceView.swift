@@ -241,8 +241,11 @@ struct TerminalWorkspaceView: View {
             }
             .accessibilityLabel(project.isCollapsed ? localized("Expand Project") : localized("Collapse Project"))
             Button {
+                // A previous click can add a native tab before SwiftUI redraws this header.
+                let sections = model.workspaceSections(in: catalog, tabs: model.windowTabs)
+                guard let current = sections.first(where: { $0.id == project.id }) else { return }
                 catalog.setCollapsed(false, for: project.id)
-                if let session = section.mostRecent {
+                if let session = current.mostRecent {
                     model.selectSession(session)
                 } else {
                     model.openSession(in: project)

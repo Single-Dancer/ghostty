@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 import Testing
 @testable import Ghostty
 
@@ -30,6 +31,45 @@ struct WorkspaceMergeTests {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+    }
+
+    @Test func projectClickReusesTabBeforeSidebarRefresh() throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let first = try makeTab(identifier: identifier, defaults: defaults)
+        defer { first.window?.close() }
+        let second = try makeTab(identifier: identifier, defaults: defaults)
+        defer { second.window?.close() }
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // No shell is needed for the new project tab.
+        config.workspaceSession.projectID = project.id
+        let surface = Ghostty.SurfaceView(try #require(second.ghostty.app), baseConfig: config)
+        second.surfaceTree = .init(view: surface)
+
+        let probe = ControlFeedbackProbe(host: NSHostingView(rootView:
+            TerminalWorkspaceView(model: first.sidebar, catalog: catalog)
+                .environment(\.sidebarRowSize, .medium)
+                .frame(width: 236, height: 400)))
+        let host = probe.show()
+        defer { host.close() }
+
+        // The first click has added a native tab, but the next click still
+        // hits the project header rendered before the tab group changed.
+        let parent = try #require(first.window)
+        let child = try #require(second.window)
+        try #require(parent.addTabbedWindowSafely(child, ordered: .above))
+        let group = try #require(parent.tabGroup)
+        group.selectedWindow = parent
+        try #require(first.sidebar.workspaceSections(in: catalog).first?.entries.isEmpty == true)
+        try probe.send(.leftMouseDown, x: 70, y: 90)
+        try probe.send(.leftMouseUp, x: 70, y: 90)
+        #expect(group.selectedWindow === child)
+        #expect(parent.attachedSheet == nil)
+        #expect(group.windows.count == 2)
     }
 
     @Test func sidebarHasRowsBeforeAppKitPresentsAnInactiveTab() async throws {
