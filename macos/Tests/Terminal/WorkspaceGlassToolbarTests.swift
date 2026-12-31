@@ -238,6 +238,44 @@ struct WorkspaceGlassToolbarTests {
         #expect(try checkAlignment() == original)
     }
 
+    @Test func pendingBellFitsBeforeSearchAndLeavesTheGapDraggable() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = makeWindow()
+        defer { window.close() }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let model = TerminalSidebarModel()
+        model.setMode(.workspace)
+        model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let leading = try #require(window.titlebarAccessoryViewControllers.first {
+            $0.layoutAttribute == .left
+        }?.view as? NSStackView)
+        let area = try #require(leading.arrangedSubviews.first)
+        let bell = try #require(area.subviews.last)
+        let search = try #require(leading.arrangedSubviews.dropFirst().first)
+        for width in [CGFloat(236), 172, 200] {
+            model.resize(to: width)
+            // Allow the titlebar to publish the available space after AppKit layout.
+            for _ in 0..<50 {
+                window.contentView?.superview?.layoutSubtreeIfNeeded()
+                if model.pendingFitsInTitlebar && bell.bounds.width == 28 { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(bell.convert(bell.bounds, to: leading) == search.frame.offsetBy(dx: -34, dy: 0))
+            #expect(!bell.mouseDownCanMoveWindow)
+            let gap = NSPoint(x: search.frame.minX - 3, y: search.frame.midY)
+            let hit = try #require(leading.hitTest(leading.convert(gap, to: leading.superview)))
+            #expect(hit.mouseDownCanMoveWindow)
+        }
+        model.setMode(.light)
+        for _ in 0..<50 where !bell.bounds.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(bell.bounds.isEmpty)
+    }
+
     @Test(arguments: [CGFloat(315), 320, 350, 352])
     func narrowWindowKeepsSearchClearOfToolbarActions(width: CGFloat) async throws {
         let suite = UUID().uuidString
@@ -300,17 +338,55 @@ struct WorkspaceGlassToolbarTests {
         }
         let compactWidth = update.frame.width
         #expect((19...30).contains(compactWidth))
+        if width == 315 { try await checkPendingLocation(sidebar, leading: leading, inTitlebar: false) }
         window.setContentSize(NSSize(width: 768, height: 480))
         _ = try checkSearch()
         #expect(update.frame.width > compactWidth)
+        if width == 315 { try await checkPendingLocation(sidebar, leading: leading, inTitlebar: true) }
         window.setContentSize(NSSize(width: width, height: 480))
         _ = try checkSearch()
         #expect(update.frame.width == compactWidth)
+        if width == 315 { try await checkPendingLocation(sidebar, leading: leading, inTitlebar: false) }
         updates.state = .idle
         viewModel.isSurfaceZoomed = false
         #expect(try checkSearch() == normalEdge)
         #expect(trailing.edgeInsets.right == normalPadding)
         #expect(zoom.frame.width == 0)
+    }
+
+    private func checkPendingLocation(
+        _ model: TerminalSidebarModel, leading: NSStackView, inTitlebar: Bool
+    ) async throws {
+        let bell = try #require(leading.arrangedSubviews.first?.subviews.last)
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model)
+            .interfaceLanguage()
+            .environment(\.accessibilityEnabled, true)
+            .frame(width: model.contentWidth, height: 400))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+        // The fallback bell immediately precedes Add Project. When the bell returns
+        // to the titlebar, the same point should hit Workspace Snapshots again.
+        let center = CGPoint(x: model.contentWidth - model.workspaceRowInset - 48, y: 16)
+        let point = window.convertPoint(toScreen: host.convert(center, to: nil))
+        let count = WorkspacePendingCenter.shared.snapshot.pending.count
+        let label = inTitlebar ? localized("Workspace Snapshots") : localized("Pending, \(count)")
+        // The titlebar reports available space on the next main queue turn.
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(10))
+            leading.superview?.layoutSubtreeIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            if model.pendingFitsInTitlebar == inTitlebar && bell.bounds.isEmpty != inTitlebar { break }
+        }
+        #expect(model.pendingFitsInTitlebar == inTitlebar)
+        #expect(bell.bounds.isEmpty == !inTitlebar)
+        let button = try #require(host.accessibilityHitTest(point) as AnyObject?)
+        #expect(button.accessibilityLabel?() == label)
+        if inTitlebar {
+            let center = NSPoint(x: bell.bounds.midX, y: bell.bounds.midY)
+            let hit = try #require(leading.hitTest(bell.convert(center, to: leading.superview)))
+            #expect(hit === bell || hit.isDescendant(of: bell))
+        }
     }
 
     @Test(arguments: TerminalInterfaceTheme.allCases)

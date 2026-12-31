@@ -78,6 +78,7 @@ final class WorkspaceGlassToolbar {
     private let originalVisibility: NSWindow.TitleVisibility
     private let originalIconHidden: Bool
     private var positionObservers: Set<AnyCancellable> = []
+    private var pendingObservation: AnyCancellable?
     private lazy var availableWidth = leading.view.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
     private var updateWidth: NSLayoutConstraint?
     private var controlsWidth: CGFloat = 0
@@ -92,7 +93,7 @@ final class WorkspaceGlassToolbar {
         searchInset.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let search = NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage())
         leading.view = Self.group([
-            searchInset, search,
+            pendingArea(model), search,
             NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, size: model.windowSize, context: false).interfaceLanguage()),
         ])
         trailing.layoutAttribute = .right
@@ -113,6 +114,38 @@ final class WorkspaceGlassToolbar {
         }
 #endif
     }
+
+#if compiler(>=6.2)
+    // The bell uses only the existing search spacer. Its badge and visibility
+    // must never move search or compress the controls on the right.
+    @available(macOS 27.0, *)
+    private func pendingArea(_ model: TerminalSidebarModel) -> NSView {
+        let area = NSView()
+        let pending = NonDraggableHostingView(rootView: WorkspacePendingAccessory(model: model).interfaceLanguage())
+        let gap: CGFloat = 6
+        for view in [searchInset as NSView, pending] {
+            area.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        NSLayoutConstraint.activate([
+            searchInset.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            searchInset.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            searchInset.topAnchor.constraint(equalTo: area.topAnchor),
+            searchInset.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            pending.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -gap),
+            pending.centerYAnchor.constraint(equalTo: area.centerYAnchor),
+        ])
+        area.postsFrameChangedNotifications = true
+        pendingObservation = NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: area)
+            .map { [weak area] _ in (area?.bounds.width ?? 0) >= WorkspaceMetrics.buttonSide + gap }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak model] fits in
+                if model?.pendingFitsInTitlebar != fits { model?.pendingFitsInTitlebar = fits }
+            }
+        return area
+    }
+#endif
 
     // AppKit moves the accessory containers when zoom or update controls change
     // width, even without a window resize. Fullscreen can replace the containers.
@@ -205,6 +238,20 @@ private struct WorkspaceSearchInset: View {
 }
 
 #if compiler(>=6.2)
+@available(macOS 27.0, *)
+private struct WorkspacePendingAccessory: View {
+    @ObservedObject var model: TerminalSidebarModel
+
+    var body: some View {
+        if model.mode == .workspace, model.pendingFitsInTitlebar, model.gitPreview == nil {
+            WorkspacePendingButton()
+                .terminalToolbarControl(glass: false)
+                .focusable(false)
+                .font(.system(size: 14, weight: .medium))
+        }
+    }
+}
+
 @available(macOS 27.0, *)
 private struct WorkspaceSearchButton: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared

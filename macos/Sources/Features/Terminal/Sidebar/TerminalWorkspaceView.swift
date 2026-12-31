@@ -57,40 +57,7 @@ struct TerminalWorkspaceView: View {
         }
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
-            WorkspaceServiceLink(model: model, page: model.servicePage)
-            HStack(spacing: 4) {
-                Text("Projects")
-                    .lineLimit(1)
-                    .font(.system(size: metrics.labelSize - 2, weight: .semibold))
-                    .foregroundStyle(model.foreground.opacity(0.7))
-                Spacer(minLength: 0)
-                Button { model.toolRequest = .init(page: .snapshots()) } label: {
-                    Image(systemName: "square.stack.3d.up").workspaceIconFrame()
-                }
-                .help("Workspace Snapshots")
-                .accessibilityLabel("Workspace Snapshots")
-                if !model.showsGlassToolbar {
-                    Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
-                        Image(systemName: "magnifyingglass").workspaceIconFrame()
-                    }
-                    .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
-                    .accessibilityLabel("Quick Switch Session")
-                    WorkspaceLayoutButton(model: model)
-                }
-                if model.usesGlass {
-                    Button { model.chooseDirectory() } label: {
-                        Image(systemName: "plus").workspaceIconFrame()
-                    }
-                    .help("Add Project")
-                    .accessibilityLabel("Add Project")
-                    .disabled(catalog.storageError != nil)
-                }
-            }
-            .font(.system(size: metrics.labelSize))
-            .padding(.leading, model.usesGlass ? 15 : 14)
-            .padding(.trailing, model.usesGlass ? model.workspaceRowInset + 2 : 8)
-            .padding(.vertical, model.usesGlass ? 2 : 4)
-
+            projectHeader
             if let error = catalog.storageError {
                 Text(verbatim: error).font(.caption).padding(10)
             }
@@ -133,30 +100,75 @@ struct TerminalWorkspaceView: View {
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
             }
-            Button { model.current.window?.terminalController?.toggleWorkspaceCanvas(nil) } label: {
-                WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: model.canvas == nil ? "rectangle.3.group" : "terminal")) {
-                    Text(verbatim: model.canvasTitle).lineLimit(1)
-                    Spacer(minLength: 0)
+            Divider().padding(.horizontal, model.usesGlass ? 15 : 10)
+            VStack(spacing: 0) {
+                if !model.showsServices {
+                    WorkspaceServiceSidebarError(page: model.servicePage)
                 }
-            }
-            .accessibilityIdentifier("WorkspaceCanvas")
-            .padding(.horizontal, model.workspaceRowInset)
-            // Keep a global count separate from this window's Agent overview.
-            // Incoming requests must not displace a project under the pointer.
-            WorkspacePendingLink(model: model)
-                .padding(.horizontal, model.workspaceRowInset)
-            Button { model.chooseDirectory() } label: {
-                WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "folder.badge.plus")) {
-                    Text("Add Project").lineLimit(1)
+                Button { model.current.window?.terminalController?.toggleWorkspaceCanvas(nil) } label: {
+                    WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: model.canvas == nil ? "rectangle.3.group" : "terminal")) {
+                        Text(verbatim: model.canvasTitle).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
                 }
+                .accessibilityIdentifier("WorkspaceCanvas")
+                WorkspaceServiceLink(model: model)
             }
-            .disabled(catalog.storageError != nil)
             .padding(.horizontal, model.workspaceRowInset)
-            // Keep footer spacing outside the button so only the row highlights.
-            .frame(minHeight: model.usesGlass ? 48 : 36)
+            .padding(.vertical, 8)
         }
         .buttonStyle(FeedbackButtonStyle(color: model.foreground))
         .focusable(false)
+    }
+
+    private var projectHeader: some View {
+        // Give the localized heading first use of space left by the fixed buttons.
+        // Flexible gaps keep the same buttons and their sheets alive during a resize.
+        let gap = Spacer(minLength: 0).frame(maxWidth: 4)
+        return HStack(spacing: 0) {
+            if !model.showsGlassToolbar {
+                Spacer(minLength: 0).frame(maxWidth: model.usesGlass ? 8 : 7)
+            }
+            ViewThatFits(in: .horizontal) {
+                Text("Projects")
+                    .font(.system(size: metrics.labelSize - 2, weight: .semibold))
+                    .foregroundStyle(model.foreground.opacity(0.7))
+                    .fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            Button { model.toolRequest = .init(page: .snapshots()) } label: {
+                Image(systemName: "square.stack.3d.up").workspaceIconFrame()
+            }
+            .help("Workspace Snapshots")
+            .accessibilityLabel("Workspace Snapshots")
+            if !model.showsGlassToolbar || !model.pendingFitsInTitlebar {
+                gap
+                WorkspacePendingButton()
+            }
+            if !model.showsGlassToolbar {
+                gap
+                Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
+                    Image(systemName: "magnifyingglass").workspaceIconFrame()
+                }
+                .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
+                .accessibilityLabel("Quick Switch Session")
+                gap
+                WorkspaceLayoutButton(model: model)
+            }
+            gap
+            Button { model.chooseDirectory() } label: {
+                Image(systemName: "plus").workspaceIconFrame()
+            }
+            .help("Add Project")
+            .accessibilityLabel("Add Project")
+            .disabled(catalog.storageError != nil)
+        }
+        .font(.system(size: metrics.labelSize))
+        .padding(.leading, model.showsGlassToolbar ? 15 : 7)
+        .padding(.trailing, model.usesGlass ? model.workspaceRowInset + 2 : 8)
+        .padding(.vertical, model.usesGlass ? 2 : 4)
     }
 
     private func projectSection(_ section: WorkspaceSection, target: WorkspaceScrollTarget?) -> some View {

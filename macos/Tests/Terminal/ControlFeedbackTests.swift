@@ -227,18 +227,32 @@ struct ControlFeedbackTests {
 
         // Keep the same hosting view alive while crossing the glass breakpoint in both directions.
         let widths: [CGFloat] = model.usesGlass ? [172, 199, 200, 199, 236] : [172, 236]
-        let rows: [CGFloat] = model.usesGlass ? [20, 88] : [20, 91]
-        let footerRows: [CGFloat] = model.usesGlass ? [307, 337, 376] : [319, 349, 382]
+        let project: CGFloat = model.usesGlass ? 47 : 51
         for width in widths {
             model.resize(to: width)
             try probe.resize(to: model.contentWidth)
             let inset: CGFloat = theme == .liquidGlass && width >= 200 ? 14 : 7
-            for row in rows { try probe.checkRow(y: row, inset: inset, hoverX: 65) }
-            // Canvas, Pending and Add Project share a single-line highlight, including at narrow widths.
-            for row in footerRows {
+            try probe.checkRow(y: project, inset: inset, hoverX: 65)
+            // Canvas and Local Tasks stay anchored above the resource footer.
+            for row in [CGFloat(347), 377] {
                 try probe.checkRow(y: row, inset: inset, hoverX: 65, height: 30)
             }
         }
+    }
+
+    @Test(arguments: [(0, nil), (1, "1"), (27, "27"), (99, "99"), (100, "99+"), (184, "99+")])
+    func pendingBadgeKeepsTheSameHitArea(count: Int, badge: String?) throws {
+        let bell = WorkspacePendingBell(count: count, action: {})
+        #expect(bell.badgeText == badge)
+        let host = NSHostingView(rootView: bell
+            .buttonStyle(FeedbackButtonStyle())
+            .environment(\.accessibilityEnabled, true))
+        #expect(host.fittingSize == CGSize(width: 28, height: 28))
+        let window = ControlFeedbackProbe(host: host).show()
+        defer { window.close() }
+        let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 14, y: 14), to: nil))
+        let button = try #require(host.accessibilityHitTest(point) as AnyObject?)
+        #expect(button.accessibilityLabel?() == localized("Pending, \(count)"))
     }
 
     @Test(arguments: [SidebarRowSize.small, .medium, .large])
@@ -251,6 +265,7 @@ struct ControlFeedbackTests {
         _ = try catalog.add(FileManager.default.temporaryDirectory)
         let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
             .interfaceLanguage()
+            .environment(\.accessibilityEnabled, true)
             .frame(width: 236, height: 400)
             .background(Color.white)
             .environment(\.sidebarRowSize, size)
@@ -259,13 +274,45 @@ struct ControlFeedbackTests {
         let window = probe.show()
         defer { window.close() }
         let height: CGFloat = size == .small ? 28 : size == .large ? 34 : 30
-        // Local tasks have five points of space on each side. The project
-        // header follows a one-pixel divider and a 36-point section heading.
-        let divider = 1 / window.backingScaleFactor
-        let project = height + 10 + divider + 36 + height / 2
-        let pending = 400 - 36 - height / 2
-        for y in [5 + height / 2, project, pending - height, pending, 382] {
+        let project = 36 + height / 2
+        let localTasks = 400 - 8 - height / 2
+        for y in [project, localTasks - height, localTasks] {
             try probe.checkRow(y: y, inset: 7, hoverX: 65, height: height)
+        }
+        for (y, identifier) in [(localTasks - height, "WorkspaceCanvas"), (localTasks, "WorkspaceLocalServices")] {
+            let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 65, y: y), to: nil))
+            let button = try #require(host.accessibilityHitTest(point) as AnyObject?)
+            #expect(button.accessibilityIdentifier?() == identifier)
+        }
+    }
+
+    @Test func serviceErrorKeepsNarrowWorkspaceFooterTargetsFixed() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TerminalSidebarModel()
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: WorkspaceCatalog(defaults: defaults))
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.sidebarRowSize, .medium)
+            .frame(width: TerminalSidebarModel.minimumContentWidth, height: 400))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+
+        func hit(at y: CGFloat) -> AnyObject? {
+            let point = window.convertPoint(toScreen: host.convert(CGPoint(x: host.bounds.midX, y: y), to: nil))
+            return host.accessibilityHitTest(point) as AnyObject?
+        }
+
+        for error in [nil, "Task still running.\nCheck the terminal.", nil] {
+            model.servicePage.error = error
+            try probe.wait("Expected the service error to appear or clear above the footer") {
+                host.layoutSubtreeIfNeeded()
+                let caption = hit(at: 308)?.accessibilityRole?() == NSAccessibility.Role.staticText
+                return caption == (error != nil)
+            }
+            #expect(hit(at: 347)?.accessibilityIdentifier?() == "WorkspaceCanvas")
+            #expect(hit(at: 377)?.accessibilityIdentifier?() == "WorkspaceLocalServices")
         }
     }
 
@@ -347,13 +394,13 @@ struct ControlFeedbackTests {
 
         // Probe blank pixels inside the chevron, title and add regions.
         let columns: [CGFloat] = [14, 125, 210]
-        let idle = try probe.sample(at: columns, y: 85)
-        let add = CGPoint(x: 215, y: 91)
+        let idle = try probe.sample(at: columns, y: 45)
+        let add = CGPoint(x: 215, y: 51)
         let addRegion = CGRect(origin: add, size: .zero).insetBy(dx: -16, dy: -16)
         let idleAdd = try probe.snapshot(in: addRegion)
         for column in [CGFloat(17), 80, add.x] {
             try probe.send(.leftMouseDown, x: column, y: add.y)
-            let pressed = try probe.sample(at: columns, y: 85)
+            let pressed = try probe.sample(at: columns, y: 45)
             let adding = column == add.x
             for index in columns.indices {
                 let highlighted = idle[index] - pressed[index] > 0.1
@@ -366,7 +413,7 @@ struct ControlFeedbackTests {
                 try probe.expectSquare(from: idleAdd, to: pressedAdd)
             }
             try probe.cancelPress(y: add.y)
-            try probe.waitForIdle(idle, at: columns, y: 85)
+            try probe.waitForIdle(idle, at: columns, y: 45)
         }
         #expect(model.newSessionRequest == nil)
         #expect(catalog.projects.first?.isCollapsed == false)
@@ -437,24 +484,24 @@ struct ControlFeedbackTests {
         let probe = ControlFeedbackProbe(host: host)
         let window = probe.show()
         defer { window.close() }
-        let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 45, y: 91), to: nil))
+        let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 45, y: 51), to: nil))
         let title = try #require(host.accessibilityHitTest(point) as AnyObject?)
         try #require(title.accessibilityLabel?() == name)
         let actions = title.accessibilityCustomActions?() ?? []
         #expect(actions.contains { $0.name == localized("Tidy terminals in \(name)") })
 
         // The folder and title must not jump when Tidy appears beside them.
-        let titleRegion = CGRect(x: 29, y: 80, width: 29, height: 22)
+        let titleRegion = CGRect(x: 29, y: 40, width: 29, height: 22)
         let idle = try probe.snapshot(in: titleRegion)
-        let tidyRegion = CGRect(x: model.contentWidth - 92, y: 80, width: 22, height: 22)
+        let tidyRegion = CGRect(x: model.contentWidth - 92, y: 40, width: 22, height: 22)
         let hidden = try probe.snapshot(in: tidyRegion)
-        try probe.hover(true, x: 45, y: 91)
+        try probe.hover(true, x: 45, y: 51)
         try probe.wait("Expected Tidy on the narrow project") {
             try !probe.changedBounds(from: hidden, to: probe.snapshot(in: tidyRegion)).isNull
         }
         #expect(try probe.changedBounds(from: idle, to: probe.snapshot(in: titleRegion)).isNull)
-        try probe.hover(false, x: 45, y: 91)
-        try checkProjectMenu(in: probe, center: CGPoint(x: model.contentWidth - 51, y: 91), includesHistory: true)
+        try probe.hover(false, x: 45, y: 51)
+        try checkProjectMenu(in: probe, center: CGPoint(x: model.contentWidth - 51, y: 51), includesHistory: true)
     }
 
     private func checkProjectMenu(in probe: ControlFeedbackProbe, center: CGPoint, includesHistory: Bool = false) throws {

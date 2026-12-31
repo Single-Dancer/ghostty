@@ -157,6 +157,7 @@ final class TerminalSidebarModel: ObservableObject {
     @Published private var configuredForeground = Color.primary
     @Published private(set) var theme: TerminalInterfaceTheme = .classic
     @Published private(set) var showsGlassToolbar = false
+    @Published var pendingFitsInTitlebar = false
     // Only the titlebar tracks every point of an unconstrained window resize.
     final class WindowSize: ObservableObject {
         @Published fileprivate(set) var width: CGFloat = 0

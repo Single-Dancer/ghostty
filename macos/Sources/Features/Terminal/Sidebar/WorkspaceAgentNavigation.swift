@@ -40,7 +40,7 @@ struct WorkspaceAgentShortcuts: View {
     var body: some View {
         let agents = model.tabs.flatMap(\.agents)
         if !agents.isEmpty {
-            WorkspaceAgentLink(model: model, sessions: agents, all: true)
+            WorkspaceAgentLink(model: model, sessions: agents)
                 .contextMenu {
                     ForEach(WorkspaceOverview.Section.allCases.filter { $0.available(hidden: hidden) }, id: \.self) { section in
                         Button(section.title) {
@@ -56,12 +56,45 @@ struct WorkspaceAgentShortcuts: View {
     }
 }
 
-struct WorkspacePendingLink: View {
-    let model: TerminalSidebarModel
+struct WorkspacePendingButton: View {
     @ObservedObject private var center = WorkspacePendingCenter.shared
 
     var body: some View {
-        WorkspaceAgentLink(model: model, sessions: [], pendingCount: center.snapshot.pending.count)
+        WorkspacePendingBell(count: center.snapshot.pending.count, action: center.togglePanel)
+    }
+}
+
+struct WorkspacePendingBell: View {
+    @ObservedObject private var language = InterfaceLanguageStore.shared
+    let count: Int
+    let action: () -> Void
+
+    var badgeText: String? {
+        guard count > 0 else { return nil }
+        return count > 99 ? "99+" : String(count)
+    }
+
+    var body: some View {
+        Button(action: action) { icon }
+            .accessibilityLabel(localized("Pending, \(count)"))
+            .help(pendingPanelText("Pending Across Windows"))
+    }
+
+    private var icon: some View {
+        Image(systemName: "bell")
+            .offset(x: count > 0 ? -3 : 0, y: count > 0 ? 2 : 0)
+            .workspaceIconFrame()
+            .overlay(alignment: .topTrailing) {
+                if let badgeText {
+                    Text(verbatim: badgeText)
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 2)
+                        .frame(minWidth: 12, minHeight: 12)
+                        .background(.orange, in: Capsule())
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -70,25 +103,19 @@ struct WorkspaceAgentLink: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let sessions: [Ghostty.SurfaceView]
-    var all = false
     var compact = false
-    var pendingCount: Int?
 
     private var helpText: String {
-        if pendingCount != nil { return localized("Pending") + " · " + localized("All Windows") }
-        return all ? localized("Agent sessions in this window") : localized("Go to a split that needs your attention")
+        compact ? localized("Go to a split that needs your attention") : localized("Agent sessions in this window")
     }
 
     @State private var showList = false
     @State private var hovered = false
 
     var body: some View {
-        let count = pendingCount ?? sessions.count
-        let tint = all || count == 0 ? model.foreground : Color.orange
+        let count = sessions.count
         Button {
-            if pendingCount != nil {
-                WorkspacePendingCenter.shared.togglePanel()
-            } else if all {
+            if !compact {
                 model.overviewStart = .sessions
                 model.showsAgentOverview = true
             } else if sessions.count == 1, let only = sessions.first {
@@ -102,27 +129,17 @@ struct WorkspaceAgentLink: View {
                     .foregroundStyle(.orange)
                     .workspaceIconFrame()
             } else {
-                WorkspaceRowLabel(
-                    glass: model.usesGlass,
-                    icon: Image(systemName: all ? "square.grid.2x2" : "bell").foregroundStyle(tint)
-                ) {
-                    if all {
-                        Text(localized("All Agents"))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            Text(pendingPanelText("Pending Across Windows")).fixedSize()
-                            Text(localized("Pending")).lineLimit(1).minimumScaleFactor(0.85)
-                        }
-                    }
+                WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "square.grid.2x2").foregroundStyle(model.foreground)) {
+                    Text(localized("All Agents"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
                     Text("\(count)")
                         .font(.system(size: metrics.labelSize - 1, weight: .semibold))
                         .monospacedDigit()
                         .frame(minWidth: 18, minHeight: 18)
-                        .foregroundStyle(tint)
-                        .background(tint.opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
+                        .foregroundStyle(model.foreground)
+                        .background(model.foreground.opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
                 }
                 .background {
                     if model.usesGlass { GlassSidebarSelection(selected: false, hovered: hovered) }
@@ -132,7 +149,7 @@ struct WorkspaceAgentLink: View {
         }
         .buttonStyle(FeedbackButtonStyle(cornerRadius: 8, showsHover: compact || !model.usesGlass, color: model.foreground))
         .focusable(false)
-        .accessibilityLabel(all ? localized("All agents, \(count)") : localized("Pending, \(count)"))
+        .accessibilityLabel(compact ? localized("Pending, \(count)") : localized("All agents, \(count)"))
         .help(helpText)
         .popover(isPresented: $showList, arrowEdge: .trailing) {
             ScrollView {

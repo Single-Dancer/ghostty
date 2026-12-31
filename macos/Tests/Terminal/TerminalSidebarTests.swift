@@ -120,6 +120,41 @@ struct TerminalSidebarTests {
     }
 
     @MainActor
+    @Test func wideningClassicSidebarKeepsProjectHeadingVisible() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TerminalSidebarModel()
+        model.setMode(.workspace)
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
+            .environment(\.locale, InterfaceLanguage.simplifiedChinese.locale)
+            .environment(\.sidebarRowSize, .medium)
+            .frame(height: 400)
+            .background(Color.white)
+            .environment(\.colorScheme, .light))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+
+        // The Chinese heading fits beside all five buttons on both sides of 200 pt.
+        for width in [CGFloat(199), 200, 224, 200, 199] {
+            model.resize(to: width + 2 * TerminalSidebarModel.inset)
+            try probe.resize(to: model.contentWidth)
+            #expect(host.bounds.width == width)
+            // ViewThatFits can leave a hidden heading in the accessibility tree.
+            // Check the rendered glyphs in the area left of the first button.
+            let heading = try probe.snapshot(in: CGRect(x: 14, y: 10, width: 16, height: 16))
+            let hasText = (0..<heading.pixelsHigh).contains { y in
+                (0..<heading.pixelsWide).contains { x in
+                    (heading.colorAt(x: x, y: y)?.redComponent ?? 1) < 0.8
+                }
+            }
+            #expect(hasText, "Content width \(width)")
+        }
+    }
+
+    @MainActor
     @Test(arguments: [false, true])
     func emptyServiceGroupLeavesNoSidebarGap(previouslyExpanded: Bool) {
         let project = WorkspaceProject(id: UUID(), directory: FileManager.default.temporaryDirectory, name: "Empty")
@@ -173,7 +208,7 @@ struct TerminalSidebarTests {
 
         // Two queued clicks can reach the same rendered chevron in one main-loop turn.
         // This project has no services, so its first task group follows the header directly.
-        let chevron = taskGroup ? NSPoint(x: 36, y: 120) : NSPoint(x: 17, y: 91)
+        let chevron = taskGroup ? NSPoint(x: 36, y: 80) : NSPoint(x: 17, y: 51)
         for count in 1...2 {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(
@@ -215,7 +250,7 @@ struct TerminalSidebarTests {
 
         // The chevron's trailing edge overlaps the moving project title on
         // the first frame. A quick click and a held click must both toggle it.
-        let target = host.convert(NSPoint(x: 31, y: 97), to: nil)
+        let target = host.convert(NSPoint(x: 31, y: 57), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             if holdUntilSettled && type == .leftMouseUp {
                 // Advance the animation without yielding the main actor to

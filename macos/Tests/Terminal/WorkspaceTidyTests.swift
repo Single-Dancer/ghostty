@@ -429,7 +429,7 @@ struct WorkspaceTidyTests {
         let probe = ControlFeedbackProbe(host: host)
         let panel = probe.show()
         defer { panel.close() }
-        let row: CGFloat = home.sidebar.usesGlass ? 88 : 91
+        let row: CGFloat = home.sidebar.usesGlass ? 47 : 51
         let button: CGFloat = home.sidebar.usesGlass ? 146 : 155
         try probe.hover(true, x: 55, y: row)
         host.layoutSubtreeIfNeeded()

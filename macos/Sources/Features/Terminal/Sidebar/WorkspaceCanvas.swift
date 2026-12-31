@@ -34,7 +34,14 @@ final class WorkspaceCanvas: ObservableObject {
     @Published var marquee: CGRect?
     @Published var guides = [WorkspaceCanvasLayout.Guide]()
     weak var inputView: WorkspaceCanvasInput.InputView?
-    @Published var inline: WorkspaceCanvasInline?
+    @Published var inline: WorkspaceCanvasInline? {
+        didSet {
+            // Return can enter the selected card without changing the sidebar selection.
+            if (oldValue == nil) != (inline == nil), let model, model.canvas === self {
+                model.objectWillChange.send()
+            }
+        }
+    }
     @Published var inlineUnavailable = false
     @Published var editing: UUID? {
         didSet {
@@ -242,7 +249,7 @@ extension TerminalSidebarModel {
     var coversTerminal: Bool { showsServices || canvas != nil }
     var canvasTitle: String {
         if canvas?.inline != nil { return localized("Back to Browsing") }
-        if canvas != nil { return localized("Terminal View") }
+        if canvas != nil { return localized("Back to Terminal") }
         return canvasInput == nil ? localized("Session Canvas") : localized("Back to Canvas")
     }
 

@@ -21,9 +21,22 @@ struct WorkspaceServiceBadge: View {
     }
 }
 
+struct WorkspaceServiceSidebarError: View {
+    @ObservedObject var page: WorkspaceServicePage
+
+    var body: some View {
+        if let error = page.error {
+            Text(verbatim: error)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+        }
+    }
+}
+
 struct WorkspaceServiceLink: View {
     @ObservedObject var model: TerminalSidebarModel
-    @ObservedObject var page: WorkspaceServicePage
     @ObservedObject private var little = LittleTasks.shared
     // Every native tab has a sidebar. A refresh with the same count
     // should not invalidate the link in every tab.
@@ -46,12 +59,6 @@ struct WorkspaceServiceLink: View {
             let count = rows.lazy.filter { $0.state.live }.count
             if count != serviceCount { serviceCount = count }
         }
-        .padding(.horizontal, model.workspaceRowInset)
-        .padding(.vertical, 5)
-        if let error = page.error, !model.showsServices {
-            Text(verbatim: error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
-        }
-        Divider().padding(.horizontal, model.usesGlass ? 15 : 10)
     }
 }
 

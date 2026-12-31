@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Ghostty
 
@@ -37,6 +38,44 @@ struct WorkspaceCanvasInlineTests {
         #expect(surface.canvasContentSize == allocation)
         #expect(surface.surface == core)
         #expect(input.subviews.isEmpty)
+    }
+
+    @Test func sidebarCanvasButtonTracksInlineEntryAndReturn() throws {
+        let (owner, target, _) = try inlineSplit()
+        let window = try #require(owner.window)
+        defer { window.close() }
+        let canvas = try #require(owner.sidebar.canvas)
+        let input = try #require(canvas.inputView)
+        let frame = try #require(input.subviews.first { $0 is SurfaceScrollView }?.frame)
+        canvas.endInline()
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: owner.sidebar)
+            .interfaceLanguage()
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.sidebarRowSize, .medium)
+            .frame(width: 236, height: 400))
+        let probe = ControlFeedbackProbe(host: host)
+        let panel = probe.show()
+        defer { panel.close() }
+        let point = panel.convertPoint(toScreen: host.convert(CGPoint(x: 65, y: 347), to: nil))
+        func checkButton(_ label: String) throws {
+            try probe.wait("Expected the sidebar action to read \(label)") {
+                host.layoutSubtreeIfNeeded()
+                let button = host.accessibilityHitTest(point) as AnyObject?
+                return button?.accessibilityIdentifier?() == "WorkspaceCanvas" && button?.accessibilityLabel?() == label
+            }
+        }
+        try checkButton(localized("Back to Terminal"))
+        // Reuse the fixture's mount without requiring a key window. Like Return,
+        // this changes inline state without changing the selected card.
+        canvas.inline = WorkspaceCanvasInline(surface: target, in: input, frame: frame)
+        try #require(window.makeFirstResponder(target))
+        try checkButton(localized("Back to Browsing"))
+        owner.toggleWorkspaceCanvas(nil)
+        #expect(canvas.inline == nil && owner.sidebar.canvas === canvas)
+        try checkButton(localized("Back to Terminal"))
+        owner.toggleWorkspaceCanvas(nil)
+        #expect(owner.sidebar.canvas == nil)
+        try checkButton(localized("Session Canvas"))
     }
 
     @Test func accessibilityActivationReturnsBeforeSelectingAnotherCard() throws {
