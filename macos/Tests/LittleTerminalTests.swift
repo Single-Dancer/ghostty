@@ -235,6 +235,26 @@ extension LittleTerminalTests {
         #expect(tasks.history.filter { $0.session == session }.map(\.id) == [retry.id, original.id])
     }
 
+    @Test func retainedViewDoesNotKeepAReleasedShellAlive() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let tasks = LittleTasks.shared
+        let owner = tasks.create(app, directory: "/private/tmp")
+        owner.animateIn()
+        defer { owner.window?.close() }
+        try await waitFor("integrated prompt") { owner.execution.safeToRelease }
+        // AppKit and SwiftUI can outlive a closed window. Retain the view
+        // explicitly so the test never depends on their cleanup order.
+        let view = try #require(owner.surfaceTree.first)
+        let group = try #require(view.surfaceModel?.foregroundPID)
+        let shell = try #require(WorkspaceProcessID.read(pid_t(group)))
+        owner.toggle()
+        try await waitFor("idle window release") { !tasks.windows.contains(owner) }
+        #expect(owner.surfaceTree.isEmpty)
+        #expect(BaseTerminalController.controller(owning: view) == nil)
+        try await waitFor("PTY release") { WorkspaceProcessID.read(shell.pid) != shell }
+        #expect(view.surfaceModel == nil)
+    }
+
     @Test func moveShortcutPreservesTheRunningProcessAndTerminal() async throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let tasks = LittleTasks.shared

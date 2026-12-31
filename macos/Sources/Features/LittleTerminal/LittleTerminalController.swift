@@ -235,7 +235,9 @@ final class LittleTerminalController: BaseTerminalController {
         execution.finish(transferred: transferring)
         LittleTasks.shared.remove(self)
         super.windowWillClose(notification)
+        let closing = transferring ? nil : surfaceTree.first
         surfaceTree = .init()
+        closing?.releaseClosedLittleTerminal()
         NotificationCenter.default.post(name: .littleTerminalDidChangeVisibility, object: self)
     }
 

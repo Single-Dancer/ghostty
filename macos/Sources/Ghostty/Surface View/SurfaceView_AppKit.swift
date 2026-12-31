@@ -537,6 +537,15 @@ extension Ghostty {
             }
         }
 
+        func releaseClosedLittleTerminal() {
+            // AppKit may retain the view after close. Little Terminal has no
+            // Undo, but a close callback from libghostty must unwind first.
+            DispatchQueue.main.async { [self] in
+                guard BaseTerminalController.controller(owning: self) == nil else { return }
+                surfaceModel = nil
+            }
+        }
+
         func retryWorkspaceLaunch(in directory: URL? = nil) throws {
             guard !isCheckingWorkspace, var config = pendingWorkspaceLaunch, surface == nil else { return }
             try config.prepareWorkspaceDirectory(in: .shared, excluding: self, selection: directory)
