@@ -52,6 +52,50 @@ import Testing
         }
     }
 
+    @Test func activationKeepsSubmittedNeedleUntilFindPasteboardChanges() {
+        let sut = SearchState(submittedNeedle: "CAFÉ", pasteboard: pasteboard)
+        sut.selected = 0
+        sut.readPasteboardNeedle()
+        sut.readPasteboardNeedle()
+        #expect(sut.initialSearchSubmitted)
+        #expect(sut.needle.text == "CAFÉ")
+        #expect(sut.needle.selection == nil)
+        #expect(sut.selected == 0)
+        #expect(pasteboard.string(forType: .string) == "pb")
+
+        pasteboard.clearContents()
+        pasteboard.setString("new", forType: .string)
+        sut.readPasteboardNeedle()
+        #expect(sut.needle.text == "new")
+        #expect(sut.needle.selection == sut.needle.text.startIndex..<sut.needle.text.endIndex)
+    }
+
+    @Test func importingFindInAnotherWindowDoesNotOverrideSubmittedNeedle() {
+        let other = SearchState(submittedNeedle: "other", pasteboard: pasteboard)
+        pasteboard.string = "old"
+        let submitted = SearchState(submittedNeedle: "new", pasteboard: pasteboard)
+        let version = pasteboard.changeCount
+        other.readPasteboardNeedle()
+        #expect(other.needle.text == "old")
+        other.writePasteboardNeedle()
+        #expect(pasteboard.changeCount == version)
+        submitted.readPasteboardNeedle()
+        #expect(submitted.needle.text == "new")
+
+        pasteboard.string = "old"
+        submitted.readPasteboardNeedle()
+        #expect(submitted.needle.text == "old")
+    }
+
+    @Test func writingCanonicalVariantsPreservesExactNeedleBytes() {
+        let composed = "CAFÉ"
+        let decomposed = "CAFE\u{301}"
+        pasteboard.string = composed
+        let sut = SearchState(submittedNeedle: decomposed, pasteboard: pasteboard)
+        sut.writePasteboardNeedle()
+        #expect(pasteboard.string?.utf8.elementsEqual(decomposed.utf8) == true)
+    }
+
     @Test func writePasteboardNeedle_writesPasteboard() {
         let sut = SearchState(
             from: StartSearch(c: .init(needle: nil)),

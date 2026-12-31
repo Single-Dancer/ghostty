@@ -381,6 +381,9 @@ extension Ghostty {
                         }
                     }
                     .onChange(of: searchState.needle.text) { _ in
+                        // A pending change from the previous result must not publish
+                        // its query after workspace navigation has replaced the overlay.
+                        guard surfaceView.searchState === searchState else { return }
                         searchState.writePasteboardNeedle()
                     }
                     .onReceive(

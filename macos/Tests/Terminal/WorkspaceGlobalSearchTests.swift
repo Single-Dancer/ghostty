@@ -62,6 +62,7 @@ struct WorkspaceGlobalSearchTests {
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
     func readsDistinctPagesBeyondTheViewport() async throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        await prepareFieldEditorDataDetector()
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = FileManager.default.temporaryDirectory.path
         config.command = """
@@ -163,6 +164,26 @@ struct WorkspaceGlobalSearchTests {
         try #require(ghostty_surface_read_text(surface, selection, &text))
         defer { ghostty_surface_free_text(surface, &text) }
         return String(cString: text.text)
+    }
+
+    // Repeated navigation makes the search field resign immediately. On macOS 27.3
+    // a cold AppKit data detector can block that handoff and stall XCTest while it
+    // reports the priority inversion. Remove this once AppKit loads it asynchronously.
+    @MainActor
+    private func prepareFieldEditorDataDetector() async {
+        let checker = NSSpellChecker.shared
+        let tag = NSSpellChecker.uniqueSpellDocumentTag()
+        defer { checker.closeSpellDocument(withTag: tag) }
+        let text = "marker-405-end"
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            _ = checker.requestChecking(
+                of: text,
+                range: NSRange(text.startIndex..., in: text),
+                types: NSTextCheckingResult.CheckingType.link.rawValue,
+                options: nil,
+                inSpellDocumentWithTag: tag
+            ) { _, _, _, _ in done.resume() }
+        }
     }
 
     @MainActor

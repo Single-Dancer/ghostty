@@ -130,7 +130,8 @@ extension Ghostty.OSSurfaceView {
         ///
         /// The `.find` pasteboard lets us sync our needle across the system and other find bars.
         private let pasteboard: NSPasteboard
-        let initialSearchSubmitted: Bool
+        private let submittedPasteboardChangeCount: Int?
+        var initialSearchSubmitted: Bool { submittedPasteboardChangeCount != nil }
 
         @Published var needle = Needle.empty
 
@@ -141,7 +142,7 @@ extension Ghostty.OSSurfaceView {
             from startSearch: Ghostty.Action.StartSearch,
             pasteboard: NSPasteboard? = nil
         ) {
-            self.initialSearchSubmitted = false
+            self.submittedPasteboardChangeCount = nil
             self.pasteboard = pasteboard ?? .find
             if let needle = startSearch.needle, !needle.isEmpty {
                 setNeedle(needle)
@@ -153,9 +154,10 @@ extension Ghostty.OSSurfaceView {
 
         /// The core is already searching this exact match. Replaying the
         /// initial publisher value would cancel its pending navigation.
-        init(submittedNeedle: String) {
-            self.initialSearchSubmitted = true
-            self.pasteboard = .find
+        init(submittedNeedle: String, pasteboard: NSPasteboard? = nil) {
+            let board = pasteboard ?? .find
+            self.pasteboard = board
+            self.submittedPasteboardChangeCount = board.changeCount
             setNeedle(submittedNeedle)
         }
 
@@ -168,6 +170,9 @@ extension Ghostty.OSSurfaceView {
         }
 
         func readPasteboardNeedle() {
+            // Activating the destination window can deliver the old Find value
+            // immediately after a workspace search. Only import a newer change.
+            guard submittedPasteboardChangeCount != pasteboard.changeCount else { return }
             let pasteboardNeedle = pasteboard.string
             if let pasteboardNeedle, pasteboardNeedle != needle.text {
                 setNeedle(pasteboardNeedle, selectAll: true)
@@ -175,6 +180,9 @@ extension Ghostty.OSSurfaceView {
         }
 
         func writePasteboardNeedle() {
+            // Echoing an imported value advances changeCount, making it look
+            // like an external edit to other windows on the next activation.
+            if let current = pasteboard.string, current.utf8.elementsEqual(needle.text.utf8) { return }
             pasteboard.string = needle.text
         }
     }

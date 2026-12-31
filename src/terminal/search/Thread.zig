@@ -74,7 +74,11 @@ search: ?TerminalSearch = null,
 
 /// An explicit "open latest result" request belongs to the current query
 /// and active screen. A subsequent edit or manual navigation supersedes it.
-pending_latest: ?struct { key: ScreenSet.Key, generation: usize } = null,
+latest_request: ?struct {
+    key: ScreenSet.Key,
+    generation: usize,
+    phase: enum { pending, selected, restore } = .pending,
+} = null,
 
 /// The last-notified values used to diff search state into events.
 notify_state: NotifyState = .{},
@@ -258,14 +262,36 @@ fn feedLocked(self: *Thread, s: *TerminalSearch) void {
     const active_dirty = t.flags.search_viewport_dirty;
     t.flags.search_viewport_dirty = false;
 
+    self.updateLatestForResize(s, t);
     s.feed(t, active_dirty);
+}
+
+/// Reflow drops cached highlights, including the selection. Re-arm only
+/// an explicit latest result that was still current before the resize.
+/// Inspect no old page pointers here: reflow may have freed the pages.
+fn updateLatestForResize(self: *Thread, s: *TerminalSearch, t: *const Terminal) void {
+    const request = if (self.latest_request) |*v| v else return;
+    if (t.flags.password_input or t.screens.active_key != request.key or
+        t.screens.generation(request.key) != request.generation)
+    {
+        self.latest_request = null;
+        return;
+    }
+    if (request.phase != .selected) return;
+    const screen = s.activeScreenSearch() orelse return;
+    if (screen.selected == null or screen.selected.?.idx != 0) {
+        self.latest_request = null;
+        return;
+    }
+    const pages = &t.screens.active.pages;
+    if (screen.cols != pages.cols or screen.rows != pages.rows) request.phase = .restore;
 }
 
 /// Drain the mailbox.
 fn drainMailbox(self: *Thread) !void {
     while (self.mailbox.pop(global.io())) |message| {
         log.debug("mailbox message={}", .{message});
-        self.pending_latest = null;
+        self.latest_request = null;
         switch (message) {
             .change_needle => |v| {
                 defer v.deinit();
@@ -280,7 +306,7 @@ fn drainMailbox(self: *Thread) !void {
                 defer self.opts.mutex.unlock(global.io());
                 if (self.opts.terminal.flags.password_input) continue;
                 s.feed(self.opts.terminal, true);
-                self.pending_latest = .{
+                self.latest_request = .{
                     .key = s.active_key,
                     .generation = s.screen_generations.get(s.active_key) orelse continue,
                 };
@@ -292,12 +318,13 @@ fn drainMailbox(self: *Thread) !void {
 }
 
 fn selectLatestIfReady(self: *Thread, s: *TerminalSearch) !void {
-    const pending = self.pending_latest orelse return;
+    var pending = self.latest_request orelse return;
+    if (pending.phase == .selected) return;
     const screen = s.activeScreenSearch() orelse return;
     // The active area is searched first and history is searched newest
     // first. The first nonempty batch already contains the latest result.
     if (screen.matchesLen() == 0 and !s.isComplete()) return;
-    self.pending_latest = null;
+    self.latest_request = null;
     if (screen.matchesLen() == 0) return;
 
     self.opts.mutex.lockUncancelable(global.io());
@@ -305,7 +332,17 @@ fn selectLatestIfReady(self: *Thread, s: *TerminalSearch) !void {
     const t = self.opts.terminal;
     if (t.flags.password_input or t.screens.active_key != pending.key or
         t.screens.generation(pending.key) != pending.generation) return;
-    if (try s.select(t, .latest, .if_needed)) self.notify_state.selected = null;
+    // Reflow must not scroll a user back to a match they have left.
+    const scroll: TerminalSearch.SelectScroll = if (pending.phase == .restore) .none else .if_needed;
+    if (try s.select(t, .latest, scroll)) {
+        self.notify_state.selected = null;
+        pending.phase = .selected;
+        self.latest_request = pending;
+    } else if (!s.isComplete()) {
+        // select() reconciles the screen under the lock. Reflow can drop
+        // the history batch we saw above and restart the scan.
+        self.latest_request = pending;
+    }
 }
 
 fn select(self: *Thread, sel: ScreenSearch.Select) !void {
@@ -755,6 +792,20 @@ test "pending latest search follows only its query and restarts at the newest hi
     const screen = t.screens.active;
     try testing.expect(screen.pages.pointFromPin(.viewport, s.activeScreenSearch().?.selectedMatch().?.startPin()) != null);
 
+    // Rebuild the history match after reflow without scrolling back to
+    // the result if the user has already scrolled to the live terminal.
+    screen.scroll(.active);
+    try t.resize(alloc, .{ .cols = 68, .rows = 2 });
+    t.flags.search_viewport_dirty = true;
+    thread.feedLocked(s);
+    try thread.selectLatestIfReady(s);
+    try s.activeScreenSearch().?.searchAll();
+    try thread.selectLatestIfReady(s);
+    try testing.expect(s.activeScreenSearch().?.selected != null);
+    try testing.expectEqual(0, s.activeScreenSearch().?.selected.?.idx);
+    const start = s.activeScreenSearch().?.selectedMatch().?.startPin();
+    try testing.expect(screen.pages.pointFromPin(.viewport, start) == null);
+
     try thread.select(.next);
     try testing.expectEqual(1, s.activeScreenSearch().?.selected.?.idx);
     _ = thread.mailbox.push(testing.io, .select_latest, .forever);
@@ -795,6 +846,44 @@ test "pending latest search rechecks a completed query before the next refresh" 
     try testing.expect(search.activeScreenSearch().?.selected != null);
 }
 
+test "pending latest search survives resize after history tick before selection" {
+    const alloc = testing.allocator;
+    var mutex: std.Io.Mutex = .init;
+    var t: Terminal = try .init(testing.io, alloc, .{
+        .cols = 80,
+        .rows = 2,
+        .max_scrollback_bytes = std.math.maxInt(usize),
+    });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("one needle\r\ntwo needle\r\n");
+    while (t.screens.active.pages.totalPages() < 4) stream.nextSlice("filler\r\n");
+
+    var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+    defer thread.deinit();
+    try thread.changeNeedle("needle");
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    const search = &thread.search.?;
+    try search.activeScreenSearch().?.searchAll();
+    try testing.expectEqual(2, search.activeScreenSearch().?.matchesLen());
+
+    // The IO thread can reflow between finding a history match and taking
+    // the terminal lock to select it, before the search thread's next feed.
+    try t.resize(alloc, .{ .cols = 64, .rows = 2 });
+    try thread.selectLatestIfReady(search);
+    thread.feedLocked(search);
+    try search.activeScreenSearch().?.searchAll();
+    try thread.selectLatestIfReady(search);
+    const screen = search.activeScreenSearch().?;
+    try testing.expectEqual(2, screen.matchesLen());
+    try testing.expect(screen.selected != null);
+    try testing.expectEqual(0, screen.selected.?.idx);
+    const start = screen.selectedMatch().?.startPin();
+    try testing.expect(t.screens.active.pages.pointFromPin(.viewport, start) != null);
+}
+
 test "pending latest search can select the first cell without scrollback" {
     const alloc = testing.allocator;
     var mutex: std.Io.Mutex = .init;
@@ -817,4 +906,103 @@ test "pending latest search can select the first cell without scrollback" {
     try search.activeScreenSearch().?.searchAll();
     try thread.selectLatestIfReady(search);
     try testing.expect(search.activeScreenSearch().?.selected != null);
+}
+
+test "pending latest search survives only explicit navigation across resize feeds" {
+    const alloc = testing.allocator;
+    var mutex: std.Io.Mutex = .init;
+    var t: Terminal = try .init(testing.io, alloc, .{ .cols = 80, .rows = 6 });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("marker\r\nolder CAFÉ\r\nnewer CAFÉ\r\nother-marker");
+
+    var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+    defer thread.deinit();
+    try thread.changeNeedle("CAFÉ");
+    const search = &thread.search.?;
+    const screen = search.activeScreenSearch().?;
+    try screen.searchAll();
+    try testing.expectEqual(2, screen.matchesLen());
+    try testing.expect(screen.selected == null);
+
+    _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+    try thread.drainMailbox();
+    try thread.selectLatestIfReady(search);
+    try testing.expectEqual(0, screen.selected.?.idx);
+
+    for ([_]bool{ true, false }, [_]u16{ 64, 72 }) |dirty, cols| {
+        t.flags.search_viewport_dirty = true;
+        thread.feedLocked(search);
+        try thread.selectLatestIfReady(search);
+        try testing.expectEqual(0, screen.selected.?.idx);
+        try screen.searchAll();
+        try t.resize(alloc, .{ .cols = cols, .rows = 6 });
+        t.flags.search_viewport_dirty = dirty;
+        thread.feedLocked(search);
+        try thread.selectLatestIfReady(search);
+        try testing.expectEqual(2, screen.matchesLen());
+        try testing.expect(screen.selected != null);
+        try testing.expectEqual(0, screen.selected.?.idx);
+    }
+
+    // Wrap back to zero manually: index alone must not re-arm navigation.
+    for (0..2) |_| {
+        _ = thread.mailbox.push(testing.io, .{ .select = .next }, .forever);
+        try thread.drainMailbox();
+    }
+    try testing.expectEqual(0, screen.selected.?.idx);
+    try t.resize(alloc, .{ .cols = 68, .rows = 6 });
+    t.flags.search_viewport_dirty = true;
+    thread.feedLocked(search);
+    try thread.selectLatestIfReady(search);
+    try testing.expectEqual(2, screen.matchesLen());
+    try testing.expect(screen.selected == null);
+}
+
+test "pending latest search never revives after a screen or input boundary" {
+    const Boundary = enum { password, changed, replaced, edited };
+    const alloc = testing.allocator;
+    for ([_]Boundary{ .password, .changed, .replaced, .edited }) |boundary| {
+        var mutex: std.Io.Mutex = .init;
+        var t: Terminal = try .init(testing.io, alloc, .{ .cols = 48, .rows = 5 });
+        defer t.deinit(alloc);
+        var stream = t.vtStream();
+        defer stream.deinit();
+        if (boundary == .replaced) _ = try t.switchScreen(.alternate);
+        stream.nextSlice("needle");
+        var thread: Thread = try .init(alloc, .{ .mutex = &mutex, .terminal = &t });
+        defer thread.deinit();
+        try thread.changeNeedle("needle");
+        _ = thread.mailbox.push(testing.io, .select_latest, .forever);
+        try thread.drainMailbox();
+        const search = &thread.search.?;
+        try thread.selectLatestIfReady(search);
+        try testing.expect(search.activeScreenSearch().?.selected != null);
+
+        switch (boundary) {
+            .password => t.flags.password_input = true,
+            .changed => _ = try t.switchScreen(.alternate),
+            .replaced => {
+                _ = try t.switchScreen(.primary);
+                t.screens.remove(alloc, .alternate);
+                _ = try t.switchScreen(.alternate);
+                stream.nextSlice("needle");
+            },
+            .edited => {
+                const needle: []const u8 = "needle";
+                _ = thread.mailbox.push(testing.io, .{ .change_needle = try .init(alloc, needle) }, .forever);
+                try thread.drainMailbox();
+            },
+        }
+        thread.feedLocked(search);
+        if (boundary == .changed) _ = try t.switchScreen(.primary);
+        t.flags.password_input = false;
+        try t.resize(alloc, .{ .cols = 40, .rows = 5 });
+        t.flags.search_viewport_dirty = true;
+        thread.feedLocked(search);
+        try thread.selectLatestIfReady(search);
+        try testing.expectEqual(1, search.activeScreenSearch().?.matchesLen());
+        try testing.expect(search.activeScreenSearch().?.selected == null);
+    }
 }
