@@ -128,11 +128,13 @@ extension Ghostty {
         // Whether the cursor is currently visible (not hidden by typing, etc.)
         @Published private(set) var cursorVisible: Bool = true
 
-        /// Whether the belonging window is visible
-        ///
-        /// We track this to restore surface occlusion state
-        /// after this surface is dragged to another window
-        var isWindowVisible = false
+        /// Last visibility reported to the core, including across window moves.
+        /// Match Surface.zig's initial state so the first hidden attachment
+        /// actually tells the renderer to stop drawing.
+        var isWindowVisible = true
+
+        /// A tab can be hidden again before the previous grace period ends.
+        var pendingTabFrameRelease: DispatchWorkItem?
 
         /// The configuration derived from the Ghostty config so we don't need to rely on references.
         @Published private(set) var derivedConfig: DerivedConfig

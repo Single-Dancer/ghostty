@@ -1221,15 +1221,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         ///
         /// Must be called on the render thread.
         pub fn setVisible(self: *Self, visible: bool) void {
-            self.visible = visible;
-            self.syncDisplayLink(null, null);
-
-            // When we're hidden, release our GPU resources.
-            if (!visible) {
+            {
                 self.draw_mutex.lockUncancelable(global.io());
                 defer self.draw_mutex.unlock(global.io());
-                self.releaseGpuResources();
+                self.visible = visible;
+                if (!visible) self.releaseGpuResources();
             }
+            self.syncDisplayLink(null, null);
         }
 
         /// Release the GPU resources we hold while the surface is not
@@ -1716,6 +1714,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             const sync_display_link = locked: {
                 self.draw_mutex.lockUncancelable(global.io());
                 defer self.draw_mutex.unlock(global.io());
+                // Core Animation can request a synchronous display after an
+                // occluded layer changes size. Don't recreate its swap chain.
+                // The first render-thread draw on reveal precedes setVisible.
+                if (sync and !self.visible) return;
                 break :locked try self.drawFrameLocked(sync);
             };
 

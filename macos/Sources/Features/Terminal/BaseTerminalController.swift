@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import Combine
 import GhosttyKit
+import IOSurface
 
 /// A base class for windows that can contain Ghostty windows. This base class implements
 /// the bare minimum functionality that every terminal window in Ghostty should implement.
@@ -1321,8 +1322,41 @@ class BaseTerminalController: NSWindowController,
             if let surface = view.surface, view.isWindowVisible != visible {
                 ghostty_surface_set_occlusion(surface, visible)
                 view.isWindowVisible = visible
+                view.pendingTabFrameRelease?.cancel()
+                view.pendingTabFrameRelease = nil
+                // A newly created standalone window also starts hidden. Only
+                // tabs with siblings need a delayed check. Metal can deliver
+                // its last frame after this notification, even to an empty layer.
+                if !visible, let window, window.tabGroup?.windows.count ?? 0 > 1 {
+                    releaseInactiveTabFrame(view, in: window)
+                }
             }
         }
+    }
+
+    private func releaseInactiveTabFrame(_ view: Ghostty.SurfaceView, in window: NSWindow) {
+        // Keep the last IOSurface for quick returns. Once AppKit has settled
+        // the selection, a hidden sibling can rely on the renderer's redraw
+        // on visibility. A covered window or the canvas still needs its frame.
+        let release = DispatchWorkItem { [weak window, weak view] in
+            view?.pendingTabFrameRelease = nil
+            guard let window, let view, view.window === window, !view.isWindowVisible,
+                  (window.windowController as? TerminalController)?.sidebar.canvas == nil,
+                  let group = window.tabGroup, !group.isOverviewVisible,
+                  let selected = group.selectedWindow, selected !== window,
+                  let layer = view.layer, let frame = layer.contents as? IOSurface else { return }
+            layer.contents = nil
+
+            // Core Animation can still pin the detached surface for a hidden
+            // tab. The renderer discards its swap chain on occlusion and will
+            // never sample this frame again, so the system can reclaim it.
+            let result = frame.setPurgeable(.purgeableVolatile, oldState: nil)
+            if result != KERN_SUCCESS {
+                Ghostty.logger.warning("Could not mark retired tab frame purgeable: \(result)")
+            }
+        }
+        view.pendingTabFrameRelease = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: release)
     }
 
     func windowDidResize(_ notification: Notification) {
