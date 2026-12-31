@@ -49,7 +49,7 @@ struct WorkspaceAgentShortcuts: View {
                         }
                     }
                 }
-                .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
+                .padding(.horizontal, model.workspaceRowInset)
                 .padding(.vertical, 8)
             Divider().padding(.horizontal, model.usesGlass ? 15 : 10)
         }
@@ -62,7 +62,6 @@ struct WorkspacePendingLink: View {
 
     var body: some View {
         WorkspaceAgentLink(model: model, sessions: [], pendingCount: center.snapshot.pending.count)
-            .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
     }
 }
 

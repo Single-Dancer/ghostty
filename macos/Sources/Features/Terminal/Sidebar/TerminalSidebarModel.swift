@@ -198,6 +198,8 @@ final class TerminalSidebarModel: ObservableObject {
 
     var contentWidth: CGFloat { usesGlass ? layoutWidth : max(0, layoutWidth - 2 * Self.inset) }
 
+    var workspaceRowInset: CGFloat { usesGlass && contentWidth >= 200 ? 14 : 7 }
+
     private func constrainedWidth(_ width: CGFloat) -> CGFloat {
         let available = windowWidth > 0 ? windowWidth - Self.minimumTerminalWidth : width
         return max(Self.minimumWidth, min(width, available))

@@ -8,15 +8,17 @@ struct TerminalSidebarView: View {
         if model.isPresented {
             VStack(spacing: 0) {
                 if let previous = model.returnTarget {
+                    let inset = model.mode == .workspace ? model.workspaceRowInset : 8
                     Button { model.returnToSession(previous) } label: {
                         Label("Return to Previous Session", systemImage: "arrow.uturn.backward")
                             .font(.system(size: 12, weight: .medium))
                             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 7)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(FeedbackButtonStyle(color: model.foreground))
                     .focusable(false)
+                    .padding(.horizontal, inset)
                     .help(previous.title)
                 }
                 if model.mode == .workspace {

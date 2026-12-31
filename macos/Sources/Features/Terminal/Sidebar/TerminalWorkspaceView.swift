@@ -79,7 +79,7 @@ struct TerminalWorkspaceView: View {
                 }
             }
             .padding(.leading, model.usesGlass ? 15 : 14)
-            .padding(.trailing, model.usesGlass ? 10 : 8)
+            .padding(.trailing, model.usesGlass ? model.workspaceRowInset + 2 : 8)
             .padding(.vertical, model.usesGlass ? 4 : 6)
 
             if let error = catalog.storageError {
@@ -99,8 +99,7 @@ struct TerminalWorkspaceView: View {
                             }
                         }
                     }
-                    .padding(.leading, model.usesGlass ? 15 : 7)
-                    .padding(.trailing, model.usesGlass ? 8 : 7)
+                    .padding(.horizontal, model.workspaceRowInset)
                     .padding(.bottom, 6)
                     .onPreferenceChange(WorkspaceShellLabelCounts.self) { counts in
                         let duplicates = WorkspaceShellLabelCounts.duplicates(in: counts)
@@ -127,14 +126,16 @@ struct TerminalWorkspaceView: View {
             // Keep a global count separate from this window's Agent overview.
             // Incoming requests must not displace a project under the pointer.
             WorkspacePendingLink(model: model)
+                .padding(.horizontal, model.workspaceRowInset)
             Button { model.chooseDirectory() } label: {
                 Label("Add Project", systemImage: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 48 : 36, alignment: .leading)
-                    .padding(.horizontal, model.usesGlass ? 20 : 14)
+                    .padding(.horizontal, (model.usesGlass ? 20 : 14) - model.workspaceRowInset)
                     .contentShape(Rectangle())
             }
             .disabled(catalog.storageError != nil)
+            .padding(.horizontal, model.workspaceRowInset)
         }
         .buttonStyle(FeedbackButtonStyle(color: model.foreground))
         .focusable(false)

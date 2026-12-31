@@ -44,7 +44,7 @@ struct WorkspaceServiceLink: View {
         }
         .accessibilityAddTraits(model.showsServices ? .isSelected : [])
         .accessibilityIdentifier("WorkspaceLocalServices")
-        .padding(.horizontal, model.usesGlass && model.contentWidth >= 200 ? 14 : 7)
+        .padding(.horizontal, model.workspaceRowInset)
         .padding(.vertical, 5)
         if let error = page.error, !model.showsServices {
             Text(verbatim: error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)

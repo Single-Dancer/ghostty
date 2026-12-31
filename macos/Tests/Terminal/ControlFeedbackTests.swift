@@ -187,6 +187,128 @@ struct ControlFeedbackTests {
         }
     }
 
+    @Test(arguments: TerminalInterfaceTheme.supportsLiquidGlass ? TerminalInterfaceTheme.allCases : [.classic])
+    func workspaceHoverAlignsTopLevelRows(theme: TerminalInterfaceTheme) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(theme)
+        let model = TerminalSidebarModel()
+        let terminal = TerminalWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 768, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        terminal.isReleasedWhenClosed = false
+        defer { terminal.close() }
+        model.setMode(.workspace)
+        model.attach(to: terminal, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        _ = try catalog.add(FileManager.default.temporaryDirectory)
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
+            .interfaceLanguage()
+            .frame(height: 400)
+            .background(Color.white)
+            .environment(\.colorScheme, .light))
+        let window = show(host)
+        defer { window.close() }
+
+        // Keep the same hosting view alive while crossing the glass breakpoint in both directions.
+        let widths: [CGFloat] = model.usesGlass ? [172, 199, 200, 199, 236] : [172, 236]
+        let rows: [CGFloat] = model.usesGlass ? [20, 88, 337, 376] : [20, 91, 350, 382]
+        for width in widths {
+            model.resize(to: width)
+            window.setContentSize(CGSize(width: model.contentWidth, height: 400))
+            host.layoutSubtreeIfNeeded()
+            try #require(host.bounds.width == model.contentWidth)
+            let inset: CGFloat = theme == .liquidGlass && width >= 200 ? 14 : 7
+            try checkWorkspaceRows(in: host, rows: rows, inset: inset)
+        }
+    }
+
+    private final class SidebarController: TerminalController {
+        override var windowNibName: NSNib.Name? { nil }
+    }
+
+    private final class AgentSurface: Ghostty.SurfaceView {
+        var agent: WorkspaceAgentSession?
+        override var workspaceAgent: WorkspaceAgentSession? { agent }
+    }
+
+    @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
+    func workspaceReturnAndAgentShortcutsFollowLiveResize() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null" // Placeholder only, no shell or Agent process.
+        let surface = AgentSurface(try #require(app.app), baseConfig: config)
+        config.workingDirectory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        surface.agent = try WorkspaceAgentSession(.codex, surface: surface, config: &config)
+        let controller = SidebarController(app, withSurfaceTree: .init(view: surface))
+        let terminal = TerminalWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 768, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        terminal.isReleasedWhenClosed = false
+        controller.window = terminal
+        defer { controller.window?.close() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let model = controller.sidebar
+        model.setMode(.workspace)
+        model.attach(to: terminal, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        controller.focusedSurface = nil
+        model.previousSession = surface
+        try #require(model.returnTarget === surface && model.current.agents.first === surface)
+        let host = NSHostingView(rootView: TerminalSidebarView(model: model)
+            .interfaceLanguage()
+            .frame(height: 400)
+            .background(Color.white)
+            .environment(\.colorScheme, .light))
+        let window = show(host)
+        defer { window.close() }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        for width in [CGFloat(199), 200, 199] {
+            model.resize(to: width)
+            window.setContentSize(CGSize(width: width, height: 400))
+            host.layoutSubtreeIfNeeded()
+            try #require(host.bounds.width == width)
+            // The return row precedes the Agent shortcut below the 6 pt top inset.
+            try checkWorkspaceRows(in: host, rows: [22, 61], inset: width == 200 ? 14 : 7)
+            #expect(model.previousSession === surface)
+            #expect(!model.showsAgentOverview)
+        }
+    }
+
+    private func checkWorkspaceRows(in host: NSView, rows: [CGFloat], inset: CGFloat) throws {
+        // AppKit updates tracking areas on the next pass after a window resize.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let end = host.bounds.width - inset
+        // Include a point beyond the one-point press inset on each side.
+        let columns = [inset - 0.5, inset + 0.5, inset + 3, end - 3, end - 0.5, end + 0.5]
+        for row in rows {
+            let idle = try sample(host, at: columns, y: row)
+            let movement = try mouseEvent(.mouseMoved, in: host, x: 65, y: row)
+            host.mouseEntered(with: movement)
+            host.mouseMoved(with: movement)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
+            let hover = try sample(host, at: columns, y: row)
+            let changed = columns.indices.map { abs(idle[$0] - hover[$0]) > 0.04 }
+            #expect(changed == [false, true, true, true, true, false], "Hover at y=\(row), width=\(host.bounds.width)")
+            host.mouseExited(with: movement)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            // Fail before mouse-up if a regression would open a picker or a panel.
+            for column in [inset - 0.5, end + 0.5] {
+                try send(.leftMouseDown, in: host, x: column, y: row)
+                let pressed = try sample(host, at: columns, y: row)
+                try #require(pressed == idle, "Unexpected press at (\(column), \(row))")
+                try send(.leftMouseUp, in: host, x: column, y: row)
+            }
+        }
+    }
+
     @Test func projectHeaderSharesRowFeedbackButKeepsActionsIndependent() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
