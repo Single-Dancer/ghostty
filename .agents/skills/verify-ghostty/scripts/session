@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 base = Path("/tmp").resolve()
-usage = "Usage: session start | session record LABEL COMMAND [ARG ...] | session cleanup"
+usage = "Usage: session start | session isolate [--reuse-kit] [--staged | FILE ...] | session sync FILE ... | session record LABEL COMMAND [ARG ...] | session cleanup"
 if sys.argv[1:] == ["start"]:
     if not Path("build.zig.zon").is_file() or not Path("macos/build.nu").is_file():
         sys.exit("Run from the Ghostty checkout root")
@@ -31,12 +31,23 @@ if (run.parent != base or not re.fullmatch(r"ghostty-verify\.[a-zA-Z0-9_]{8}", r
         or not (work / ".owner").is_file() or (work / ".owner").read_text() != str(run)):
     sys.exit("Refusing an unknown or already cleaned session")
 
-if sys.argv[1:] == ["cleanup"]:
+if sys.argv[1:2] in (["isolate"], ["sync"]):
+    sys.dont_write_bytecode = True
+    from workspace import main
+    main(work, proof)
+elif sys.argv[1:] == ["cleanup"]:
     # Xcode and a GUI shell can outlive the invoking terminal. Never signal them here.
-    status = subprocess.run(["lsof", "-nP", "-Fp", "+D", str(work)], capture_output=True)
-    if status.returncode != 1 or status.stdout or status.stderr:
+    status = subprocess.run(["lsof", "-nP", "-Fpcftn", "+D", str(work)], capture_output=True)
+    # After xcodebuild exits, the shared Interface Builder daemon can retain
+    # just a thread working directory for the last project. Never kill it or
+    # ignore file descriptors, other directories, or a live build.
+    directory = re.escape(os.fsencode(work / "repo/macos"))
+    idle_ibtool = status.returncode in (0, 1) and re.fullmatch(
+        rb"(?:p\d+\ncibtoold\nftwd\ntDIR\nn" + directory + rb"\n)+", status.stdout)
+    empty = status.returncode == 1 and not status.stdout
+    if status.stderr or not (empty or idle_ibtool):
         sys.stderr.buffer.write(status.stderr)
-        sys.exit("Check open files with lsof +D \"$RUN/work\" and close only this run's processes")
+        sys.exit(f"Check open files with lsof +D {work} and close only this run's processes")
     shutil.rmtree(work)
     print(f"Retained {proof}")
 elif len(sys.argv) >= 4 and sys.argv[1] == "record":
