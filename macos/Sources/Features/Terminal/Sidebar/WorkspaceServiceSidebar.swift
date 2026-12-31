@@ -24,13 +24,18 @@ struct WorkspaceServiceBadge: View {
 struct WorkspaceServiceLink: View {
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var page: WorkspaceServicePage
+    @ObservedObject private var little = LittleTasks.shared
+    @ObservedObject private var services = WorkspaceServices.shared
 
     var body: some View {
         Button { model.openServices() } label: {
             HStack(spacing: model.usesGlass ? 12 : 9) {
                 Image(systemName: "server.rack").frame(width: 16)
-                Text("Local Services").lineLimit(1)
+                Text("Local Tasks").lineLimit(1)
                 Spacer(minLength: 0)
+                let count = services.rows.filter { $0.state.live }.count +
+                    little.current.values.filter { $0.state == .running || $0.state == .jobs || !$0.ports.isEmpty }.count
+                if count > 0 { Text(verbatim: String(count)).monospacedDigit().foregroundStyle(.secondary) }
             }
             .padding(.horizontal, model.usesGlass ? 7 : 8)
             .font(.system(size: model.usesGlass ? 14 : 13, weight: .medium))

@@ -305,6 +305,8 @@ pub fn parseIntoField(
     key: []const u8,
     value: ?[]const u8,
 ) !void {
+    if (@hasDecl(T, "supportsField") and !T.supportsField(key)) return error.InvalidField;
+
     const info = @typeInfo(T);
     assert(info == .@"struct");
 

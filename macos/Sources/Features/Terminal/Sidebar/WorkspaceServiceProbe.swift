@@ -143,7 +143,7 @@ actor WorkspaceServiceProbe {
         return parents
     }
 
-    private static func directory(of pid: pid_t) -> String? {
+    nonisolated static func directory(of pid: pid_t) -> String? {
         var paths = proc_vnodepathinfo()
         let size = Int32(MemoryLayout.size(ofValue: paths))
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &paths, size) == size else { return nil }

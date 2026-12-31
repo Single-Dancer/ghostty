@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 import GhosttyKit
 
-/// Both regular windows and the quick terminal can return focus mid-press.
+/// Both regular windows and the Little Terminal can return focus mid-press.
 @MainActor
 protocol TerminalShortcutWindow: NSWindow {
     var consumedShortcutKeys: Set<UInt16> { get set }

@@ -70,7 +70,7 @@ struct TerminalWindowBackgroundTests {
     }
 
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func quickTerminalSelectsItsOwnImageWhenTheViewAttaches() throws {
+    func littleTerminalSelectsItsOwnImageWhenTheViewAttaches() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
         config.workspaceSession.projectID = UUID()
@@ -79,7 +79,7 @@ struct TerminalWindowBackgroundTests {
         #expect(!ghostty_surface_config_new().defer_background_image)
         #expect(config.withCValue(view: view) { $0.defer_background_image })
         #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_HIDDEN)
-        // Quick Terminal has no window wallpaper modifier. Its first update
+        // Little Terminal has no window wallpaper modifier. Its first update
         // must switch away from the deferred mode even with animation enabled.
         let size = CGSize(width: 800, height: 400)
         let window = NSWindow(

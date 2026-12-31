@@ -819,7 +819,18 @@ pub const Action = union(enum) {
     /// performable prefix to pass the key through in light mode.
     show_git_changes,
 
-    /// Toggle the quick terminal.
+    /// Open a separate Little Terminal on macOS.
+    new_little_terminal,
+
+    /// Transfer a Little Terminal to an ungrouped workspace tab on macOS.
+    move_to_workspace,
+
+    /// Show or hide the most recently used Little Terminal on macOS.
+    /// If no session exists, create one. For system-wide access, configure
+    /// `keybind = global:cmd+backquote=toggle_little_terminal`.
+    toggle_little_terminal,
+
+    /// Toggle the quick terminal on GTK.
     ///
     /// The quick terminal, also known as the "Quake-style" or drop-down
     /// terminal, is a terminal window that appears on demand from a keybinding,
@@ -859,13 +870,6 @@ pub const Action = union(enum) {
     ///     & Windows > Window Management > Desktop Effects, and enable the
     ///     plugin in the plugin list. Ghostty would then need to be restarted
     ///     fully for this to take effect.
-    ///
-    ///   - Quick terminal tabs are only supported on Linux and not on macOS.
-    ///     This is because tabs on macOS require a title bar.
-    ///
-    ///   - On macOS, a fullscreened quick terminal will always be in non-native
-    ///     fullscreen mode. This is a requirement due to how the quick terminal
-    ///     is rendered.
     ///
     /// See the various configurations for the quick terminal in the
     /// configuration file to customize its behavior.
@@ -1283,6 +1287,16 @@ pub const Action = union(enum) {
         };
     }
 
+    /// Keep platform-specific terminal actions consistent across parsing and help.
+    pub fn available(comptime name: []const u8) bool {
+        const macos = @import("builtin").os.tag == .macos;
+        if (std.mem.eql(u8, name, "toggle_quick_terminal")) return !macos;
+        if (std.mem.eql(u8, name, "toggle_little_terminal") or
+            std.mem.eql(u8, name, "new_little_terminal") or
+            std.mem.eql(u8, name, "move_to_workspace")) return macos;
+        return true;
+    }
+
     /// Parse an action in the format of "key=value" where key is the
     /// action name and value is the action parameter. The parameter
     /// is optional depending on the action.
@@ -1298,6 +1312,7 @@ pub const Action = union(enum) {
 
         const actionInfo = @typeInfo(Action).@"union";
         inline for (actionInfo.field_names, actionInfo.field_types) |field, field_type| {
+            if (comptime !available(field)) continue;
             if (std.mem.eql(u8, action, field)) {
                 // If the field type is void we expect no value
                 switch (field_type) {
@@ -1372,6 +1387,8 @@ pub const Action = union(enum) {
             .reload_config,
             .close_all_windows,
             .quit,
+            .new_little_terminal,
+            .toggle_little_terminal,
             .toggle_quick_terminal,
             .toggle_visibility,
             .check_for_updates,
@@ -1436,6 +1453,7 @@ pub const Action = union(enum) {
             .toggle_mouse_reporting,
             .toggle_command_palette,
             .show_session_switcher,
+            .move_to_workspace,
             .show_git_changes,
             .toggle_background_opacity,
             .show_on_screen_keyboard,
@@ -2118,7 +2136,7 @@ pub const Set = struct {
     /// map is to support GUI toolkit keyboard accelerators and no mainstream
     /// GUI toolkit supports sequences.
     ///
-    /// Performable triggers are also not present in the reverse map. This
+    /// Performable triggers are generally absent from the reverse map. This
     /// is so that GUI toolkits don't register performable triggers as
     /// menu shortcuts (the primary use case of the reverse map). GUI toolkits
     /// such as GTK handle menu shortcuts too early in the event lifecycle
@@ -2244,6 +2262,12 @@ pub const Set = struct {
     pub const Leaf = struct {
         action: Action,
         flags: Flags,
+
+        fn tracksReverse(self: Leaf) bool {
+            // Little Terminal validates the menu item against the key window
+            // and needs the shortcut for the titlebar and command palette.
+            return !self.flags.performable or self.action == .move_to_workspace;
+        }
 
         pub fn clone(
             self: Leaf,
@@ -2564,11 +2588,6 @@ pub const Set = struct {
         // unbind should never go into the set, it should be handled prior
         assert(action != .unbind);
 
-        // This is true if we're going to track this entry as
-        // a reverse mapping. There are certain scenarios we don't.
-        // See the reverse map docs for more information.
-        const track_reverse: bool = !flags.performable;
-
         // No matter what our chained parent becomes invalid because
         // getOrPut invalidates pointers.
         self.chain_parent = null;
@@ -2586,6 +2605,7 @@ pub const Set = struct {
             self.chain_parent = null;
         }
 
+        var previous_action: ?Action = null;
         if (gop.found_existing) switch (gop.value_ptr.*) {
             // If we have a leader we need to clean up the memory
             .leader => |s| {
@@ -2593,17 +2613,7 @@ pub const Set = struct {
                 alloc.destroy(s);
             },
 
-            // If we have an existing binding for this trigger, we have to
-            // update the reverse mapping to remove the old action.
-            .leaf => if (track_reverse) {
-                const t_hash = t.hash();
-                for (0.., self.reverse.values()) |i, *value| {
-                    if (t_hash == value.hash()) {
-                        self.reverse.swapRemoveAt(i);
-                        break;
-                    }
-                }
-            },
+            .leaf => |old| previous_action = old.action,
 
             // Chained leaves aren't in the reverse mapping so we just
             // clear it out.
@@ -2612,14 +2622,13 @@ pub const Set = struct {
             },
         };
 
-        gop.value_ptr.* = .{ .leaf = .{
-            .action = action,
-            .flags = flags,
-        } };
+        const leaf: Leaf = .{ .action = action, .flags = flags };
+        gop.value_ptr.* = .{ .leaf = leaf };
         errdefer _ = self.bindings.swapRemove(t);
 
-        if (track_reverse) try self.reverse.put(alloc, action, t);
-        errdefer if (track_reverse) self.reverse.remove(action);
+        // Replace the leaf first so the fallback search cannot select the old binding.
+        if (previous_action) |old| self.fixupReverseForAction(old, t);
+        if (leaf.tracksReverse()) try self.reverse.put(alloc, action, t);
 
         // Invariant: after successful put, chain_parent must be valid and point
         // to the entry we just added/updated.
@@ -2815,7 +2824,7 @@ pub const Set = struct {
             switch (it_entry.value_ptr.*) {
                 .leader, .leaf_chained => {},
                 .leaf => |leaf_search| {
-                    if (leaf_search.action.hash() == action_hash) {
+                    if (leaf_search.tracksReverse() and leaf_search.action.hash() == action_hash) {
                         entry.value_ptr.* = it_entry.key_ptr.*;
                         return;
                     }
@@ -3350,6 +3359,16 @@ test "parse: modifier aliases" {
         },
         .action = .{ .ignore = {} },
     }, try parseSingle("control+a=ignore"));
+}
+
+test "Little Terminal toggle action is platform specific" {
+    const macos = @import("builtin").os.tag == .macos;
+    const little = "global:super+backquote=toggle_little_terminal";
+    const quick = "global:super+backquote=toggle_quick_terminal";
+    try std.testing.expectError(Error.InvalidAction, parseSingle(if (macos) quick else little));
+    const binding = try parseSingle(if (macos) little else quick);
+    try std.testing.expect(binding.flags.global);
+    try std.testing.expectEqualStrings(if (macos) "toggle_little_terminal" else "toggle_quick_terminal", @tagName(binding.action));
 }
 
 test "parse: action invalid" {
@@ -4166,6 +4185,31 @@ test "set: overriding a mapping updates reverse" {
         const trigger = s.getTrigger(.{ .new_window = {} });
         try testing.expect(trigger == null);
     }
+}
+
+test "set: performable overrides clear stale window shortcuts" {
+    const alloc = std.testing.allocator;
+    var bindings: Set = .{};
+    defer bindings.deinit(alloc);
+
+    try bindings.parseAndPut(alloc, "super+shift+n=new_window");
+    try bindings.parseAndPut(alloc, "performable:super+shift+n=copy_to_clipboard");
+    try std.testing.expect(bindings.getTrigger(.new_window) == null);
+    try std.testing.expect(bindings.getTrigger(.{ .copy_to_clipboard = .mixed }) == null);
+}
+
+test "set: performable overrides restore only discoverable shortcuts" {
+    const alloc = std.testing.allocator;
+    var bindings: Set = .{};
+    defer bindings.deinit(alloc);
+
+    try bindings.parseAndPut(alloc, "super+n=new_window");
+    try bindings.parseAndPut(alloc, "super+shift+n=new_window");
+    try bindings.parseAndPut(alloc, "performable:super+shift+n=copy_to_clipboard");
+    const original = try parseSingle("super+n=new_window");
+    try std.testing.expect(bindings.getTrigger(.new_window).?.equal(original.trigger));
+    try bindings.parseAndPut(alloc, "performable:super+n=new_window");
+    try std.testing.expect(bindings.getTrigger(.new_window) == null);
 }
 
 test "set: consumed state" {

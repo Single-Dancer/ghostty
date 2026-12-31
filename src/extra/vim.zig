@@ -99,6 +99,7 @@ fn writeSyntax(writer: *std.Io.Writer) !void {
     const config_fields = @typeInfo(Config).@"struct".field_names;
     inline for (config_fields) |field| {
         if (field[0] == '_') continue;
+        if (comptime !Config.supportsField(field)) continue;
         try writer.print("\n\t\\ {s}", .{field});
     }
 

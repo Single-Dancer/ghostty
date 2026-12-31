@@ -142,6 +142,7 @@ private struct TerminalSplitLeaf: View {
         let action: (TerminalSplitOperation) -> Void
 
         func validateDrop(info: DropInfo) -> Bool {
+            guard BaseTerminalController.controller(owning: destinationSurface) is TerminalController else { return false }
             if info.hasItemsConforming(to: [.ghosttyWorkspaceSession]) {
                 return WorkspaceSessionDrag.canDrop(on: destinationSurface)
             }

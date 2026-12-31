@@ -114,14 +114,14 @@ struct CommandPaletteInputTests {
         override func keyUp(with event: NSEvent) { received.append(event.type) }
     }
 
-    private func presentPalette(quick: Bool) throws -> (BaseTerminalController, NSWindow, TerminalInput) {
+    private func presentPalette(little: Bool) throws -> (BaseTerminalController, NSWindow, TerminalInput) {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
-        let controller: BaseTerminalController = quick
-            ? QuickTerminalController(app)
+        let controller: BaseTerminalController = little
+            ? LittleTerminalController(app)
             : TerminalController(app, withSurfaceTree: .init())
         let frame = NSRect(x: 0, y: 0, width: 540, height: 300)
-        let window: NSWindow = quick
-            ? QuickTerminalWindow(contentRect: frame, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+        let window: NSWindow = little
+            ? LittleTerminalWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             : TerminalWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         controller.window = window
@@ -151,8 +151,8 @@ struct CommandPaletteInputTests {
     }
 
     @Test(arguments: [false, true], [false, true])
-    func escapeConsumesTheEntirePressAcrossFocusChanges(quick: Bool, queryFocused: Bool) throws {
-        let (controller, window, input) = try presentPalette(quick: quick)
+    func escapeConsumesTheEntirePressAcrossFocusChanges(little: Bool, queryFocused: Bool) throws {
+        let (controller, window, input) = try presentPalette(little: little)
         defer { window.close() }
         if queryFocused {
             let field = NSTextField(frame: window.contentView?.bounds ?? .zero)
@@ -176,7 +176,7 @@ struct CommandPaletteInputTests {
 
     @Test(arguments: [false, true])
     func deferredQueryFocusRequiresAnOpenPalette(dismissImmediately: Bool) async throws {
-        let (controller, window, input) = try presentPalette(quick: false)
+        let (controller, window, input) = try presentPalette(little: false)
         defer { window.close() }
         let content = try #require(window.contentView)
         let host = NSHostingView(rootView: CommandPaletteView(
@@ -211,8 +211,8 @@ struct CommandPaletteInputTests {
     }
 
     @Test(arguments: [false, true])
-    func escapeKeyEquivalentConsumesReleaseWithCommandHeld(quick: Bool) throws {
-        let (controller, window, input) = try presentPalette(quick: quick)
+    func escapeKeyEquivalentConsumesReleaseWithCommandHeld(little: Bool) throws {
+        let (controller, window, input) = try presentPalette(little: little)
         defer { window.close() }
         try #require(window.performKeyEquivalent(with: try escape(.keyDown, in: window)))
         #expect(!controller.commandPaletteIsShowing)
@@ -226,8 +226,8 @@ struct CommandPaletteInputTests {
     }
 
     @Test(arguments: [false, true])
-    func escapeRespectsMarkedTextAndModifiers(quick: Bool) throws {
-        let (controller, window, input) = try presentPalette(quick: quick)
+    func escapeRespectsMarkedTextAndModifiers(little: Bool) throws {
+        let (controller, window, input) = try presentPalette(little: little)
         defer { window.close() }
         input.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
                             replacementRange: NSRange(location: NSNotFound, length: 0))

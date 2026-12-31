@@ -97,7 +97,9 @@ export fn ghostty_config_get(
     len: usize,
 ) bool {
     @setEvalBranchQuota(10_000);
-    const key = std.meta.stringToEnum(Key, key_str[0..len]) orelse return false;
+    const name = key_str[0..len];
+    if (!Config.supportsField(name)) return false;
+    const key = std.meta.stringToEnum(Key, name) orelse return false;
     return c_get.get(self, key, ptr);
 }
 
@@ -198,6 +200,23 @@ test "ghostty_config_get: unknown key returns false" {
     var out = false;
     const key = "not-a-real-key";
     try testing.expect(!ghostty_config_get(&cfg, &out, key, key.len));
+}
+
+test "ghostty_config_get: Little Terminal fields are platform specific" {
+    const testing = std.testing;
+    var cfg = try Config.default(testing.allocator);
+    defer cfg.deinit();
+
+    const macos = builtin.os.tag == .macos;
+    const quick = "quick-terminal-screen";
+    const little = "little-terminal-screen";
+    const unsupported = if (macos) quick else little;
+    const supported = if (macos) little else quick;
+    var out: [*:0]const u8 = "unchanged";
+    try testing.expect(!ghostty_config_get(&cfg, @ptrCast(&out), unsupported, unsupported.len));
+    try testing.expectEqualStrings("unchanged", std.mem.span(out));
+    try testing.expect(ghostty_config_get(&cfg, @ptrCast(&out), supported, supported.len));
+    try testing.expectEqualStrings("main", std.mem.span(out));
 }
 
 test "ghostty_config_get: optional string null returns true" {

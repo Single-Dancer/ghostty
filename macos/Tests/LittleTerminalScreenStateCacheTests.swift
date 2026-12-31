@@ -2,8 +2,8 @@ import Testing
 import AppKit
 @testable import Ghostty
 
-struct QuickTerminalScreenStateCacheTests {
-    private typealias DisplayEntry = QuickTerminalScreenStateCache.DisplayEntry
+struct LittleTerminalScreenStateCacheTests {
+    private typealias DisplayEntry = LittleTerminalScreenStateCache.DisplayEntry
 
     private func entry(screenSize: CGSize, scale: CGFloat) -> DisplayEntry {
         DisplayEntry(
@@ -20,7 +20,7 @@ struct QuickTerminalScreenStateCacheTests {
     }
 
     /// A frame cached on a smaller display must not be reused when the same display
-    /// reconnects at a larger resolution, otherwise the quick terminal restores at a
+    /// reconnects at a larger resolution, otherwise the Little Terminal restores at a
     /// partial size instead of filling the screen.
     @Test func invalidWhenScreenGrows() {
         let entry = entry(screenSize: .init(width: 1512, height: 982), scale: 2)

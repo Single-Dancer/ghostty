@@ -377,6 +377,9 @@ pub const Action = union(Key) {
     /// The shell returned to a primary prompt without reporting a result.
     /// Clear running state without issuing a command-finished notification.
     command_reset,
+    new_little_terminal,
+    move_to_workspace,
+    toggle_little_terminal,
 
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
@@ -454,6 +457,9 @@ pub const Action = union(Key) {
         show_git_changes,
         command_started,
         command_reset,
+        new_little_terminal,
+        move_to_workspace,
+        toggle_little_terminal,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");

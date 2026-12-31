@@ -17597,6 +17597,69 @@ test "Terminal: lastCommandBlock omits secondary prompts and preserves hard and 
     try testing.expectEqualStrings("result", block.output);
 }
 
+test "command timeline Little Terminal distinguishes a missing status from explicit success" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 32, .rows = 8 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const run = "\x1b]133;A\x07$ \x1b]133;B\x07check\r\n\x1b]133;C\x07";
+    stream.nextSlice(run ++ "\x1b]133;D\x07");
+    const unknown = screen.timeline.previous(0).?;
+    try testing.expect(!unknown.running);
+    try testing.expect(unknown.exit_code == null);
+    try testing.expect(unknown.duration_ms != null);
+    try testing.expect(unknown.exitCodeFor(.little) == null);
+    try testing.expectEqual(0, unknown.exitCodeFor(.timeline).?);
+    stream.nextSlice(run ++ "\x1b]133;D;0\x07");
+    try testing.expectEqual(0, screen.timeline.previous(0).?.exit_code.?);
+    try testing.expectEqual(0, screen.timeline.previousFor(0, .little).?.exitCodeFor(.little).?);
+}
+
+test "command timeline Little Terminal preserves an execution after scrollback eviction" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 80, .rows = 8, .max_scrollback_bytes = 1024 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    stream.nextSlice(prompt ++ "build\r\n\x1b]133;C\x07");
+    const id = screen.timeline.previous(0).?.id;
+    for (0..4000) |_| stream.nextSlice("line\r\n");
+    screen.timeline.prune(screen);
+    try testing.expect(screen.timeline.get(id) == null);
+    try testing.expectEqual(1, screen.timeline.entries.items.len);
+    try testing.expect(screen.timeline.previousFor(0, .little).?.running);
+    stream.nextSlice("尾部\r\n\x1b]133;D;7\x07" ++ prompt ++ "draft");
+    const entry = screen.timeline.getFor(id, .little) orelse return error.MissingCommand;
+    try testing.expectEqual(id, entry.id);
+    try testing.expectEqualStrings("build", entry.command);
+    try testing.expect(!entry.running);
+    try testing.expectEqual(7, entry.exit_code.?);
+    try testing.expect(entry.output.garbage);
+    try testing.expect(entry.hasOutput(screen));
+    try testing.expect(screen.timeline.previous(0) == null);
+    var cursor: @import("command_timeline.zig").Cursor = .{};
+    while (true) {
+        const page = try entry.read(screen, alloc, cursor, false);
+        defer page.deinit(alloc);
+        if (page.cursor.done) {
+            try testing.expect(std.mem.endsWith(u8, page.text, "尾部"));
+            break;
+        }
+        cursor = page.cursor;
+    }
+    stream.nextSlice("\r\n\x1b]133;C\x07next\r\n\x1b]133;D;0\x07");
+    const next = screen.timeline.previousFor(0, .little).?;
+    try testing.expect(next.id > id);
+    try testing.expectEqual(id, screen.timeline.previousFor(next.id, .little).?.id);
+    try testing.expect(screen.timeline.previous(next.id) == null);
+}
+
 test "command timeline keeps two runs distinct across reflow and discards erased history" {
     const alloc = testing.allocator;
     var term = try init(testing.io, alloc, .{ .cols = 32, .rows = 6 });

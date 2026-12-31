@@ -37,7 +37,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
         let windowFrame = window.frame
 //        XCTAssertEqual(windowFrame.minX, 0, "Window should be on the left")
 
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         let window2 = app.windows.firstMatch
         XCTAssertTrue(window2.waitForExistence(timeout: 5), "New window should appear")
@@ -48,7 +48,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
 
         XCTAssertEqual(windowFrame2.minY, windowFrame.minY + 30, accuracy: 5, "New window should be on the bottom right")
 
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         let window3 = app.windows.firstMatch
         XCTAssertTrue(window3.waitForExistence(timeout: 5), "New window should appear")
@@ -59,7 +59,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
 
         XCTAssertEqual(windowFrame3.minY, windowFrame2.minY + 30, accuracy: 5, "New window should be on the bottom right")
 
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         let window4 = app.windows.firstMatch
         XCTAssertTrue(window4.waitForExistence(timeout: 5), "New window should appear")
@@ -214,7 +214,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
         )
         app.typeKey(",", modifierFlags: [.command, .shift])
         try await Task.sleep(for: .seconds(0.5))
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         XCTAssertEqual(app.windows.count, 2, "Should have 2 windows")
         let newWindow = app.windows.element(boundBy: 0)
@@ -261,7 +261,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
         app.typeKey(",", modifierFlags: [.command, .shift])
         try await Task.sleep(for: .seconds(0.5))
         app.typeKey("w", modifierFlags: [.command])
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         let newWindow = app.windows.firstMatch
         XCTAssertTrue(newWindow.waitForExistence(timeout: 5), "New window should appear")
@@ -308,7 +308,7 @@ final class GhosttyWindowPositionUITests: GhosttyCustomConfigCase {
 
         // Close the window and open a new one — it should restore the same frame.
         app.typeKey("w", modifierFlags: [.command])
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         let window2 = app.windows.firstMatch
         XCTAssertTrue(window2.waitForExistence(timeout: 5), "New window should appear")

@@ -2859,48 +2859,22 @@ keybind: Keybinds = .{},
 /// be resolved.
 @"quick-terminal-screen": QuickTerminalScreen = .main,
 
-/// Duration (in seconds) of the quick terminal enter and exit animation.
-/// Set it to 0 to disable animation completely. This can be changed at
-/// runtime.
-///
-/// Only implemented on macOS.
-@"quick-terminal-animation-duration": f64 = 0.2,
+/// Hide the GTK quick terminal when it loses focus.
+@"quick-terminal-autohide": bool = false,
 
-/// Automatically hide the quick terminal when focus shifts to another window.
-/// Set it to false for the quick terminal to remain open even when it loses focus.
-///
-/// Defaults to true on macOS and on false on Linux/BSD. This is because global
-/// shortcuts on Linux require system configuration and are considerably less
-/// accessible than on macOS, meaning that it is more preferable to keep the
-/// quick terminal open until the user has completed their task.
-/// This default may change in the future.
-@"quick-terminal-autohide": bool = switch (builtin.target.os.tag) {
-    .linux => false,
-    .macos => true,
-    else => false,
-},
+/// Initial size of a centered Little Terminal on macOS. Set the longer
+/// screen axis first, then the shorter one, using pixels or percentages.
+/// For example, `800px,400px` or `60%,40%`.
+@"little-terminal-size": QuickTerminalSize = .{},
 
-/// This configuration option determines the behavior of the quick terminal
-/// when switching between macOS spaces. macOS spaces are virtual desktops
-/// that can be manually created or are automatically created when an
-/// application is in full-screen mode.
-///
-/// Valid values are:
-///
-///  * `move` - When switching to another space, the quick terminal will
-///    also moved to the current space.
-///
-///  * `remain` - The quick terminal will stay only in the space where it
-///    was originally opened and will not follow when switching to another
-///    space.
-///
-/// The default value is `move`.
-///
-/// Only implemented on macOS.
-/// On Linux the behavior is always equivalent to `move`.
-///
-/// Available since: 1.1.0
-@"quick-terminal-space-behavior": QuickTerminalSpaceBehavior = .move,
+/// Display for a new Little Terminal on macOS. Use `main` for the display
+/// receiving keyboard input, `mouse` for the pointer or `macos-menu-bar`
+/// for the primary display.
+@"little-terminal-screen": QuickTerminalScreen = .main,
+
+/// On macOS, `move` follows the current Space and `remain` keeps the
+/// Little Terminal in its original Space.
+@"little-terminal-space-behavior": LittleTerminalSpaceBehavior = .move,
 
 /// Determines under which circumstances that the quick terminal should receive
 /// keyboard input. See the corresponding [Wayland documentation](https://wayland.app/protocols/wlr-layer-shell-unstable-v1#zwlr_layer_surface_v1:enum:keyboard_interactivity)
@@ -3079,7 +3053,7 @@ keybind: Keybinds = .{},
 /// can't shrink the window to hide its output.
 ///
 /// The request is ignored if the terminal is in a split, in a window with
-/// multiple tabs, or the quick terminal, or if the window manager controls
+/// multiple tabs, in a temporary terminal, or if the window manager controls
 /// the window size, such as when it is fullscreen, maximized, or tiled.
 /// Sizes larger than the screen are clamped to the screen.
 ///
@@ -3551,14 +3525,14 @@ keybind: Keybinds = .{},
 @"macos-window-shadow": bool = true,
 
 /// If true, the macOS icon in the dock and app switcher will be hidden. This is
-/// mainly intended for those primarily using the quick-terminal mode.
+/// useful when working primarily in Little Terminal.
 ///
 /// Note that setting this to true means that keyboard layout changes
 /// will no longer be automatic.
 ///
 /// Control whether macOS app is excluded from the dock and app switcher,
 /// a "hidden" state. This is mainly intended for those primarily using
-/// quick-terminal mode, but is a general configuration for any use
+/// Little Terminal, but is a general configuration for any use
 /// case.
 ///
 /// Available values:
@@ -5031,6 +5005,14 @@ pub fn finalize(self: *Config) !void {
 
     // Finalize key remapping set for efficient lookups
     self.@"key-remap".finalize();
+}
+
+/// GTK quick terminals and macOS Little Terminals have separate settings.
+pub fn supportsField(name: []const u8) bool {
+    if (std.mem.startsWith(u8, name, "little-terminal-")) return builtin.os.tag == .macos;
+    if (std.mem.startsWith(u8, name, "quick-terminal-") or
+        std.mem.startsWith(u8, name, "gtk-quick-terminal-")) return builtin.os.tag != .macos;
+    return true;
 }
 
 /// Callback for src/cli/args.zig to allow us to handle special cases
@@ -7291,6 +7273,17 @@ pub const Keybinds = struct {
             try self.set.put(
                 alloc,
                 .{ .key = .{ .unicode = 'n' }, .mods = .{ .super = true } },
+                .{ .new_little_terminal = {} },
+            );
+            try self.set.putFlags(
+                alloc,
+                .{ .key = .{ .unicode = 'o' }, .mods = .{ .super = true } },
+                .{ .move_to_workspace = {} },
+                .{ .performable = true },
+            );
+            try self.set.put(
+                alloc,
+                .{ .key = .{ .unicode = 'n' }, .mods = .{ .super = true, .shift = true } },
                 .{ .new_window = {} },
             );
             try self.set.put(
@@ -9937,8 +9930,8 @@ pub const QuickTerminalScreen = enum {
     @"macos-menu-bar",
 };
 
-// See quick-terminal-space-behavior
-pub const QuickTerminalSpaceBehavior = enum {
+// See little-terminal-space-behavior
+pub const LittleTerminalSpaceBehavior = enum {
     remain,
     move,
 };
@@ -10747,6 +10740,19 @@ const TestIterator = struct {
         return result;
     }
 };
+
+test "Little Terminal configuration names are platform specific" {
+    var cfg = try Config.default(std.testing.allocator);
+    defer cfg.deinit();
+    const alloc = cfg._arena.?.allocator();
+    const macos = builtin.os.tag == .macos;
+    inline for (.{ "size", "screen" }, .{ "60%,40%", "mouse" }) |suffix, value| {
+        const quick = "quick-terminal-" ++ suffix;
+        const little = "little-terminal-" ++ suffix;
+        try std.testing.expectError(error.InvalidField, cli.args.parseIntoField(Config, alloc, &cfg, if (macos) quick else little, value));
+        try cli.args.parseIntoField(Config, alloc, &cfg, if (macos) little else quick, value);
+    }
+}
 
 test "parse hook: invalid command" {
     const testing = std.testing;

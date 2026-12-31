@@ -1,9 +1,9 @@
 import AppKit
 import AppIntents
 
-struct QuickTerminalIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open the Quick Terminal"
-    static var description = IntentDescription("Open the Quick Terminal. If it is already open, then do nothing.")
+struct LittleTerminalIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open Little Terminal"
+    static var description = IntentDescription("Open Little Terminal. If it is already open, then do nothing.")
 
 #if compiler(>=6.2)
     @available(macOS 26.0, *)
@@ -20,16 +20,16 @@ struct QuickTerminalIntent: AppIntent {
             throw GhosttyIntentError.appUnavailable
         }
 
-        let wasInitialized = delegate.quickControllerInitialized
+        let wasInitialized = delegate.hasLittleTerminals
 
         // This is safe to call even if it is already shown.
-        let c = delegate.quickController
+        let controller = delegate.mostRecentLittleTerminal
 
-        c.animateIn()
+        controller.animateIn()
 
         // Grab all our terminals
         var terminals: [TerminalEntity] = []
-        for view in c.surfaceTree.root?.leaves() ?? [] {
+        for view in controller.surfaceTree.root?.leaves() ?? [] {
             if wasInitialized {
                 terminals.append(TerminalEntity(view))
             } else {

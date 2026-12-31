@@ -118,7 +118,7 @@ fn explainOption(name: []const u8) ?[]const u8 {
     return switch (key) {
         inline else => |tag| {
             const field_name = @tagName(tag);
-            return if (@hasDecl(help_strings.Config, field_name))
+            return if (Config.supportsField(field_name) and @hasDecl(help_strings.Config, field_name))
                 @field(help_strings.Config, field_name)
             else
                 null;
@@ -131,7 +131,7 @@ fn explainKeybind(name: []const u8) ?[]const u8 {
     return switch (tag) {
         inline else => |t| {
             const field_name = @tagName(t);
-            return if (@hasDecl(help_strings.KeybindAction, field_name))
+            return if (KeybindAction.available(field_name) and @hasDecl(help_strings.KeybindAction, field_name))
                 @field(help_strings.KeybindAction, field_name)
             else
                 null;

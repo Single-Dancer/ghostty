@@ -66,7 +66,7 @@ struct WorkspacePendingNavigationTests {
         let shortcut = try #require(WorkspacePendingShortcut(key: "u", modifiers: [.command, .option, .shift]))
         #expect(shortcut.conflicts(in: menu))
         #expect(!WorkspacePendingAction.open.defaultShortcut.conflicts(in: menu))
-        let config = try TemporaryConfig("keybind=super+alt+u=toggle_quick_terminal")
+        let config = try TemporaryConfig("keybind=super+alt+u=toggle_little_terminal")
         #expect(WorkspacePendingAction.open.defaultShortcut.conflicts(in: config))
         try config.reload("")
         #expect(!WorkspacePendingAction.open.defaultShortcut.conflicts(in: config))

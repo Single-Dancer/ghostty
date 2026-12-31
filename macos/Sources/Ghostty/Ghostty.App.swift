@@ -719,8 +719,19 @@ extension Ghostty {
             case GHOSTTY_ACTION_TOGGLE_MAXIMIZE:
                 toggleMaximize(app, target: target)
 
-            case GHOSTTY_ACTION_TOGGLE_QUICK_TERMINAL:
-                toggleQuickTerminal(app, target: target)
+            case GHOSTTY_ACTION_NEW_LITTLE_TERMINAL:
+                guard let delegate = NSApp.delegate as? AppDelegate else { return false }
+                MainActor.assumeIsolated { delegate.newLittleTerminal(nil) }
+
+            case GHOSTTY_ACTION_MOVE_TO_WORKSPACE:
+                guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface,
+                      let view = surfaceView(from: surface),
+                      let owner = BaseTerminalController.controller(owning: view) as? LittleTerminalController,
+                      owner.canTransfer else { return false }
+                owner.transfer()
+
+            case GHOSTTY_ACTION_TOGGLE_LITTLE_TERMINAL:
+                toggleLittleTerminal(app, target: target)
 
             case GHOSTTY_ACTION_TOGGLE_VISIBILITY:
                 toggleVisibility(app, target: target)
@@ -795,6 +806,9 @@ extension Ghostty {
                     view.commandState.markStarted()
                 } else {
                     view.commandState.markReset()
+                }
+                if let owner = BaseTerminalController.controller(owning: view) as? LittleTerminalController {
+                    DispatchQueue.main.async { [weak owner] in owner?.execution.refresh() }
                 }
 
             case GHOSTTY_ACTION_COMMAND_FINISHED:
@@ -1720,6 +1734,11 @@ extension Ghostty {
                     focused: surfaceView.focused
                 )
 
+                if let owner = BaseTerminalController.controller(owning: surfaceView) as? LittleTerminalController {
+                    DispatchQueue.main.async { [weak owner] in owner?.execution.refresh() }
+                    return
+                }
+
                 // Determine if we even care about command finish notifications
                 guard let config = (NSApplication.shared.delegate as? AppDelegate)?.ghostty.config else { return }
                 switch config.notifyOnCommandFinish {
@@ -1798,7 +1817,7 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
-                guard let window = surfaceView.window as? TerminalWindow else { return }
+                guard let window = surfaceView.window else { return }
 
                 switch mode {
                 case .on:
@@ -1875,12 +1894,12 @@ extension Ghostty {
             }
         }
 
-        private static func toggleQuickTerminal(
+        private static func toggleLittleTerminal(
             _ app: ghostty_app_t,
             target: ghostty_target_s
         ) {
             guard let appDelegate = NSApplication.shared.delegate as? AppDelegate else { return }
-            appDelegate.toggleQuickTerminal(self)
+            MainActor.assumeIsolated { appDelegate.toggleLittleTerminal(self) }
         }
 
         private static func setTitle(

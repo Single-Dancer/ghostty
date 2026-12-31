@@ -83,6 +83,9 @@ extension Ghostty {
             Input.Mods(cMods: ghostty_surface_key_translation_mods(surface, mods.cMods))
         }
 
+        /// Observe a potential submission before the shell can change its foreground group.
+        @MainActor var willSubmit: (() -> Void)?
+
         /// Send a key event to the terminal.
         ///
         /// This sends the full key event including modifiers, action type, and text to the terminal.
@@ -92,6 +95,9 @@ extension Ghostty {
         /// - Parameter event: The key event to send to the terminal
         @MainActor
         func sendKeyEvent(_ event: Input.KeyEvent) {
+            if event.action == .press, !event.composing, event.key == .enter || event.key == .numpadEnter {
+                willSubmit?()
+            }
             event.withCValue { cEvent in
                 ghostty_surface_key(surface, cEvent)
             }

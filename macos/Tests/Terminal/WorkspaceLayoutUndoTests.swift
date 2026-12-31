@@ -125,21 +125,21 @@ struct WorkspaceLayoutUndoTests {
         }
     }
 
-    @Test func undoDoesNotOverwriteAReopenedQuickTerminal() throws {
+    @Test func undoDoesNotOverwriteAReopenedLittleTerminal() throws {
         try withTabs { home, target, moving, sibling, manager in
-            let quick = QuickTerminalController(home.ghostty)
-            quick.surfaceTree = .init(view: moving)
-            _ = try #require(quick.window)
-            defer { quick.window?.close() }
-            quick.bindFocusedSurface(moving)
+            let little = LittleTerminalController(home.ghostty)
+            little.surfaceTree = .init(view: moving)
+            _ = try #require(little.window)
+            defer { little.window?.close() }
+            little.bindFocusedSurface(moving)
             group(manager) {
                 home.performSplitAction(.drop(.init(payload: moving, destination: target, zone: .right)))
             }
-            try #require(quick.surfaceTree.isEmpty && home.surfaceTree.contains(moving))
-            #expect(quick.focusedSurface == nil)
-            quick.surfaceTree = .init(view: sibling)
+            try #require(little.surfaceTree.isEmpty && home.surfaceTree.contains(moving))
+            #expect(little.focusedSurface == nil)
+            little.surfaceTree = .init(view: sibling)
             manager.undo()
-            #expect(quick.surfaceTree.first === sibling)
+            #expect(little.surfaceTree.first === sibling)
             #expect(owners(moving) == [home])
         }
     }

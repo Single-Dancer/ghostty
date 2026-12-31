@@ -416,6 +416,21 @@ fn actionCommands(action: Action.Key) []const Command {
             },
         },
 
+        .new_little_terminal => if (@import("builtin").os.tag == .macos) comptime &.{.{
+            .action = .new_little_terminal,
+            .title = i18n.N_("New Little Terminal"),
+        }} else &.{},
+
+        .toggle_little_terminal => if (@import("builtin").os.tag == .macos) comptime &.{.{
+            .action = .toggle_little_terminal,
+            .title = i18n.N_("Toggle Little Terminal"),
+        }} else &.{},
+
+        .move_to_workspace => if (@import("builtin").os.tag == .macos) comptime &.{.{
+            .action = .move_to_workspace,
+            .title = i18n.N_("Move to Workspace"),
+        }} else &.{},
+
         .new_window => comptime &.{.{
             .action = .new_window,
             .title = i18n.N_("New Window"),

@@ -98,7 +98,7 @@ struct WorkspaceGitRemovalSafetyTests {
 
     @MainActor
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate }, arguments: [true, false])
-    func openSessionUnderSymlinkProtectsWorktree(quick: Bool) async throws {
+    func openSessionUnderSymlinkProtectsWorktree(little: Bool) async throws {
         let repo = try Repository()
         defer { repo.cleanUp() }
         let tree = try linkedTree(in: repo)
@@ -114,8 +114,8 @@ struct WorkspaceGitRemovalSafetyTests {
         let surface = Ghostty.SurfaceView(handle, baseConfig: config)
         try #require(surface.surface == nil)
         surface.pwd = alias.appendingPathComponent("child").path
-        let controller: BaseTerminalController = quick
-            ? QuickTerminalController(ghostty)
+        let controller: BaseTerminalController = little
+            ? LittleTerminalController(ghostty)
             : TerminalController(ghostty, withSurfaceTree: .init())
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

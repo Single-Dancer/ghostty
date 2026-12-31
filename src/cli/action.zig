@@ -47,6 +47,7 @@ pub fn detectIter(
         // Commands must start with "+"
         if (arg.len == 0 or arg[0] != '+') continue;
         if (pending != null) return DetectError.MultipleActions;
+        if (@hasDecl(E, "available") and !E.available(arg[1..])) return DetectError.InvalidAction;
         pending = std.meta.stringToEnum(E, arg[1..]) orelse
             return DetectError.InvalidAction;
     }

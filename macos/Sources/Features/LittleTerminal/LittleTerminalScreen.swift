@@ -1,6 +1,6 @@
 import Cocoa
 
-enum QuickTerminalScreen {
+enum LittleTerminalScreen {
     case main
     case mouse
     case menuBar

@@ -69,8 +69,8 @@ struct TerminalEntity: AppEntity {
         }
 
         // Determine the kind based on the window controller type
-        if view.window?.windowController is QuickTerminalController {
-            self.kind = .quick
+        if view.window?.windowController is LittleTerminalController {
+            self.kind = .little
         } else {
             self.kind = .normal
         }
@@ -122,8 +122,8 @@ struct TerminalEntity: AppEntity {
         // Wait for the title and pwd then get latest pid and screenshots.
         // This should gave SurfaceView enough time to layout in the window and we can get the most recent process's PID
         // Determine the kind based on the window controller type
-        if view.window?.windowController is QuickTerminalController {
-            self.kind = .quick
+        if view.window?.windowController is LittleTerminalController {
+            self.kind = .little
         } else {
             self.kind = .normal
         }
@@ -138,13 +138,13 @@ struct TerminalEntity: AppEntity {
 extension TerminalEntity {
     enum Kind: String, AppEnum {
         case normal
-        case quick
+        case little
 
         static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Terminal Kind")
 
         static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
             .normal: .init(title: "Normal"),
-            .quick: .init(title: "Quick")
+            .little: .init(title: "Little Terminal")
         ]
     }
 }
@@ -180,7 +180,7 @@ struct TerminalQuery: EntityStringQuery, EnumerableEntityQuery {
 
     @MainActor
     var all: [Ghostty.SurfaceView] {
-        // Find all of our terminal windows. This will include the quick terminal
+        // Find all of our terminal windows. This will include the Little Terminal
         // but only if it was previously opened.
         let controllers = NSApp.windows.compactMap {
             $0.windowController as? BaseTerminalController

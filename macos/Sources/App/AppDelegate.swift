@@ -73,7 +73,7 @@ class AppDelegate: NSObject,
     @IBOutlet private var menuChangeTitle: NSMenuItem?
     @IBOutlet private var menuChangeTabTitle: NSMenuItem?
     @IBOutlet private var menuReadonly: NSMenuItem?
-    @IBOutlet private var menuQuickTerminal: NSMenuItem?
+    @IBOutlet private var menuLittleTerminal: NSMenuItem?
     @IBOutlet private var menuTerminalInspector: NSMenuItem?
     @IBOutlet private var menuCommandPalette: NSMenuItem?
     private weak var menuSessionSwitcher: NSMenuItem?
@@ -115,42 +115,25 @@ class AppDelegate: NSObject,
     /// The global undo manager for app-level state such as window restoration.
     lazy var undoManager = ExpiringUndoManager()
 
-    /// The current state of the quick terminal.
-    private var quickTerminalControllerState: QuickTerminalState = .uninitialized
-
-    /// Whether the quick terminal has already been initialized.
-    var quickControllerInitialized: Bool {
-        if case .initialized = quickTerminalControllerState {
-            return true
-        }
-        return false
+    @MainActor var hasLittleTerminals: Bool { !LittleTasks.shared.windows.isEmpty }
+    @MainActor var mostRecentLittleTerminal: LittleTerminalController {
+        LittleTasks.shared.windows.first ?? LittleTasks.shared.create(ghostty)
     }
 
-    /// Our quick terminal. This starts out uninitialized and only initializes if used.
-    var quickController: QuickTerminalController {
-        switch quickTerminalControllerState {
-        case .initialized(let controller):
-            return controller
+    private let littleMenu = NSMenuItem(title: "New Little Terminal", action: #selector(newLittleTerminal), keyEquivalent: "")
+    private let transferMenu = NSMenuItem(title: "Move to Workspace", action: #selector(moveLittleTerminal), keyEquivalent: "")
+    private let tasksMenu = NSMenuItem(title: "Local Tasks", action: #selector(showLocalTasks), keyEquivalent: "")
 
-        case .pendingRestore(let state):
-            let controller = QuickTerminalController(
-                ghostty,
-                position: derivedConfig.quickTerminalPosition,
-                baseConfig: state.baseConfig,
-                restorationState: state
-            )
-            quickTerminalControllerState = .initialized(controller)
-            return controller
+    @MainActor @objc func newLittleTerminal(_ sender: Any?) {
+        LittleTasks.shared.create(ghostty).animateIn()
+    }
 
-        case .uninitialized:
-            let controller = QuickTerminalController(
-                ghostty,
-                position: derivedConfig.quickTerminalPosition,
-                restorationState: nil
-            )
-            quickTerminalControllerState = .initialized(controller)
-            return controller
-        }
+    @objc func moveLittleTerminal(_ sender: Any?) {
+        (NSApp.keyWindow?.windowController as? LittleTerminalController)?.transfer()
+    }
+
+    @MainActor @objc func showLocalTasks(_ sender: Any?) {
+        LittleTasks.shared.showOverview(ghostty)
     }
 
     /// Manages updates
@@ -261,8 +244,8 @@ class AppDelegate: NSObject,
         )
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(quickTerminalDidChangeVisibility),
-            name: .quickTerminalDidChangeVisibility,
+            selector: #selector(littleTerminalDidChangeVisibility),
+            name: .littleTerminalDidChangeVisibility,
             object: nil
         )
         NotificationCenter.default.addObserver(
@@ -383,7 +366,7 @@ class AppDelegate: NSObject,
             // is possible to have other windows in a few scenarios:
             //   - if we're opening a URL since `application(_:openFile:)` is called before this.
             //   - if we're restoring from persisted state
-            if TerminalController.all.isEmpty && derivedConfig.initialWindow {
+            if TerminalController.all.isEmpty && !hasLittleTerminals && derivedConfig.initialWindow {
                 undoManager.disableUndoRegistration()
                 _ = TerminalController.newWindow(ghostty)
                 undoManager.enableUndoRegistration()
@@ -392,7 +375,7 @@ class AppDelegate: NSObject,
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        return derivedConfig.shouldQuitAfterLastWindowClosed
+        return !hasLittleTerminals && derivedConfig.shouldQuitAfterLastWindowClosed
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -424,7 +407,7 @@ class AppDelegate: NSObject,
         }
 
         // If our app says we don't need to confirm, we can exit now.
-        if !ghostty.needsConfirmQuit { return .terminateNow }
+        if !ghostty.needsConfirmQuit && !hasLittleTerminals { return .terminateNow }
 
         return terminate()
     }
@@ -693,6 +676,7 @@ class AppDelegate: NSObject,
 
     @MainActor @objc private func windowDidBecomeKey(_ notification: Notification) {
         let window = notification.object as? NSWindow
+        LittleTasks.shared.didFocus(window)
         syncFloatOnTopMenu(window)
         syncGitChangesMenu(window)
     }
@@ -705,9 +689,8 @@ class AppDelegate: NSObject,
         }
     }
 
-    @objc private func quickTerminalDidChangeVisibility(_ notification: Notification) {
-        guard let quickController = notification.object as? QuickTerminalController else { return }
-        self.menuQuickTerminal?.state = if quickController.visible { .on } else { .off }
+    @MainActor @objc private func littleTerminalDidChangeVisibility(_ notification: Notification) {
+        menuLittleTerminal?.state = LittleTasks.shared.windows.first?.visible == true ? .on : .off
     }
 
     @MainActor @objc private func ghosttyConfigDidChange(_ notification: Notification) {
@@ -938,33 +921,6 @@ class AppDelegate: NSObject,
         return true
     }
 
-    func application(_ app: NSApplication, willEncodeRestorableState coder: NSCoder) {
-        guard ghostty.config.windowSaveState != "never" else { return }
-
-        // Encode our quick terminal state if we have it.
-        switch quickTerminalControllerState {
-        case .initialized(let controller) where controller.restorable:
-            let data = QuickTerminalRestorableState(from: controller)
-            data.encode(with: coder)
-
-        case .pendingRestore(let state):
-            state.encode(with: coder)
-
-        default:
-            break
-        }
-    }
-
-    func application(_ app: NSApplication, didDecodeRestorableState coder: NSCoder) {
-        Self.logger.debug("application will restore window state")
-
-        // Decode our quick terminal state.
-        if ghostty.config.windowSaveState != "never",
-            let state = QuickTerminalRestorableState(coder: coder) {
-            quickTerminalControllerState = .pendingRestore(state)
-        }
-    }
-
     // MARK: - UNUserNotificationCenterDelegate
 
     func userNotificationCenter(
@@ -973,7 +929,11 @@ class AppDelegate: NSObject,
         withCompletionHandler: () -> Void
     ) {
         let identifier = didReceive.notification.request.identifier
-        if identifier.hasPrefix(WorkspacePendingNotifications.prefix) {
+        if identifier.hasPrefix(LittleTasks.notificationPrefix) {
+            if didReceive.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                DispatchQueue.main.async { LittleTasks.shared.respond(to: identifier) }
+            }
+        } else if identifier.hasPrefix(WorkspacePendingNotifications.prefix) {
             if didReceive.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 DispatchQueue.main.async { WorkspacePendingCenter.shared.respond(to: identifier) }
             }
@@ -990,6 +950,10 @@ class AppDelegate: NSObject,
     ) {
         if willPresent.request.identifier.hasPrefix(WorkspacePendingNotifications.prefix) {
             withCompletionHandler([])
+            return
+        }
+        if willPresent.request.identifier.hasPrefix(LittleTasks.notificationPrefix) {
+            withCompletionHandler([.banner, .sound])
             return
         }
         let shouldPresent = ghostty.shouldPresentNotification(notification: willPresent)
@@ -1071,8 +1035,8 @@ class AppDelegate: NSObject,
         setSecureInput(.toggle)
     }
 
-    @IBAction func toggleQuickTerminal(_ sender: Any) {
-        quickController.toggle()
+    @MainActor @IBAction func toggleLittleTerminal(_ sender: Any) {
+        mostRecentLittleTerminal.toggle()
     }
 
     /// Toggles visibility of all Ghosty Terminal windows. When hidden, activates Ghostty as the frontmost application
@@ -1117,18 +1081,15 @@ class AppDelegate: NSObject,
     private struct DerivedConfig {
         let initialWindow: Bool
         let shouldQuitAfterLastWindowClosed: Bool
-        let quickTerminalPosition: QuickTerminalPosition
 
         init() {
             self.initialWindow = true
             self.shouldQuitAfterLastWindowClosed = false
-            self.quickTerminalPosition = .top
         }
 
         init(_ config: Ghostty.Config) {
             self.initialWindow = config.initialWindow
             self.shouldQuitAfterLastWindowClosed = config.shouldQuitAfterLastWindowClosed
-            self.quickTerminalPosition = config.quickTerminalPosition
         }
     }
 
@@ -1226,7 +1187,7 @@ extension AppDelegate {
         self.menuResetFontSize?.setImageIfDesired(systemSymbolName: "textformat.size")
         self.menuDecreaseFontSize?.setImageIfDesired(systemSymbolName: "textformat.size.smaller")
         self.menuCommandPalette?.setImageIfDesired(systemSymbolName: "filemenu.and.selection")
-        self.menuQuickTerminal?.setImageIfDesired(systemSymbolName: "apple.terminal")
+        self.menuLittleTerminal?.setImageIfDesired(systemSymbolName: "apple.terminal")
         self.menuChangeTabTitle?.setImageIfDesired(systemSymbolName: "pencil.line")
         self.menuTerminalInspector?.setImageIfDesired(systemSymbolName: "scope")
         self.menuReadonly?.setImageIfDesired(systemSymbolName: "eye.fill")
@@ -1260,6 +1221,16 @@ extension AppDelegate {
         syncMenuShortcut(config, action: "reload_config", menuItem: self.menuReloadConfig)
         syncMenuShortcut(config, action: "quit", menuItem: self.menuQuit)
 
+        if let item = menuNewWindow, let menu = item.menu, littleMenu.menu == nil {
+            let index = menu.index(of: item)
+            for (offset, entry) in [littleMenu, transferMenu, tasksMenu].enumerated() {
+                entry.target = self
+                InterfaceLanguageMenu.shared.register(entry)
+                menu.insertItem(entry, at: index + offset)
+            }
+        }
+        syncMenuShortcut(config, action: "new_little_terminal", menuItem: littleMenu)
+        syncMenuShortcut(config, action: "move_to_workspace", menuItem: transferMenu)
         syncMenuShortcut(config, action: "new_window", menuItem: self.menuNewWindow)
         syncMenuShortcut(config, action: "new_tab", menuItem: self.menuNewTab)
         syncMenuShortcut(config, action: "close_surface", menuItem: self.menuClose)
@@ -1303,7 +1274,7 @@ extension AppDelegate {
         syncMenuShortcut(config, action: "reset_font_size", menuItem: self.menuResetFontSize)
         syncMenuShortcut(config, action: "prompt_surface_title", menuItem: self.menuChangeTitle)
         syncMenuShortcut(config, action: "prompt_tab_title", menuItem: self.menuChangeTabTitle)
-        syncMenuShortcut(config, action: "toggle_quick_terminal", menuItem: self.menuQuickTerminal)
+        syncMenuShortcut(config, action: "toggle_little_terminal", menuItem: self.menuLittleTerminal)
         syncMenuShortcut(config, action: "toggle_visibility", menuItem: self.menuToggleVisibility)
         syncMenuShortcut(config, action: "toggle_window_float_on_top", menuItem: self.menuFloatOnTop)
         syncMenuShortcut(config, action: "inspector:toggle", menuItem: self.menuTerminalInspector)
@@ -1338,7 +1309,7 @@ extension AppDelegate {
 
 extension AppDelegate {
     func syncFloatOnTopMenu(_ window: NSWindow?) {
-        guard let window = (window ?? NSApp.keyWindow) as? TerminalWindow else {
+        guard let window = window ?? NSApp.keyWindow, window.windowController is BaseTerminalController else {
             // If some other window became key we always turn this off
             self.menuFloatOnTop?.state = .off
             return
@@ -1390,10 +1361,11 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(setAsDefaultTerminal(_:)):
             return NSWorkspace.shared.defaultTerminal != Bundle.main.bundleURL
 
-        case #selector(floatOnTop(_:)),
-            #selector(useAsDefault(_:)):
-            // Float on top items only active if the key window is a primary
-            // terminal window (not quick terminal).
+        case #selector(moveLittleTerminal(_:)):
+            return (NSApp.keyWindow?.windowController as? LittleTerminalController)?.canTransfer == true
+        case #selector(floatOnTop(_:)):
+            return NSApp.keyWindow?.windowController is BaseTerminalController
+        case #selector(useAsDefault(_:)):
             return NSApp.keyWindow is TerminalWindow
 
         case #selector(undo(_:)):
@@ -1478,14 +1450,4 @@ extension AppDelegate {
             await NSApp.reply(toApplicationShouldTerminate: true)
         }
     }
-}
-
-/// Represents the state of the quick terminal controller.
-private enum QuickTerminalState {
-    /// Controller has not been initialized and has no pending restoration state.
-    case uninitialized
-    /// Restoration state is pending; controller will use this when first accessed.
-    case pendingRestore(QuickTerminalRestorableState)
-    /// Controller has been initialized.
-    case initialized(QuickTerminalController)
 }

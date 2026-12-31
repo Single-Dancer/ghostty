@@ -47,6 +47,7 @@ fn writeZshCompletions(writer: *std.Io.Writer) !void {
     try writer.writeAll("    \"--version\" \\\n");
     inline for (@typeInfo(Config).@"struct".field_names) |name| {
         if (name[0] == '_') continue;
+        if (comptime !Config.supportsField(name)) continue;
         try writer.writeAll("    \"--");
         try writer.writeAll(name);
 
@@ -139,6 +140,7 @@ fn writeZshCompletions(writer: *std.Io.Writer) !void {
         var count: usize = 0;
         const padding = "        ";
         for (@typeInfo(Action).@"enum".field_names) |name| {
+            if (!Action.available(name)) continue;
             try writer.writeAll(padding ++ "'+");
             try writer.writeAll(name);
             try writer.writeAll("'\n");
@@ -165,6 +167,7 @@ fn writeZshCompletions(writer: *std.Io.Writer) !void {
     {
         const padding = "        ";
         inline for (@typeInfo(Action).@"enum".field_names) |name| {
+            if (comptime !Action.available(name)) continue;
             const options = @field(Action, name).options();
             // assumes options will never be created with only <_name> members
             if (@typeInfo(options).@"struct".field_names.len == 0) continue;

@@ -173,6 +173,9 @@ extension Ghostty {
                 if passwordInput != oldValue, (window?.windowController as? TerminalController)?.sidebar.mode == .workspace {
                     WorkspaceServices.shared.updateProtection()
                 }
+                if passwordInput != oldValue, let little = window?.windowController as? LittleTerminalController {
+                    little.execution.refresh()
+                }
                 if workspaceAgent != nil, passwordInput != oldValue {
                     WorkspacePendingCenter.shared.refresh()
                 }
@@ -1686,6 +1689,11 @@ extension Ghostty {
 
             var key_ev = event.ghosttyKeyEvent(action, translationMods: translationEvent?.modifierFlags)
             key_ev.composing = composing
+
+            if action == GHOSTTY_ACTION_PRESS, !composing, let observe = surfaceModel?.willSubmit,
+               let key = Ghostty.Input.Key(keyCode: event.keyCode), key == .enter || key == .numpadEnter {
+                observe()
+            }
 
             if let text = text?.keyEventText {
                 return text.withCString { ptr in

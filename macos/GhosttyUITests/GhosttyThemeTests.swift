@@ -54,7 +54,7 @@ final class GhosttyThemeTests: GhosttyCustomConfigCase {
         app.typeKey(",", modifierFlags: [.command, .shift])
         try await Task.sleep(for: .seconds(0.5))
         // create a new window
-        app.typeKey("n", modifierFlags: [.command])
+        app.typeKey("n", modifierFlags: [.command, .shift])
         try assertTitlebarAppearance(.dark, for: app)
     }
 
@@ -144,16 +144,16 @@ final class GhosttyThemeTests: GhosttyCustomConfigCase {
     }
 
     @MainActor
-    func testQuickTerminalThemeChange() async throws {
+    func testLittleTerminalThemeChange() async throws {
         try updateConfig("title=\(windowTitle) \n theme=light:3024 Day,dark:3024 Night \n confirm-close-surface=false")
         XCUIDevice.shared.appearance = .light
         let app = try ghosttyApplication()
         app.launch()
         // close default window
         app.typeKey("w", modifierFlags: [.command])
-        // open quick terminal
+        // open Little Terminal
         app.menuBarItems["View"].firstMatch.click()
-        app.menuItems["Quick Terminal"].firstMatch.click()
+        app.menuItems["Toggle Little Terminal"].firstMatch.click()
         let title = "Debug builds of Ghostty are very slow and you may experience performance problems. Debug builds are only recommended during development."
         try assertTitlebarAppearance(.light, for: app, title: title, colorLocation: CGPoint(x: 5, y: 5)) // to avoid dark edge
         XCUIDevice.shared.appearance = .dark

@@ -28,6 +28,7 @@ fn writeCompletions(writer: *std.Io.Writer) !void {
         try writer.writeAll("set -l commands \"");
         var count: usize = 0;
         for (@typeInfo(Action).@"enum".field_names) |field| {
+            if (!Action.available(field)) continue;
             if (count > 0) try writer.writeAll(" ");
             try writer.writeAll("+");
             try writer.writeAll(field);
@@ -43,6 +44,7 @@ fn writeCompletions(writer: *std.Io.Writer) !void {
 
     inline for (@typeInfo(Config).@"struct".field_names, @typeInfo(Config).@"struct".field_types) |field, field_type| {
         if (field[0] == '_') continue;
+        if (comptime !Config.supportsField(field)) continue;
 
         try writer.writeAll("complete -c ghostty -n \"not __fish_seen_subcommand_from $commands\" -l ");
         try writer.writeAll(field);
@@ -96,6 +98,7 @@ fn writeCompletions(writer: *std.Io.Writer) !void {
         try writer.writeAll("complete -c ghostty -n \"string match -q -- '+*' (commandline -pt)\" -f -a \"");
         var count: usize = 0;
         for (@typeInfo(Action).@"enum".field_names) |field| {
+            if (!Action.available(field)) continue;
             if (count > 0) try writer.writeAll(" ");
             try writer.writeAll("+");
             try writer.writeAll(field);
@@ -105,6 +108,7 @@ fn writeCompletions(writer: *std.Io.Writer) !void {
     }
 
     inline for (@typeInfo(Action).@"enum".field_names) |field| {
+        if (comptime !Action.available(field)) continue;
         if (std.mem.eql(u8, "help", field)) continue;
         if (std.mem.eql(u8, "version", field)) continue;
 

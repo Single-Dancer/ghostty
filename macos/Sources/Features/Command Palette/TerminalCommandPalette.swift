@@ -152,7 +152,14 @@ struct TerminalCommandPaletteView: View {
     private var terminalOptions: [CommandOption] {
         guard let appDelegate = NSApp.delegate as? AppDelegate else { return [] }
         return appDelegate.ghostty.config.commandPaletteEntries
-            .filter(\.isSupported)
+            .filter { command in
+                guard command.isSupported else { return false }
+                if let little = surfaceView.window?.windowController as? LittleTerminalController {
+                    if command.actionKey == "move_to_workspace" { return little.canTransfer }
+                    return !["new_tab", "new_split", "toggle_split_zoom"].contains(command.actionKey)
+                }
+                return command.actionKey != "move_to_workspace"
+            }
             .enumerated()
             .map { index, command in
                 let symbols = appDelegate.ghostty.config.keyboardShortcut(for: command.action)?.keyList

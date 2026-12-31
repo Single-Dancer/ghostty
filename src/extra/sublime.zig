@@ -38,7 +38,7 @@ fn generateKeywords() []const u8 {
     const config_fields = @typeInfo(Config).@"struct".field_names;
 
     for (config_fields) |field| {
-        if (isInternal(field)) continue;
+        if (isInternal(field) or !Config.supportsField(field)) continue;
         if (keywords.len > 0) keywords = keywords ++ "|";
         keywords = keywords ++ field;
     }

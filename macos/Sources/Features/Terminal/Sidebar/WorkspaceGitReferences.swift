@@ -233,7 +233,7 @@ extension WorkspaceGitOperations {
         }
     }
 
-    // Resolve aliases off the main actor, including for hidden Quick Terminals.
+    // Resolve aliases off the main actor, including for hidden Little Terminals.
     @MainActor private static func sessionDirectories() -> Set<String> {
         var paths = WorkspaceDependencyQueue.shared.pendingDirectories
         for run in WorkspaceCommandsStore.shared.runs where run.state.active {

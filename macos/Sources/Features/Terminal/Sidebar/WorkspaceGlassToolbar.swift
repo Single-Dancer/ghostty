@@ -245,7 +245,7 @@ private struct WorkspaceToolbarTitle: View {
                 Text("Ghostty").fontWeight(.semibold)
                 if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
                     Divider().frame(height: 14)
-                    let title = model.showsServices ? localized("Local Services") : (model.gitPreview == nil ? tab.title : "Git")
+                    let title = model.showsServices ? localized("Local Tasks") : (model.gitPreview == nil ? tab.title : "Git")
                     Text(verbatim: title).truncationMode(.middle).help(title)
                 }
             }

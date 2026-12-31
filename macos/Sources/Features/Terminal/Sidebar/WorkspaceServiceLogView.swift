@@ -131,7 +131,7 @@ final class WorkspaceServiceLogTextView: NSTextView {
     }
 }
 
-private struct WorkspaceServiceText: NSViewRepresentable {
+struct WorkspaceServiceText: NSViewRepresentable {
     let output: String
     let search: String
     let errors: Bool

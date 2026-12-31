@@ -11,6 +11,7 @@ struct TimelineRecord: Identifiable, Equatable {
     let running: Bool
     let incomplete: Bool
     let hasOutput: Bool
+    let truncated: Bool
     var match: TimelineMatch?
 
     var failed: Bool { exitCode.map { $0 != 0 } ?? false }
@@ -43,6 +44,7 @@ struct TimelineRecord: Identifiable, Equatable {
         running = raw.running
         incomplete = raw.incomplete
         hasOutput = raw.has_output
+        truncated = raw.truncated
     }
 }
 

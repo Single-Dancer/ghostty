@@ -567,25 +567,25 @@ typedef struct {
 
 // config.QuickTerminalSize
 typedef enum {
-  GHOSTTY_QUICK_TERMINAL_SIZE_NONE,
-  GHOSTTY_QUICK_TERMINAL_SIZE_PERCENTAGE,
-  GHOSTTY_QUICK_TERMINAL_SIZE_PIXELS,
-} ghostty_quick_terminal_size_tag_e;
+  GHOSTTY_LITTLE_TERMINAL_SIZE_NONE,
+  GHOSTTY_LITTLE_TERMINAL_SIZE_PERCENTAGE,
+  GHOSTTY_LITTLE_TERMINAL_SIZE_PIXELS,
+} ghostty_little_terminal_size_tag_e;
 
 typedef union {
   float percentage;
   uint32_t pixels;
-} ghostty_quick_terminal_size_value_u;
+} ghostty_little_terminal_size_value_u;
 
 typedef struct {
-  ghostty_quick_terminal_size_tag_e tag;
-  ghostty_quick_terminal_size_value_u value;
-} ghostty_quick_terminal_size_s;
+  ghostty_little_terminal_size_tag_e tag;
+  ghostty_little_terminal_size_value_u value;
+} ghostty_little_terminal_size_s;
 
 typedef struct {
-  ghostty_quick_terminal_size_s primary;
-  ghostty_quick_terminal_size_s secondary;
-} ghostty_config_quick_terminal_size_s;
+  ghostty_little_terminal_size_s primary;
+  ghostty_little_terminal_size_s secondary;
+} ghostty_config_little_terminal_size_s;
 
 // config.Fullscreen
 typedef enum {
@@ -1024,6 +1024,9 @@ typedef enum {
   GHOSTTY_ACTION_SHOW_GIT_CHANGES,
   GHOSTTY_ACTION_COMMAND_STARTED,
   GHOSTTY_ACTION_COMMAND_RESET,
+  GHOSTTY_ACTION_NEW_LITTLE_TERMINAL,
+  GHOSTTY_ACTION_MOVE_TO_WORKSPACE,
+  GHOSTTY_ACTION_TOGGLE_LITTLE_TERMINAL,
 } ghostty_action_tag_e;
 
 typedef union {
@@ -1263,13 +1266,14 @@ typedef struct {
   bool integrated, editable, valid;
   int64_t first, last;
   uint32_t left, top;
+  uint64_t next_id;
 } ghostty_timeline_status_s;
 
 typedef struct {
   uint64_t id;
   int64_t started_ms, duration_ms;
   int32_t exit_code;
-  bool running, incomplete, has_output;
+  bool running, incomplete, has_output, truncated;
   ghostty_string_s command, cwd;
 } ghostty_timeline_record_s;
 
@@ -1295,6 +1299,11 @@ GHOSTTY_API bool ghostty_surface_timeline_previous(ghostty_surface_t, uint64_t, 
 // Zero-initialize the cursor, optionally set command, then read until done.
 // When requested, cells maps each UTF-8 byte to its original terminal cell.
 GHOSTTY_API bool ghostty_surface_timeline_read(ghostty_surface_t, uint64_t, ghostty_timeline_cursor_s*, bool, ghostty_timeline_chunk_s*);
+// Little Terminal retains the execution after the prompt scrolls off.
+// Missing exit status is unknown. A discarded output prefix sets truncated.
+// The same cursor and string ownership rules as above apply.
+GHOSTTY_API bool ghostty_surface_little_previous(ghostty_surface_t, uint64_t, ghostty_timeline_record_s*);
+GHOSTTY_API bool ghostty_surface_little_read(ghostty_surface_t, uint64_t, ghostty_timeline_cursor_s*, ghostty_timeline_chunk_s*);
 GHOSTTY_API void ghostty_timeline_chunk_free(ghostty_timeline_chunk_s);
 GHOSTTY_API bool ghostty_surface_timeline_reveal(ghostty_surface_t, uint64_t, uint32_t, uint16_t);
 GHOSTTY_API bool ghostty_surface_timeline_fill(ghostty_surface_t, uint64_t, const char*, uintptr_t);

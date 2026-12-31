@@ -76,6 +76,7 @@ pub fn generate(
     const fields = @typeInfo(KeybindAction).@"union".field_names;
     inline for (fields) |field| {
         if (field[0] == '_') continue;
+        if (comptime !KeybindAction.available(field)) continue;
 
         // Write previously stored doc comment below all related actions
         if (show_docs and @hasDecl(help_strings.KeybindAction, field)) {

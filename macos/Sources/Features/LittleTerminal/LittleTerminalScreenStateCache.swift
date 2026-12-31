@@ -1,12 +1,12 @@
 import Foundation
 import Cocoa
 
-/// Manages cached window state per screen for the quick terminal.
+/// Manages cached window state per screen for the Little Terminal.
 ///
-/// This cache tracks the last closed window frame for each screen, allowing the quick terminal
+/// This cache tracks the last closed window frame for each screen, allowing the Little Terminal
 /// to restore to its previous size and position when reopened. It uses stable display UUIDs
 /// to survive NSScreen garbage collection and automatically prunes stale entries.
-class QuickTerminalScreenStateCache {
+class LittleTerminalScreenStateCache {
     typealias Entries = [UUID: DisplayEntry]
 
     /// The maximum number of saved screen states we retain. This is to avoid some kind of
@@ -111,7 +111,7 @@ class QuickTerminalScreenStateCache {
         /// backing scale factor and the frame size must match. A saved frame is meaningless once
         /// the display's resolution changes, which commonly happens when an external display is
         /// disconnected and later reconnected at a different resolution (e.g. after travel). In
-        /// that case we drop the entry and fall back to the configured `quick-terminal-size`,
+        /// that case we drop the entry and fall back to the configured `little-terminal-size`,
         /// rather than restoring a stale frame that no longer fills the screen as expected.
         func isValid(for screen: NSScreen) -> Bool {
             scale == screen.backingScaleFactor && screenSize == screen.frame.size

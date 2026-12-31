@@ -39,6 +39,7 @@ pub const FileFormatter = struct {
 
         inline for (@typeInfo(Config).@"struct".field_names, @typeInfo(Config).@"struct".field_types) |field, field_type| {
             if (field[0] == '_') continue;
+            if (comptime !Config.supportsField(field)) continue;
 
             const value = @field(self.config, field);
             const do_format = if (default) |*d| format: {

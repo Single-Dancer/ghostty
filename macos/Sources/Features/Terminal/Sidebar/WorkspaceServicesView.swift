@@ -4,6 +4,7 @@ struct WorkspaceServicesView: View {
     let model: TerminalSidebarModel
     @ObservedObject var page: WorkspaceServicePage
     @ObservedObject private var services = WorkspaceServices.shared
+    @ObservedObject private var little = LittleTasks.shared
     @ObservedObject private var catalog = WorkspaceCatalog.shared
     @ObservedObject private var commands = WorkspaceCommandsStore.shared
     @ObservedObject private var language = InterfaceLanguageStore.shared
@@ -14,7 +15,12 @@ struct WorkspaceServicesView: View {
     private var protected: Bool { hidden || services.protected }
 
     var body: some View {
-        let rows = services.rows.filter { $0.matches(page.filter, search: page.search) }
+        let rows = services.rows.filter {
+            page.source != .temporary && (page.source != .ended || [.failed, .stopped, .startFailed].contains($0.state)) &&
+                $0.matches(page.source == .services ? page.filter : .all, search: page.search)
+        }
+        let tasks = little.rows.filter { page.includes($0, hidden: protected) }
+        let chosen = tasks.first { $0.id == page.littleSelection }
         let selection = rows.first { $0.id == page.selected }
         GeometryReader { geometry in
             let width = geometry.size.width
@@ -28,12 +34,16 @@ struct WorkspaceServicesView: View {
                         Button("Refresh") { page.error = nil; services.refresh() }
                     }.padding(8)
                 }
-                if rows.isEmpty {
+                if rows.isEmpty && tasks.isEmpty {
                     empty
                 } else {
-                    table(rows, width: width)
-                        .frame(maxHeight: selection == nil ? .infinity : max(95, geometry.size.height * 0.41))
-                    if let selection {
+                    table(rows, tasks: tasks, width: width)
+                        .frame(maxHeight: selection == nil && chosen == nil ? .infinity : max(95, geometry.size.height * 0.41))
+                    if let chosen {
+                        Divider()
+                        LittleTaskDetail(row: chosen, page: page, hidden: protected)
+                            .id(chosen.id).id(services.privacyGeneration).frame(maxHeight: .infinity)
+                    } else if let selection {
                         Divider()
                         WorkspaceServiceDetail(model: model, row: selection, protected: protected, width: width)
                             .id(selection.id).id(services.privacyGeneration).frame(maxHeight: .infinity)
@@ -47,9 +57,16 @@ struct WorkspaceServicesView: View {
         .onChange(of: rows.map(\.id)) { ids in
             if let selected = page.selected, !ids.contains(selected) { page.selected = nil }
         }
-        .onChange(of: page.selected) { _ in page.cancelAccess(); page.error = nil }
+        .onChange(of: tasks.map(\.id)) { ids in
+            if let id = page.littleSelection, !ids.contains(id) { page.littleSelection = nil }
+        }
+        .onChange(of: page.selected) { selected in
+            if selected != nil { page.littleSelection = nil }
+            page.cancelAccess()
+            page.error = nil
+        }
         .onChange(of: protected) { if $0 { page.cancelAccess(); page.error = nil } }
-        .onAppear { searching = page.selected == nil }
+        .onAppear { searching = page.selected == nil && page.littleSelection == nil }
         .onDisappear { page.cancelAccess() }
     }
 
@@ -58,8 +75,8 @@ struct WorkspaceServicesView: View {
             HStack(spacing: 10) {
                 Button { model.closeServices() } label: { Image(systemName: "chevron.backward") }
                     .help("Return to Terminal").accessibilityLabel("Return to Terminal")
-                if width >= 590 { filters }
-                TextField("Search services", text: $page.search)
+                if width >= 590 { sources }
+                TextField("Search tasks", text: $page.search)
                     .textFieldStyle(.roundedBorder).focused($searching)
                     .frame(maxWidth: width >= 590 ? 270 : .infinity)
                     .accessibilityIdentifier("WorkspaceServiceSearch")
@@ -84,8 +101,15 @@ struct WorkspaceServicesView: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Service Options")
             }
-            if width < 590 { filters }
+            if width < 590 { sources }
+            if page.source == .services { filters }
         }.padding(.horizontal, width < 400 ? 8 : 16).padding(.vertical, 10)
+    }
+
+    private var sources: some View {
+        Picker("Source", selection: $page.source) {
+            ForEach(WorkspaceServicePage.Source.allCases, id: \.self) { source in Text(source.title).tag(source) }
+        }.labelsHidden().pickerStyle(.segmented)
     }
 
     private var filters: some View {
@@ -98,8 +122,8 @@ struct WorkspaceServicesView: View {
         VStack(spacing: 12) {
             if services.loading {
                 ProgressView()
-            } else if !page.search.isEmpty || page.filter != .all {
-                Text("No matching services")
+            } else if !page.search.isEmpty || page.filter != .all || page.source != .all {
+                Text("No matching tasks")
                 Button("Clear Filters") { page.resetFilter() }
             } else if let project = catalog.projects.first {
                 Text("No services")
@@ -110,10 +134,10 @@ struct WorkspaceServicesView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func table(_ rows: [WorkspaceServiceRow], width: CGFloat) -> some View {
+    private func table(_ rows: [WorkspaceServiceRow], tasks: [LittleTask], width: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Service").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Task").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Port").frame(width: 56)
                 Text("Status").frame(width: width < 360 ? 62 : 92, alignment: .leading)
                 if width >= 650 {
@@ -129,13 +153,28 @@ struct WorkspaceServicesView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 1) {
-                        ForEach(catalog.projects) { project in
-                            group(project, rows: rows, width: width)
+                        if !tasks.isEmpty && page.source != .temporary {
+                            Label("Temporary Tasks", systemImage: "terminal")
+                                .fontWeight(.medium).padding(.horizontal, 9)
+                                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 5))
                         }
-                        group(nil, rows: rows, width: width)
+                        ForEach(tasks) { task in
+                            LittleTaskRow(row: task, page: page, hidden: protected, width: width)
+                        }
+                        if page.source != .temporary {
+                            ForEach(catalog.projects) { project in
+                                group(project, rows: rows, width: width)
+                            }
+                            group(nil, rows: rows, width: width)
+                        }
                     }.padding(.horizontal, 5)
                 }
-                .onAppear { if let id = page.selected { proxy.scrollTo(id, anchor: .center) } }
+                .onAppear {
+                    if let id = page.selected { proxy.scrollTo(id, anchor: .center) }
+                    if let id = page.littleSelection { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onChange(of: page.littleSelection) { if let id = $0 { proxy.scrollTo(id) } }
                 .onChange(of: page.selected) { if let id = $0 { proxy.scrollTo(id) } }
             }
         }
@@ -144,7 +183,7 @@ struct WorkspaceServicesView: View {
     @ViewBuilder
     private func group(_ project: WorkspaceProject?, rows: [WorkspaceServiceRow], width: CGFloat) -> some View {
         let members = rows.filter { $0.project?.id == project?.id }
-        if !members.isEmpty || (project != nil && page.filter == .all && page.search.isEmpty) {
+        if !members.isEmpty || (project != nil && page.source != .ended && page.filter == .all && page.search.isEmpty) {
             HStack {
                 Label(project?.name ?? localized("External"), systemImage: project == nil ? "desktopcomputer" : "folder")
                     .fontWeight(.medium).lineLimit(1).truncationMode(.middle)

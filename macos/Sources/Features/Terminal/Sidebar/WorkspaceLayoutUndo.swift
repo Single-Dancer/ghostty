@@ -11,9 +11,9 @@ struct WorkspaceLayoutTransfer {
     private struct Tab {
         let tree: Tree
         let focus: Surface?
-        // Unlike ordinary tabs, an empty Quick Terminal is hidden and can
+        // Unlike ordinary tabs, an empty Little Terminal is hidden and can
         // acquire a new shell while the old transfer is still undoable.
-        weak var emptyOwner: QuickTerminalController?
+        weak var emptyOwner: LittleTerminalController?
 
         var owner: BaseTerminalController? {
             if tree.isEmpty {
@@ -45,12 +45,15 @@ struct WorkspaceLayoutTransfer {
         result: Tree,
         foreground: Surface
     ) -> Bool {
+        // An asynchronous drop can outlive validation or change destinations.
+        // Little Terminal only owns a single shell and can never receive a split.
+        guard !(target is LittleTerminalController) else { return false }
         let tree = origin.surfaceTree
         guard let node = tree.root?.node(view: surface), target != nil || tree.isSplit else { return false }
         let removed = tree.removing(node)
         let remaining: Tab?
         if removed.isEmpty {
-            remaining = (origin as? QuickTerminalController).map {
+            remaining = (origin as? LittleTerminalController).map {
                 Tab(tree: removed, focus: nil, emptyOwner: $0)
             }
         } else {

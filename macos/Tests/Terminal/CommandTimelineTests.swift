@@ -55,7 +55,7 @@ struct CommandTimelineTests {
         printf "\033]133;A\007$ \033]133;B\007{\n"
         for i in $(/usr/bin/seq 1 520); do printf "\033]133;P;k=s\007> \033]133;B\007echo line\n"; done
         printf "\033]133;P;k=s\007> \033]133;B\007echo tail-marker; }\n\033]133;C\007"
-        printf "\033]133;D;0\007\033]133;A\007ready> \033]133;B\007"
+        printf "\033]133;D;0\007\033]133;A;redraw=0\007ready> \033]133;B\007"
         """#)
         defer { owner.window?.close() }
         let view = try #require(owner.surfaceTree.first)
@@ -78,7 +78,7 @@ struct CommandTimelineTests {
         echo "错误 401 FIRST 401"
         for i in $(/usr/bin/seq 1 3200); do echo "多字节输出多字节输出多字节输出多字节输出多字节输出多字节输出"; done
         printf "END-FAIL\n\033]133;D;1\007\033]133;A\007$ \033]133;B\007check-api\n\033]133;C\007"
-        printf "SECOND 401\n\033]133;D;0\007\033]133;A\007$ \033]133;B\007ready-draft"
+        printf "SECOND 401\n\033]133;D;0\007\033]133;A;redraw=0\007$ \033]133;B\007ready-draft"
         """#)
         defer { owner.window?.close() }
         let view = try #require(owner.surfaceTree.first)
@@ -111,11 +111,11 @@ struct CommandTimelineTests {
     func clearingFromAPromptInvalidatesVisibleRuns() async throws {
         let owner = try await terminal(#"""
         printf "\033]133;A\007$ \033]133;B\007check\n\033]133;C\007old-output\n\033]133;D;1\007"
-        printf "\033]133;A\007$ \033]133;B\007ready"
+        printf "\033]133;A;redraw=0\007$ \033]133;B\007clear-ready"
         """#)
         defer { owner.window?.close() }
         let view = try #require(owner.surfaceTree.first)
-        try await waitFor("ready", in: view)
+        try await waitFor("clear-ready", in: view)
         let source = CommandTimelineSource(view, owner: owner)
         let records = try await source.records(query: "old-output", failedOnly: true)
         let original = try #require(records.first)
@@ -170,8 +170,8 @@ struct CommandTimelineTests {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = directory.path
-        // A real shell redraws its prompt after the initial window resize.
-        // Wait for the attached terminal before emitting the fixture's prompt.
+        // The fixture sleeps after its final prompt. Mark those prompts
+        // redraw=0 so a late window resize cannot erase the readiness marker.
         config.command = "/bin/sh -c 'echo fixture-ready; read start\n\(script)\nexec /bin/sleep 60'"
         let controller = TerminalController(app, withBaseConfig: config)
         controller.window?.tabbingIdentifier = UUID().uuidString

@@ -946,9 +946,13 @@ class BaseTerminalController: NSWindowController,
     private func applyTitleToWindow() {
         guard let window else { return }
 
+        if let little = self as? LittleTerminalController {
+            little.setDirectoryTitle(surfaceTree.first?.pwd)
+            return
+        }
         if hidesOverviewTitle {
             window.title = (self as? TerminalController)?.sidebar.showsServices == true ?
-                localized("Local Services") : localized("All Agents")
+                localized("Local Tasks") : localized("All Agents")
             return
         }
 
@@ -1178,6 +1182,7 @@ class BaseTerminalController: NSWindowController,
 
         languageObservation = InterfaceLanguageStore.shared.didChange.sink { [weak self] in
             if let self, self.hidesOverviewTitle { self.applyTitleToWindow() }
+            (self as? LittleTerminalController)?.syncAppearance()
         }
 
         // We always initialize our fullscreen style to native if we can because

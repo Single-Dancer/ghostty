@@ -5643,6 +5643,12 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool 
             {},
         ),
 
+        .move_to_workspace => return try self.rt_app.performAction(
+            .{ .surface = self },
+            .move_to_workspace,
+            {},
+        ),
+
         .show_git_changes => return try self.rt_app.performAction(
             .{ .surface = self },
             .show_git_changes,

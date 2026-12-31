@@ -1,0 +1,257 @@
+import Cocoa
+import Combine
+import GhosttyKit
+import SwiftUI
+
+/// Owns one temporary window and its interactive shell until release or transfer.
+final class LittleTerminalController: BaseTerminalController {
+    override var windowNibName: NSNib.Name? { "LittleTerminal" }
+
+    let sessionID = UUID()
+    lazy var execution = LittleExecution(owner: self)
+    private let configuration: Ghostty.SurfaceConfiguration
+    private var previousApp: NSRunningApplication?
+    private var titleObserver: AnyCancellable?
+    private let transferButton = NSButton()
+    private let directoryTitle = NSTextField(labelWithString: "")
+    private(set) var visible = false
+    var transferring = false
+    var canTransfer: Bool {
+        !transferring && !surfaceTree.isSplit && surfaceTree.first?.processExited == false &&
+            window?.attachedSheet == nil
+    }
+
+    init(_ ghostty: Ghostty.App, baseConfig: Ghostty.SurfaceConfiguration = .init()) {
+        var config = baseConfig
+        config.environmentVariables["GHOSTTY_LITTLE_TERMINAL"] = "1"
+        configuration = config
+        super.init(ghostty, baseConfig: config, surfaceTree: .init())
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(configChanged), name: .ghosttyConfigDidChange, object: nil)
+        center.addObserver(self, selector: #selector(closeRequested), name: .ghosttyCloseWindow, object: nil)
+        center.addObserver(self, selector: #selector(checkFocus), name: NSApplication.didResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(checkFocus), name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func windowDidLoad() {
+        super.windowDidLoad()
+        guard let window = window as? LittleTerminalWindow else { return }
+        window.isRestorable = false
+        window.delegate = self
+        window.minSize = NSSize(width: 320, height: 180)
+        if let screen = ghostty.config.littleTerminalScreen.screen ?? NSScreen.main {
+            let frame = screen.visibleFrame
+            let size = LittleTasks.shared.sizes.frame(for: screen)?.size ??
+                ghostty.config.littleTerminalSize.calculate(screenDimensions: frame.size)
+            let width = min(size.width, frame.width)
+            let height = min(size.height, frame.height)
+            window.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
+                                   width: width, height: height), display: false)
+        }
+        window.initialFrame = window.frame
+        window.contentView = TerminalViewContainer {
+            TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+        }
+        window.initialFrame = nil
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        transferButton.bezelStyle = .accessoryBarAction
+        transferButton.target = self
+        transferButton.action = #selector(transfer)
+        accessory.view = transferButton
+        window.addTitlebarAccessoryViewController(accessory)
+        if let bar = window.standardWindowButton(.closeButton)?.superview {
+            directoryTitle.translatesAutoresizingMaskIntoConstraints = false
+            directoryTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+            directoryTitle.lineBreakMode = .byTruncatingMiddle
+            directoryTitle.alignment = .center
+            directoryTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            bar.addSubview(directoryTitle)
+            NSLayoutConstraint.activate([
+                directoryTitle.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
+                directoryTitle.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+                directoryTitle.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, constant: -260)
+            ])
+        } else {
+            window.titleVisibility = .visible
+        }
+        syncAppearance()
+    }
+
+    override func windowDidResize(_ notification: Notification) {
+        super.windowDidResize(notification)
+        guard visible, let window, let screen = window.screen, !window.styleMask.contains(.fullScreen) else { return }
+        LittleTasks.shared.sizes.save(frame: window.frame, for: screen)
+    }
+
+    override func windowDidBecomeKey(_ notification: Notification) {
+        super.windowDidBecomeKey(notification)
+        execution.cancelRelease()
+        LittleTasks.shared.didFocus(window)
+    }
+
+    override func windowDidResignKey(_ notification: Notification) {
+        super.windowDidResignKey(notification)
+        checkFocus()
+    }
+
+    @objc private func checkFocus() {
+        guard visible else { return }
+        DispatchQueue.main.async { [weak self] in self?.hideIfAway() }
+    }
+
+    private func hideIfAway() {
+        guard visible, !transferring, let window, !window.isKeyWindow, window.level != .floating,
+              !window.isMiniaturized, window.attachedSheet == nil, NSApp.modalWindow == nil,
+              !commandPaletteIsShowing else { return }
+        if NSApp.isActive {
+            guard let next = NSApp.keyWindow, next !== window, next.parent !== window,
+                  next.sheetParent !== window, !(next is NSPanel && !(next is LittleTerminalWindow)) else { return }
+        }
+        hide()
+    }
+
+    func toggle() {
+        if visible && window?.isMiniaturized != true {
+            hide()
+            previousApp?.activate(options: [])
+        } else {
+            animateIn()
+        }
+    }
+
+    func animateIn() {
+        guard !transferring, let window, let app = ghostty.app else { return }
+        previousApp = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
+        execution.cancelRelease()
+        if surfaceTree.isEmpty {
+            let view = Ghostty.SurfaceView(app, baseConfig: configuration)
+            surfaceTree = .init(view: view)
+            bindFocusedSurface(view)
+            titleObserver = view.$pwd.sink { [weak self] path in self?.setDirectoryTitle(path) }
+            execution.start()
+        }
+        visible = true
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        syncAppearance()
+        if let view = surfaceTree.first {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.makeFirstResponder(view)
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, self.visible, self.window?.isKeyWindow == true,
+                      self.surfaceTree.contains(view), !self.commandPaletteIsShowing else { return }
+                self.window?.makeFirstResponder(view)
+            }
+        }
+        NotificationCenter.default.post(name: .littleTerminalDidChangeVisibility, object: self)
+    }
+
+    private func hide() {
+        visible = false
+        window?.orderOut(nil)
+        NotificationCenter.default.post(name: .littleTerminalDidChangeVisibility, object: self)
+        execution.refresh()
+    }
+
+    override func focusSurface(_ view: Ghostty.SurfaceView) {
+        guard surfaceTree.contains(view) else { return }
+        if !visible { animateIn() }
+        super.focusSurface(view)
+    }
+
+    override func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
+        super.surfaceTreeDidChange(from: from, to: to)
+        if to.isEmpty && !transferring && visible { window?.close() }
+    }
+
+    override func closeSurface(_ node: SplitTree<Ghostty.SurfaceView>.Node, withConfirmation: Bool = true) {
+        guard !transferring, surfaceTree.root == node else { return }
+        if surfaceTree.first?.processExited == true { window?.close() } else { window?.performClose(nil) }
+    }
+
+    override func windowCanBeClosedWithoutConfirmation() -> Bool {
+        if transferring { return false }
+        return surfaceTree.isEmpty || surfaceTree.first?.processExited == true ||
+            (super.windowCanBeClosedWithoutConfirmation() && execution.safeToRelease)
+    }
+
+    override func windowShouldClose(_ sender: NSWindow) -> Bool {
+        !transferring && super.windowShouldClose(sender)
+    }
+
+    override func confirmCloseAsync(
+        messageText: String.LocalizationValue,
+        informativeText: String.LocalizationValue,
+        confirmButtonTitle: String.LocalizationValue = "Close"
+    ) async -> NSApplication.ModalResponse? {
+        if !visible { animateIn() }
+        return await super.confirmCloseAsync(messageText: messageText, informativeText: informativeText,
+                                             confirmButtonTitle: confirmButtonTitle)
+    }
+
+    override func windowWillClose(_ notification: Notification) {
+        visible = false
+        titleObserver = nil
+        execution.finish(transferred: transferring)
+        LittleTasks.shared.remove(self)
+        super.windowWillClose(notification)
+        surfaceTree = .init()
+        NotificationCenter.default.post(name: .littleTerminalDidChangeVisibility, object: self)
+    }
+
+    override func newSplit(
+        at oldView: Ghostty.SurfaceView,
+        direction: SplitTree<Ghostty.SurfaceView>.NewDirection,
+        baseConfig config: Ghostty.SurfaceConfiguration? = nil
+    ) -> Ghostty.SurfaceView? { nil }
+
+    @objc func transfer() {
+        guard canTransfer else { return }
+        LittleTasks.shared.transfer(self)
+    }
+
+    @objc private func closeRequested(_ notification: Notification) {
+        guard ownedSurface(for: notification) != nil else { return }
+        window?.performClose(nil)
+    }
+
+    @objc private func configChanged(_ notification: Notification) {
+        if notification.object == nil { syncAppearance() }
+    }
+
+    func setDirectoryTitle(_ path: String?) {
+        let directory = (path as NSString?)?.abbreviatingWithTildeInPath
+        let title = execution.protected ? "Little Terminal" : directory ?? "Little Terminal"
+        directoryTitle.stringValue = title
+        window?.title = title
+    }
+
+    override func pwdDidChange(to: URL?) { setDirectoryTitle(to?.path) }
+
+    override func syncAppearance() {
+        guard let window else { return }
+        let config = ghostty.config
+        window.collectionBehavior = config.littleTerminalSpaceBehavior.collectionBehavior
+        let shortcut = config.keyboardShortcut(for: "move_to_workspace")?.keyList.joined() ?? ""
+        transferButton.title = [localized("Move to Workspace"), shortcut].filter { !$0.isEmpty }.joined(separator: "  ")
+        transferButton.sizeToFit()
+        setDirectoryTitle(surfaceTree.first?.pwd)
+        window.isOpaque = isBackgroundOpaque || (config.backgroundOpacity >= 1 && !config.backgroundBlur.isGlassStyle)
+        window.backgroundColor = window.isOpaque ? .windowBackgroundColor : .white.withAlphaComponent(0.001)
+        if !window.isOpaque && !config.backgroundBlur.isGlassStyle {
+            ghostty_set_window_background_blur(ghostty.app, Unmanaged.passUnretained(window).toOpaque())
+        }
+        terminalViewContainer?.ghosttyConfigDidChange(config, preferredBackgroundColor: nil)
+        updateColorSchemeForSurfaceTree()
+    }
+}
+
+extension Notification.Name {
+    static let littleTerminalDidChangeVisibility = Notification.Name("LittleTerminalDidChangeVisibility")
+}

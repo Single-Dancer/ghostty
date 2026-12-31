@@ -2,6 +2,20 @@ import SwiftUI
 
 @MainActor
 final class WorkspaceServicePage: ObservableObject {
+    enum Source: CaseIterable {
+        case all, services, temporary, ended
+
+        var title: String {
+            switch self {
+            case .all: return localized("All")
+            case .services: return localized("Services")
+            case .temporary: return localized("Temporary Tasks")
+            case .ended: return localized("Ended")
+            }
+        }
+    }
+    @Published var source = Source.all
+    @Published var littleSelection: UUID?
     @Published var selected: WorkspaceServiceRow.ID?
     @Published var search = ""
     @Published var filter = WorkspaceServiceFilter.all
@@ -10,6 +24,7 @@ final class WorkspaceServicePage: ObservableObject {
     private var access: Task<Void, Never>?
 
     func resetFilter() {
+        source = .all
         search = ""
         filter = .all
     }
@@ -84,6 +99,8 @@ extension TerminalSidebarModel {
         }
         if let row {
             if !row.matches(servicePage.filter, search: servicePage.search) { servicePage.resetFilter() }
+            servicePage.source = .services
+            servicePage.littleSelection = nil
             servicePage.selected = row.id
         }
         WorkspaceServices.shared.refresh()

@@ -50,6 +50,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     let sidebar = TerminalSidebarModel()
 
+    // Until the first responder is confirmed, closing this tab returns the
+    // surface to its Little Terminal. Undo must not retain a second owner.
+    var isReceivingLittleTerminal = false
+
     init(_ ghostty: Ghostty.App,
          withBaseConfig base: Ghostty.SurfaceConfiguration? = nil,
          withSurfaceTree tree: SplitTree<Ghostty.SurfaceView>? = nil,
@@ -1105,7 +1109,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     /// The current undo state for this controller
     var undoState: UndoState? {
-        guard let window else { return nil }
+        guard !isReceivingLittleTerminal, let window else { return nil }
         guard !surfaceTree.isEmpty else { return nil }
         return .init(
             frame: window.frame,
@@ -1839,7 +1843,8 @@ extension TerminalController {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if sidebar.gitPreview != nil, item.action != #selector(showLightSidebar),
            item.action != #selector(showProjectWorkspace) { return false }
-        // The terminal and its command palette stay mounted under Local Services.
+        if item.action == #selector(newWindow(_:)) { return true }
+        // The terminal and its command palette stay mounted under Local Tasks.
         // Only allow commands that act on the visible page or its navigation.
         if sidebar.showsServices {
             switch item.action {

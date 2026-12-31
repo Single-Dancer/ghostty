@@ -1,7 +1,7 @@
 import Foundation
 import Cocoa
 
-enum QuickTerminalSpaceBehavior {
+enum LittleTerminalSpaceBehavior {
     case remain
     case move
 

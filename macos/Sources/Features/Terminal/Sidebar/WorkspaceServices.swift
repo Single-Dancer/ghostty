@@ -120,6 +120,9 @@ final class WorkspaceServices: ObservableObject {
     }
 
     private func rebuild() {
+        for window in LittleTasks.shared.windows {
+            window.execution.updateListeners(snapshot)
+        }
         rows = collect(snapshot)
     }
 

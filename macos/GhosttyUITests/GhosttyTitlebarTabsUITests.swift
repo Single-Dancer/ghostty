@@ -66,7 +66,7 @@ final class GhosttyTitlebarTabsUITests: GhosttyCustomConfigCase {
         app.menuItems["_zoomLeft:"].firstMatch.click()
 
         // create another window with 2 tabs
-        app.windows.firstMatch.groups["Terminal pane"].typeKey("n", modifierFlags: .command)
+        app.windows.firstMatch.groups["Terminal pane"].typeKey("n", modifierFlags: [.command, .shift])
         XCTAssertEqual(app.windows.count, 2, "There should be 2 windows")
 
         // move to the right
@@ -98,8 +98,8 @@ final class GhosttyTitlebarTabsUITests: GhosttyCustomConfigCase {
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 1), "Main window should exist")
 
         // create another 2 windows
-        app.typeKey("n", modifierFlags: .command)
-        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        app.typeKey("n", modifierFlags: [.command, .shift])
 
         // merge into one window, resulting 3 tabs
         app.menuItems["mergeAllWindows:"].firstMatch.click()

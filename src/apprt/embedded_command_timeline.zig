@@ -30,6 +30,7 @@ const Status = extern struct {
     last: i64 = 0,
     left: u32,
     top: u32,
+    next_id: u64,
 };
 
 export fn ghostty_surface_timeline_status(surface: *Surface, id: u64, result: *Status) bool {
@@ -49,6 +50,7 @@ export fn ghostty_surface_timeline_status(surface: *Surface, id: u64, result: *S
         .valid = false,
         .left = core.size.padding.left,
         .top = core.size.padding.top,
+        .next_id = timeline.next_id,
     };
     const entry = timeline.get(id) orelse return true;
     const top = screen.pages.getTopLeft(.viewport);
@@ -69,17 +71,26 @@ const Record = extern struct {
     running: bool,
     incomplete: bool,
     has_output: bool,
+    truncated: bool,
     command: String,
     cwd: String,
 };
 
 export fn ghostty_surface_timeline_previous(surface: *Surface, before: u64, result: *Record) bool {
+    return previous(surface, before, result, .timeline);
+}
+
+export fn ghostty_surface_little_previous(surface: *Surface, before: u64, result: *Record) bool {
+    return previous(surface, before, result, .little);
+}
+
+fn previous(surface: *Surface, before: u64, result: *Record, consumer: Timeline.Consumer) bool {
     if (!readable(surface)) return false;
     const state = &surface.core_surface.renderer_state;
     state.mutex.lockUncancelable(global.io());
     defer state.mutex.unlock(global.io());
     const screen = primaryLocked(surface) orelse return false;
-    const entry = screen.timeline.previous(before) orelse {
+    const entry = screen.timeline.previousFor(before, consumer) orelse {
         result.id = 0;
         return true;
     };
@@ -93,10 +104,11 @@ export fn ghostty_surface_timeline_previous(surface: *Surface, before: u64, resu
         .id = entry.id,
         .started_ms = entry.started_ms,
         .duration_ms = entry.duration_ms orelse -1,
-        .exit_code = if (entry.exit_code) |code| code else -1,
+        .exit_code = if (entry.exitCodeFor(consumer)) |code| code else -1,
         .running = entry.running,
         .incomplete = entry.incomplete,
         .has_output = entry.hasOutput(screen),
+        .truncated = entry.output.garbage,
         .command = .fromSlice(command),
         .cwd = path,
     };
@@ -115,12 +127,20 @@ export fn ghostty_surface_timeline_read(
     map: bool,
     result: *Chunk,
 ) bool {
+    return read(surface, id, cursor, map, result, .timeline);
+}
+
+export fn ghostty_surface_little_read(surface: *Surface, id: u64, cursor: *Timeline.Cursor, result: *Chunk) bool {
+    return read(surface, id, cursor, false, result, .little);
+}
+
+fn read(surface: *Surface, id: u64, cursor: *Timeline.Cursor, map: bool, result: *Chunk, consumer: Timeline.Consumer) bool {
     if (!readable(surface)) return false;
     const state = &surface.core_surface.renderer_state;
     state.mutex.lockUncancelable(global.io());
     defer state.mutex.unlock(global.io());
     const screen = primaryLocked(surface) orelse return false;
-    const entry = screen.timeline.get(id) orelse return false;
+    const entry = screen.timeline.getFor(id, consumer) orelse return false;
     const page = entry.read(screen, global.alloc(), cursor.*, map) catch |err| {
         if (err != error.OutputChanged) log.warn("read failed: {}", .{err});
         return false;

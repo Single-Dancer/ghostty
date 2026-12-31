@@ -64,6 +64,7 @@ pub fn run(alloc: Allocator) !u8 {
     );
 
     inline for (@typeInfo(Action).@"enum".field_names) |field| {
+        if (comptime !Action.available(field)) continue;
         try stdout.print("  +{s}\n", .{field});
     }
 

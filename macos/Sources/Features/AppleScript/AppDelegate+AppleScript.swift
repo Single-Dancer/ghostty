@@ -315,8 +315,8 @@ extension NSApplication {
         return true
     }
 
-    /// Discovers all currently alive terminal surfaces across normal and quick
-    /// terminal windows. This powers both terminal enumeration and ID lookup.
+    /// Discovers all currently alive terminal surfaces across normal windows
+    /// and Little Terminals. This powers both terminal enumeration and ID lookup.
     fileprivate var allSurfaceViews: [Ghostty.SurfaceView] {
         allTerminalControllers
             .flatMap { $0.surfaceTree.root?.leaves() ?? [] }

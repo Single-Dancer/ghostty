@@ -86,6 +86,11 @@ pub const Action = enum {
     // Use IPC to tell the running Ghostty to toggle the quick terminal.
     @"toggle-quick-terminal",
 
+    /// Only GTK implements the quick-terminal IPC command.
+    pub fn available(name: []const u8) bool {
+        return @import("builtin").os.tag != .macos or !std.mem.eql(u8, name, "toggle-quick-terminal");
+    }
+
     pub fn detectSpecialCase(arg: []const u8) ?SpecialCase(Action) {
         // If we see a "-e" and we haven't seen a command yet, then
         // we are done looking for commands. This special case enables
@@ -264,6 +269,16 @@ test "parse action version" {
         defer iter.deinit();
         const action = try actionpkg.detectIter(Action, &iter);
         try testing.expect(action.? == .version);
+    }
+}
+
+test "Little Terminal does not register GTK IPC on macOS" {
+    var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, "+toggle-quick-terminal");
+    defer iter.deinit();
+    if (@import("builtin").os.tag == .macos) {
+        try std.testing.expectError(actionpkg.DetectError.InvalidAction, actionpkg.detectIter(Action, &iter));
+    } else {
+        try std.testing.expectEqual(Action.@"toggle-quick-terminal", (try actionpkg.detectIter(Action, &iter)).?);
     }
 }
 

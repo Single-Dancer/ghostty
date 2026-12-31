@@ -98,6 +98,7 @@ fn writeBashCompletions(writer: *std.Io.Writer) !void {
 
     inline for (@typeInfo(Config).@"struct".field_names) |field| {
         if (field[0] == '_') continue;
+        if (comptime !Config.supportsField(field)) continue;
         switch (@FieldType(Config, field)) {
             bool, ?bool => try writer.writeAll(pad2 ++ "config+=\" '--" ++ field ++ " '\"\n"),
             else => try writer.writeAll(pad2 ++ "config+=\" --" ++ field ++ "=\"\n"),
@@ -112,6 +113,7 @@ fn writeBashCompletions(writer: *std.Io.Writer) !void {
 
     inline for (@typeInfo(Config).@"struct".field_names) |field| {
         if (field[0] == '_') continue;
+        if (comptime !Config.supportsField(field)) continue;
         try writer.writeAll(pad3 ++ "--" ++ field ++ ") ");
 
         if (std.mem.startsWith(u8, field, "font-family"))
@@ -167,6 +169,7 @@ fn writeBashCompletions(writer: *std.Io.Writer) !void {
     );
 
     inline for (@typeInfo(Action).@"enum".field_names) |field| {
+        if (comptime !Action.available(field)) continue;
         const options = @field(Action, field).options();
         // assumes options will never be created with only <_name> members
         if (@typeInfo(options).@"struct".field_names.len == 0) continue;
@@ -200,6 +203,7 @@ fn writeBashCompletions(writer: *std.Io.Writer) !void {
     );
 
     inline for (@typeInfo(Action).@"enum".field_names) |field| {
+        if (comptime !Action.available(field)) continue;
         const options = @field(Action, field).options();
         if (@typeInfo(options).@"struct".field_names.len == 0) continue;
 
@@ -276,6 +280,7 @@ fn writeBashCompletions(writer: *std.Io.Writer) !void {
     );
 
     for (@typeInfo(Action).@"enum".field_names) |field| {
+        if (!Action.available(field)) continue;
         try writer.writeAll(pad1 ++ "topLevel+=\" +" ++ field ++ "\"\n");
     }
 

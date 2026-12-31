@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 
+@MainActor
 class ServiceProvider: NSObject {
     private static var errorNoString: NSString { localized("Could not load any text from the clipboard.") as NSString }
 
@@ -8,6 +9,7 @@ class ServiceProvider: NSObject {
     private enum OpenTarget {
         case tab
         case window
+        case little
     }
 
     @objc func openTab(
@@ -16,6 +18,14 @@ class ServiceProvider: NSObject {
         error: AutoreleasingUnsafeMutablePointer<NSString>
     ) {
         openTerminal(from: pasteboard, target: .tab, error: error)
+    }
+
+    @objc func openLittleTerminal(
+        _ pasteboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString>
+    ) {
+        openTerminal(from: pasteboard, target: .little, error: error)
     }
 
     @objc func openWindow(
@@ -38,10 +48,11 @@ class ServiceProvider: NSObject {
             return
         }
 
-        // Build a set of unique directory URLs to open. File paths are truncated
-        // to their directories because that's the only thing we can open.
+        // Only the normal window and tab services accept a file's parent.
+        // A missing Finder directory must not silently open a different path.
         let directoryURLs = Set(
             pathURLs.map { url -> URL in
+                if target == .little { return url }
                 /// We check file system resources here because
                 /// NSURL doesn't append `/` when reading string contents from pasteboard
                 ///     ```
@@ -62,6 +73,15 @@ class ServiceProvider: NSObject {
             config.workingDirectory = url.pathWithoutTrailingSlash
 
             switch target {
+            case .little:
+                do {
+                    let directory = try WorkspaceCatalog.checkedDirectory(url)
+                    LittleTasks.shared.create(delegate.ghostty, directory: directory.path).animateIn()
+                } catch let issue {
+                    error.pointee = issue.localizedDescription as NSString
+                    return
+                }
+
             case .window:
                 _ = TerminalController.newWindow(delegate.ghostty, withBaseConfig: config)
 
