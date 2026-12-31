@@ -456,6 +456,92 @@ struct WorkspaceTidyTests {
         #expect(!idle.processExited)
     }
 
+    @Test func ungroupedTidyPreservesProjectSessionsWhenCatalogIsUnreadable() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("broken".utf8), forKey: "TerminalWorkspaceProjects")
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        try #require(catalog.storageError != nil)
+        let ungrouped = WorkspaceTidy.Scope.section(id: nil, catalog: catalog)
+        let restored = WorkspaceSession(projectID: UUID())
+        #expect(!ungrouped.includes(restored))
+        #expect(ungrouped.includes(WorkspaceSession()))
+        #expect(WorkspaceTidy.Scope.all.includes(restored))
+    }
+
+    @Test func ungroupedTidyChecksEverySplitAndRechecksMembershipOnRedo() async throws {
+        let fixture = try Tabs()
+        defer { fixture.cleanUp() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(fixture.files.root.directory)
+        catalog.setCollapsed(true, for: project.id)
+        let active = try await fixture.tab("Selected")
+        let home = try #require(fixture.tabs.first)
+        let window = try #require(home.window)
+        let idle = try await fixture.tab("Ungrouped", split: true)
+        let idleWindow = try #require(fixture.tabs.last?.window)
+        let orphan = try await fixture.tab("Removed project")
+        orphan.workspaceSession.projectID = UUID()
+        let orphanWindow = try #require(fixture.tabs.last?.window)
+        let mixed = try await fixture.tab("Mixed", split: true)
+        mixed.workspaceSession.projectID = project.id
+        let grouped = try await fixture.tab("Project")
+        grouped.workspaceSession.projectID = project.id
+        let group = try #require(window.tabGroup)
+        group.selectedWindow = window
+        window.makeKeyAndOrderFront(nil)
+        home.sidebar.refresh()
+        try await waitFor("idle shells") { fixture.tabs.allSatisfy { $0.surfaceTree.allSatisfy(editable) } }
+        let original = group.windows
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: home.sidebar, catalog: catalog)
+            .interfaceLanguage()
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.sidebarRowSize, .medium)
+            .frame(width: 236, height: 400))
+        let probe = ControlFeedbackProbe(host: host)
+        let panel = probe.show()
+        defer { panel.close() }
+        // The collapsed project leaves one header above Ungrouped.
+        let row: CGFloat = home.sidebar.usesGlass ? 81 : 89
+        let button: CGFloat = home.sidebar.usesGlass ? 206 : 215
+        let point = panel.convertPoint(toScreen: host.convert(CGPoint(x: 45, y: row), to: nil))
+        let title = try #require(host.accessibilityHitTest(point) as AnyObject?)
+        let name = localized("Ungrouped")
+        let actions = title.accessibilityCustomActions?() ?? []
+        #expect(actions.contains { $0.name == localized("Tidy terminals in \(name)") })
+        let region = CGRect(x: button - 11, y: row - 11, width: 22, height: 22)
+        let hidden = try probe.snapshot(in: region)
+        try probe.hover(true, x: 45, y: row)
+        try probe.wait("Expected the Tidy icon on the Ungrouped header") {
+            try !probe.changedBounds(from: hidden, to: probe.snapshot(in: region)).isNull
+        }
+        try probe.move(x: button, y: row)
+        try probe.send(.leftMouseDown, x: button, y: row)
+        try fixture.withHistory { try probe.send(.leftMouseUp, x: button, y: row) }
+        #expect(group.selectedWindow === window && window.firstResponder === active)
+        if UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey) {
+            #expect(group.windows == original)
+            #expect(!fixture.manager.canUndo)
+            return
+        }
+        try #require(group.windows == original.filter { $0 !== idleWindow && $0 !== orphanWindow })
+        fixture.withHistory { fixture.manager.undo() }
+        try await waitFor("ungrouped tabs restored") {
+            group.windows.count == original.count && group.selectedWindow === window
+        }
+        idle.workspaceSession.projectID = project.id
+        let restored = try #require(TerminalController.controller(owning: orphan)?.window)
+        let beforeRedo = group.windows
+        try #require(fixture.manager.canRedo)
+        fixture.withHistory { fixture.manager.redo() }
+        #expect(group.windows == beforeRedo.filter { $0 !== restored })
+        #expect(!idle.processExited)
+    }
+
     @Test func parseErrorsAndPendingInputInvalidatePriorSuccess() async throws {
         let fixture = try Tabs()
         defer { fixture.cleanUp() }

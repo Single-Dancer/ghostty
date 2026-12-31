@@ -18,6 +18,20 @@ extension TerminalController {
 /// filtered or hidden, and several rows can belong to the same split tree.
 @MainActor
 struct WorkspaceTidy {
+    enum Scope {
+        case all
+        case section(id: UUID?, catalog: WorkspaceCatalog)
+
+        @MainActor
+        func includes(_ session: WorkspaceSession) -> Bool {
+            guard case let .section(id, catalog) = self else { return true }
+            guard let projectID = session.projectID else { return id == nil }
+            if catalog.projects.contains(where: { $0.id == projectID }) { return id == projectID }
+            // Removed projects appear under Ungrouped, but an unreadable catalog cannot confirm removal.
+            return id == nil && catalog.storageError == nil
+        }
+    }
+
     private struct Pane: Equatable {
         let surface: ObjectIdentifier
         let shell: WorkspaceProcessID
@@ -50,7 +64,7 @@ struct WorkspaceTidy {
         let panes: [Pane]
 
         @MainActor
-        init?(_ window: NSWindow, projectID: UUID?) {
+        init?(_ window: NSWindow, scope: Scope) {
             guard !window.isKeyWindow, window.attachedSheet == nil, window.sheets.isEmpty,
                   let owner = window.windowController as? TerminalController, owner.window === window,
                   owner.sidebar.mode == .workspace, !owner.isReceivingLittleTerminal,
@@ -59,7 +73,7 @@ struct WorkspaceTidy {
             var panes = [Pane]()
             for view in owner.surfaceTree {
                 // Native tabs close as a unit, even across sidebar projects.
-                guard projectID == nil || view.workspaceSession.projectID == projectID,
+                guard scope.includes(view.workspaceSession),
                       let pane = Pane(view) else { return nil }
                 panes.append(pane)
             }
@@ -71,18 +85,16 @@ struct WorkspaceTidy {
     private let home: TerminalController
     private let group: NSWindowTabGroup
     private let selected: NSWindow
-    private let projectID: UUID?
-    private let catalog: WorkspaceCatalog?
+    private let scope: Scope
     private let candidates: [Tab]
 
-    init?(_ home: TerminalController, projectID: UUID? = nil, catalog: WorkspaceCatalog? = nil) {
+    init?(_ home: TerminalController, scope: Scope = .all) {
         guard home.canTidyTerminals, let selected = home.window, let group = selected.tabGroup else { return nil }
         self.home = home
         self.group = group
         self.selected = selected
-        self.projectID = projectID
-        self.catalog = catalog
-        candidates = group.windows.filter { $0 !== selected }.compactMap { Tab($0, projectID: projectID) }
+        self.scope = scope
+        candidates = group.windows.filter { $0 !== selected }.compactMap { Tab($0, scope: scope) }
     }
 
     func perform() {
@@ -90,8 +102,6 @@ struct WorkspaceTidy {
     }
 
     private func close(_ tabs: [Tab]) {
-        // Removed projects retain their UUID on the surface but appear under Ungrouped.
-        if let projectID, catalog?.projects.contains(where: { $0.id == projectID }) != true { return }
         let manager = home.undoManager
         var closed = [[Pane]]()
         for tab in tabs {
@@ -102,7 +112,7 @@ struct WorkspaceTidy {
             guard window.tabGroup === group, group.windows.contains(window),
                   let current = group.selectedWindow, current !== window,
                   let owner = window.windowController as? TerminalController,
-                  Tab(window, projectID: projectID)?.panes == tab.panes else { continue }
+                  Tab(window, scope: scope)?.panes == tab.panes else { continue }
             if closed.isEmpty { manager?.beginUndoGrouping() }
             owner.closeTabImmediately(registerRedo: false)
             closed.append(tab.panes)
@@ -115,7 +125,7 @@ struct WorkspaceTidy {
         manager.registerUndo(
             withTarget: home.ghostty,
             expiresAfter: home.undoExpiration
-        ) { [weak group, weak anchor, projectID, catalog] ghostty in
+        ) { [weak group, weak anchor, scope] ghostty in
             // Native tab restoration selects each restored window in turn.
             DispatchQueue.main.async { [weak anchor, weak group] in
                 guard let group, let anchor, let window = TerminalController.controller(owning: anchor)?.window,
@@ -129,7 +139,7 @@ struct WorkspaceTidy {
                 guard let group, let anchor, TerminalController.controller(owning: anchor)?.window?.tabGroup === group,
                       let current = group.selectedWindow?.windowController as? TerminalController,
                       current.window?.tabGroup === group,
-                      let redo = WorkspaceTidy(current, projectID: projectID, catalog: catalog) else { return }
+                      let redo = WorkspaceTidy(current, scope: scope) else { return }
                 redo.close(redo.candidates.filter { closed.contains($0.panes) })
             }
         }

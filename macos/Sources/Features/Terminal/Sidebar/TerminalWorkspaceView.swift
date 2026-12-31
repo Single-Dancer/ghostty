@@ -198,11 +198,7 @@ struct TerminalWorkspaceView: View {
                     projectRows(project, section: section, target: target, spacing: spacing)
                 }
             } else {
-                Text("Ungrouped")
-                    .font(.system(size: metrics.labelSize - 2, weight: .medium))
-                    .foregroundStyle(model.foreground.opacity(0.65))
-                    .padding(.horizontal, model.usesGlass ? 0 : 7)
-                    .padding(.vertical, 5)
+                ungroupedHeader
                 rows(section, selection: target?.id)
             }
         }
@@ -260,6 +256,44 @@ struct TerminalWorkspaceView: View {
         return selected ? .accentColor : model.foreground.opacity(0.75)
     }
 
+    private var ungroupedHeader: some View {
+        let name = localized("Ungrouped")
+        let tidyLabel = localized("Tidy terminals in \(name)")
+        func tidy() { tidySection(nil) }
+
+        return WorkspaceHeader(model: model, highlightsPrimary: false) {
+            Text("Ungrouped")
+                .font(.system(size: metrics.labelSize - 2, weight: .medium))
+                .foregroundStyle(model.foreground.opacity(0.65))
+                .padding(.leading, model.usesGlass ? 0 : 7)
+                .frame(maxWidth: .infinity, minHeight: metrics.rowHeight, alignment: .leading)
+                .accessibilityAction(named: Text(verbatim: tidyLabel), tidy)
+        } actions: { hovered in
+            tidyButton(tidyLabel, hovered: hovered, action: tidy)
+        }
+    }
+
+    private func tidySection(_ id: UUID?) {
+        guard let controller = model.current.window?.terminalController else { return }
+        WorkspaceTidy(controller, scope: .section(id: id, catalog: catalog))?.perform()
+    }
+
+    private func tidyButton(_ label: String, hovered: Bool, action: @escaping () -> Void) -> some View {
+        // Keep the title's width stable when the pointer enters the row.
+        Button(action: action) {
+            WorkspaceBroom()
+                .stroke(style: StrokeStyle(lineWidth: metrics.labelSize / 10, lineCap: .round, lineJoin: .round))
+                .frame(width: metrics.labelSize + 2, height: metrics.labelSize + 2)
+                .workspaceIconFrame()
+        }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityHidden(!hovered)
+        .opacity(hovered ? 1 : 0)
+        .disabled(!hovered)
+        .allowsHitTesting(hovered)
+    }
+
     private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection, toggle: @escaping () -> Void) -> some View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
         let selectedHeader = project.isCollapsed && selected
@@ -272,10 +306,7 @@ struct TerminalWorkspaceView: View {
         let compactHistory = hasHistory && rowWidth < labelWidth + 4 * actionWidth
         let spacing: CGFloat = rowWidth < labelWidth + 3 * actionWidth ? 0 : 2
         let tidyLabel = localized("Tidy terminals in \(project.name)")
-        func tidy() {
-            guard let controller = model.current.window?.terminalController else { return }
-            WorkspaceTidy(controller, projectID: project.id, catalog: catalog)?.perform()
-        }
+        func tidy() { tidySection(project.id) }
 
         return WorkspaceHeader(model: model, actionSpacing: spacing) {
             Button(action: toggle) {
@@ -318,19 +349,7 @@ struct TerminalWorkspaceView: View {
             .accessibilityAddTraits(selectedHeader ? .isSelected : [])
             .help(project.directory.path)
         } actions: { hovered in
-            // Keep the title's width stable when the pointer enters the row.
-            Button(action: tidy) {
-                WorkspaceBroom()
-                    .stroke(style: StrokeStyle(lineWidth: metrics.labelSize / 10, lineCap: .round, lineJoin: .round))
-                    .frame(width: metrics.labelSize + 2, height: metrics.labelSize + 2)
-                    .workspaceIconFrame()
-            }
-            .help(tidyLabel)
-            .accessibilityLabel(tidyLabel)
-            .accessibilityHidden(!hovered)
-            .opacity(hovered ? 1 : 0)
-            .disabled(!hovered)
-            .allowsHitTesting(hovered)
+            tidyButton(tidyLabel, hovered: hovered, action: tidy)
             Menu {
                 if compactHistory {
                     Button("Recent Conversations") { model.historyProject = project }

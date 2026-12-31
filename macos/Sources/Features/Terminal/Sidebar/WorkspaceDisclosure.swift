@@ -15,6 +15,7 @@ struct WorkspaceScrollTarget: Equatable {
 struct WorkspaceHeader<Primary: View, Actions: View>: View {
     let model: TerminalSidebarModel
     var actionSpacing: CGFloat = 2
+    var highlightsPrimary = true
     @ViewBuilder let primary: () -> Primary
     @ViewBuilder let actions: (Bool) -> Actions
     @State private var hovered = false
@@ -35,7 +36,7 @@ struct WorkspaceHeader<Primary: View, Actions: View>: View {
         .overlayPreferenceValue(RowPressed.self) { pressed in
             ButtonFeedbackOverlay(
                 pressed: pressed, hovered: hovered,
-                style: FeedbackButtonStyle(cornerRadius: 8, color: model.foreground)
+                style: FeedbackButtonStyle(cornerRadius: 8, showsHover: highlightsPrimary, color: model.foreground)
             )
         }
     }
