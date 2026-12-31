@@ -1393,3 +1393,17 @@
 "Output unavailable" = "無法取得輸出";
 "Task" = "任務";
 "Shell" = "Shell";
+
+/* Workspace canvas */
+"Session Canvas" = "工作階段畫布";
+"Terminal View" = "終端機檢視";
+"Back to Canvas" = "返回畫布";
+"Zoom Out" = "縮小";
+"Zoom In" = "放大";
+"Fit All" = "顯示所有內容";
+"Arrange Selection" = "整理所選物件";
+"Arrange All" = "整理全部";
+"Task Group Note" = "任務群組便箋";
+"Hide Output" = "隱藏輸出";
+"Canvas Options" = "畫布選項";
+"Enter Session" = "進入工作階段";

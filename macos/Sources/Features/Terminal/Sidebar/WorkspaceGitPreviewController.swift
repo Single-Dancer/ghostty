@@ -53,6 +53,7 @@ extension TerminalController {
         if let surface = surfaceTree.first(where: { $0.id == review.source }), let agent = surface.workspaceAgent {
             review.reviewOrigin = .init(surface: surface, agent: agent, base: base)
         }
+        sidebar.closeCanvas(restoreFocus: false)
         sidebar.gitPreview = review
         let host = GitPreviewHost(rootView: WorkspaceGitPreviewView(review: review, sidebar: sidebar))
         host.sizingOptions = []

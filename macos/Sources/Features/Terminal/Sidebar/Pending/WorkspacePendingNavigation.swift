@@ -139,7 +139,7 @@ final class WorkspacePendingNavigation: NSObject {
         if owner.commandPaletteIsShowing || window.tabGroup?.isOverviewVisible == true ||
             sidebar.showsAgentOverview || sidebar.showsServices || sidebar.isSessionSwitcherActive || sidebar.showsDisplayOptions ||
             sidebar.toolRequest != nil || sidebar.newSessionRequest != nil || sidebar.groupRequest != nil ||
-            sidebar.historyProject != nil || window.firstResponder is NSTextView {
+            sidebar.historyProject != nil || window.firstResponder is NSTextView || sidebar.activeCanvas?.editing != nil {
             return pendingNavigationText("Another view needs attention in the target window.")
         }
         return nil
@@ -153,6 +153,7 @@ final class WorkspacePendingNavigation: NSObject {
             if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
             // Activation can synchronously present a sheet or replace a tab.
             guard Self.isCurrent(surface, in: owner, request: request), Self.obstruction(in: owner) == nil else { return }
+            owner.sidebar.activeCanvas?.model?.leaveCanvasForInput(surface, in: owner)
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             owner.sidebar.revealSession(surface.workspaceSession, in: .shared)

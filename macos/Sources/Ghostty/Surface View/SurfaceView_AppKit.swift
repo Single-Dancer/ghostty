@@ -647,12 +647,21 @@ extension Ghostty {
             }
         }
 
+        // Only committed edge drags override the backing size. Preserve the
+        // latest native allocation for input, including after a display move.
+        var canvasContentSize: CGSize? {
+            didSet {
+                guard canvasContentSize != oldValue else { return }
+                sizeDidChange(contentSize)
+            }
+        }
+
         override func sizeDidChange(_ size: CGSize) {
             // Ghostty wants to know the actual framebuffer size... It is very important
             // here that we use "size" and NOT the view frame. If we're in the middle of
             // an animation (i.e. a fullscreen animation), the frame will not yet be updated.
             // The size represents our final size we're going for.
-            let scaledSize = self.convertToBacking(size)
+            let scaledSize = self.convertToBacking(canvasContentSize ?? size)
             setSurfaceSize(width: UInt32(scaledSize.width), height: UInt32(scaledSize.height))
             // Store this size so we can reuse it when backing properties change
             contentSize = size
@@ -1094,7 +1103,7 @@ extension Ghostty {
             ghostty_surface_set_content_scale(surface, xScale, yScale)
 
             // When our scale factor changes, so does our fb size so we send that too
-            let scaledSize = self.convertToBacking(contentSize)
+            let scaledSize = self.convertToBacking(canvasContentSize ?? contentSize)
             setSurfaceSize(width: UInt32(scaledSize.width), height: UInt32(scaledSize.height))
         }
 
@@ -2584,7 +2593,7 @@ extension Ghostty.SurfaceView {
     // The AppKit text area remains attached behind the SwiftUI services page.
     // VoiceOver can query cached elements even after SwiftUI hides the tree.
     private var coveredByServices: Bool {
-        (window?.windowController as? TerminalController)?.sidebar.showsServices == true
+        (window?.windowController as? TerminalController)?.sidebar.coversTerminal == true
     }
 
     override func isAccessibilityElement() -> Bool {

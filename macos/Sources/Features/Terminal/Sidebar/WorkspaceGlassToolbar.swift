@@ -257,7 +257,7 @@ private struct WorkspaceToolbarTitle: View {
             let width = min(540, remaining - titleWidth)
             if let review = model.gitPreview, width >= 100 {
                 WorkspaceGitPreviewTitle(review: review, width: width)
-            } else if width >= 100, model.mode == .workspace, !model.tabs.isEmpty, !model.showsServices,
+            } else if width >= 100, model.mode == .workspace, !model.tabs.isEmpty, !model.coversTerminal,
                !model.showsAgentOverview, let location = tab.location {
                 WorkspaceContextFields(location: location, tab: tab, width: width, compactPath: true)
                     .id(location)
@@ -268,7 +268,7 @@ private struct WorkspaceToolbarTitle: View {
             HStack(spacing: 10) {
                 Text(">_").font(.system(size: 14, weight: .medium, design: .monospaced))
                 Text("Ghostty").fontWeight(.semibold)
-                if titleWidth > 140, !model.showsAgentOverview, !tab.title.isEmpty {
+                if titleWidth > 140, !model.showsAgentOverview, model.canvas == nil, !tab.title.isEmpty {
                     Divider().frame(height: 14)
                     let title = model.showsServices ? localized("Local Tasks") : (model.gitPreview == nil ? tab.title : "Git")
                     Text(verbatim: title).truncationMode(.middle).help(title)

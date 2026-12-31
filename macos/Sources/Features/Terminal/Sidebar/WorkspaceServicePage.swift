@@ -90,6 +90,7 @@ final class WorkspaceServicePage: ObservableObject {
 extension TerminalSidebarModel {
     func openServices(_ row: WorkspaceServiceRow? = nil) {
         guard mode == .workspace, let window = current.window, window.attachedSheet == nil else { return }
+        closeCanvas(restoreFocus: false)
         WorkspaceServices.shared.updateProtection()
         if !showsServices {
             serviceReturnTarget = focusedSession
@@ -127,7 +128,7 @@ struct WorkspaceServicesPresenter<Terminal: View>: View {
     var body: some View {
         // Leave the original split tree and column widths intact behind the
         // page, including when a narrow window needs the entire content area.
-        let coversSidebar = model.showsServices && (hidden || secure || model.windowWidth - model.layoutWidth < 310)
+        let coversSidebar = model.coversTerminal && (hidden || secure || model.needsFullWidthPage)
         HStack(spacing: 0) {
             if coversSidebar {
                 // Removing sidebar labels also removes their native AX help strings.
@@ -135,18 +136,24 @@ struct WorkspaceServicesPresenter<Terminal: View>: View {
             } else {
                 TerminalSidebarView(model: model)
                     .background {
-                        if model.showsServices && model.usesGlass && scheme == .light {
+                        if model.coversTerminal && model.usesGlass && scheme == .light {
                             Color(nsColor: .windowBackgroundColor).opacity(0.72)
                         }
                     }
             }
             terminal
-                .opacity(model.showsServices ? 0 : 1)
-                .allowsHitTesting(!model.showsServices)
-                .accessibilityHidden(model.showsServices)
+                .opacity(model.coversTerminal ? 0 : 1)
+                .allowsHitTesting(!model.coversTerminal)
+                .accessibilityHidden(model.coversTerminal)
         }
         .overlay {
-            if model.mode == .workspace && model.showsServices {
+            if model.mode == .workspace, let canvas = model.canvas {
+                WorkspaceCanvasView(canvas: canvas, sessions: canvas.sessions, hidden: hidden || secure)
+                    .id(ObjectIdentifier(canvas))
+                    .interfaceLanguage()
+                    .padding(.leading, coversSidebar ? 0 : model.layoutWidth)
+                    .transaction { $0.animation = nil }
+            } else if model.mode == .workspace && model.showsServices {
                 WorkspaceServicesView(model: model, page: model.servicePage)
                     .interfaceLanguage()
                     .padding(.leading, coversSidebar ? 0 : model.layoutWidth)

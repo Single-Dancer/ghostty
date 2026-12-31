@@ -24,7 +24,7 @@ final class WorkspaceServices: ObservableObject {
         guard model.mode == .workspace, model.isAvailable, !owners.contains(model) else { return }
         owners.add(model)
         if subscriptions.isEmpty {
-            commands.objectWillChange.merge(with: WorkspaceCatalog.shared.objectWillChange)
+            commands.objectWillChange.merge(with: WorkspaceCatalog.shared.serviceChanges)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.refresh() }.store(in: &subscriptions)
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
@@ -37,7 +37,7 @@ final class WorkspaceServices: ObservableObject {
             Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
                 .sink { [weak self] _ in
                     guard let self, self.owners.allObjects.contains(where: {
-                        $0.showsServices || $0.toolRequest != nil || $0.pendingDispatch != nil
+                        $0.coversTerminal || $0.toolRequest != nil || $0.pendingDispatch != nil
                     }) else { return }
                     self.updateProtection()
                 }.store(in: &subscriptions)
@@ -74,6 +74,13 @@ final class WorkspaceServices: ObservableObject {
         if secure != protected {
             if secure { privacyGeneration &+= 1 }
             protected = secure
+            if secure {
+                // A switcher holds frozen titles and search results, even after
+                // the canvas underneath has discarded its live previews.
+                for owner in owners.allObjects where owner.canvas != nil && owner.sessionSwitcher != nil {
+                    owner.sessionSwitcher = nil
+                }
+            }
             rebuild()
         }
     }

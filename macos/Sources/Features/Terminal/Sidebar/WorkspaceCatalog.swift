@@ -57,6 +57,14 @@ final class WorkspaceCatalog: ObservableObject {
 
     private let defaults: UserDefaults
     private let key = "TerminalWorkspaceProjects"
+    private var writingCanvasNote = false
+
+    // Note saves still notify other editors, but cannot change a service's
+    // definition or owner. Do not restart the OS listener scan for them.
+    var serviceChanges: AnyPublisher<Void, Never> {
+        objectWillChange.filter { [weak self] in self?.writingCanvasNote == false }.eraseToAnyPublisher()
+    }
+
     @Published private var storageFailure: StorageFailure?
     @Published private(set) var projects: [WorkspaceProject] = [] {
         didSet {
@@ -244,6 +252,16 @@ extension WorkspaceCatalog {
         }
         projects[index].groups = groups
         return id
+    }
+
+    func setCanvasNote(_ note: String, for id: UUID) {
+        guard storageError == nil,
+              let project = projects.firstIndex(where: { $0.group(id) != nil }),
+              let group = projects[project].groups?.firstIndex(where: { $0.id == id }),
+              projects[project].groups?[group].note != note else { return }
+        writingCanvasNote = true
+        defer { writingCanvasNote = false }
+        projects[project].groups?[group].note = note
     }
 
     func setGroupCollapsed(_ collapsed: Bool, in projectID: UUID, groupID: UUID) {

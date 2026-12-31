@@ -7,20 +7,28 @@ struct WorkspaceSessionSwitcherPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $model.sessionSwitcher, onDismiss: finish) { search in
-            WorkspaceSessionSwitcher(
-                model: model, search: search,
-                usesGlass: model.theme == .liquidGlass,
-                windowWidth: model.current.window?.contentLayoutRect.width
-            ) { target in
-                destination = target
-                model.sessionSwitcher = nil
+            if model.canvas != nil {
+                CanvasSearchGuard { switcher(search) }
+            } else {
+                switcher(search)
             }
-            .interfaceLanguage()
         }
         .onChange(of: model.mode) { _ in
             // The frozen rows and search scopes belong to the original mode.
             if model.sessionSwitcher != nil { model.sessionSwitcher = nil }
         }
+    }
+
+    private func switcher(_ search: WorkspaceSessionSearch) -> some View {
+        WorkspaceSessionSwitcher(
+            model: model, search: search,
+            usesGlass: model.theme == .liquidGlass,
+            windowWidth: model.current.window?.contentLayoutRect.width
+        ) { target in
+            destination = target
+            model.sessionSwitcher = nil
+        }
+        .interfaceLanguage()
     }
 
     private func finish() {
@@ -30,6 +38,19 @@ struct WorkspaceSessionSwitcherPresenter: ViewModifier {
             model?.finishSessionSwitch(to: destination?.id, target: destination)
         }
         destination = nil
+    }
+}
+
+/// Remove the results and cancel the search during AppKit's sheet dismissal.
+private struct CanvasSearchGuard<Content: View>: View {
+    @State private var protected = WorkspaceServices.shared.protected
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Group {
+            if !protected { content() }
+        }
+        .onReceive(WorkspaceServices.shared.$protected) { if $0 { protected = true } }
     }
 }
 
@@ -44,6 +65,7 @@ extension TerminalSidebarModel {
             }
         }
         guard let destination, let window = current.window, window.isKeyWindow, window.attachedSheet == nil else { return }
+        if canvas != nil, WorkspaceServices.shared.protected { return }
         if let target, target.scope != .window {
             guard mode == .workspace else { return }
             if switchAcrossWindows(target) { return }

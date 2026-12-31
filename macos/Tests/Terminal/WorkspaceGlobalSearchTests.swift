@@ -200,5 +200,17 @@ struct WorkspaceGlobalSearchTests {
         try await waitForSelection(1, needle: second.query, visible: "older CAFÉ")
         #expect(sidebar.switchAcrossWindows(second))
         try await waitForSelection(0, needle: second.query, visible: "newer CAFÉ")
+
+        let owner = try #require(TerminalController.controller(owning: surface) as? TerminalController)
+        let window = try #require(owner.window)
+        owner.sidebar.openCanvas()
+        let canvas = try #require(owner.sidebar.canvas)
+        canvas.selection = []
+        window.orderOut(nil)
+        try #require(sidebar.switchAcrossWindows(first))
+        #expect(window.isVisible)
+        #expect(owner.sidebar.canvas?.selected === surface)
+        #expect(window.firstResponder !== surface)
+        #expect(surface.searchState?.needle.text == first.query)
     }
 }

@@ -9,7 +9,7 @@ extension Ghostty.SurfaceView {
               window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor,
               let scrollbar, scrollbar.len > 0, scrollbar.offset <= scrollbar.total else { return false }
         if let owner = window.windowController as? TerminalController {
-            guard owner.sidebar.gitPreview == nil, !owner.sidebar.showsServices, !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
+            guard owner.sidebar.gitPreview == nil, !owner.sidebar.coversTerminal, !owner.sidebar.showsAgentOverview, owner.sidebar.overviewTarget == nil,
                   !owner.sidebar.isSessionSwitcherActive, !owner.workspaceFocus.openingReview,
                   owner.workspaceFocus.accepts(id) else { return false }
         }
@@ -37,6 +37,11 @@ final class WorkspaceFocus {
     func accepts(_ id: UUID, firstResponder: UUID? = nil) -> Bool {
         if let firstResponder, firstResponder != id { return false }
         return !isSelecting || pending?.target == id
+    }
+
+    func cancelSelection() {
+        pending?.task.cancel()
+        pending = nil
     }
 
     // AppKit can start a newer selection inside makeFirstResponder, even for
@@ -115,7 +120,7 @@ extension TerminalSidebarModel {
     func workspaceSections(in catalog: WorkspaceCatalog, tabs: [TerminalSidebarTab]? = nil) -> [WorkspaceSection] {
         let projectIDs = Set(catalog.projects.map(\.id))
         var entries: [WorkspaceSection.Entry] = []
-        for (tabIndex, tab) in (tabs ?? self.tabs).enumerated() {
+        for (tabIndex, tab) in (tabs ?? (canvas == nil ? self.tabs : windowTabs)).enumerated() {
             guard let tree = tab.window?.terminalController?.surfaceTree else { continue }
             for (index, surface) in tree.enumerated() {
                 let location = WorkspaceLocation(tab: tabIndex + 1, split: tree.isSplit ? index + 1 : nil)
@@ -139,12 +144,16 @@ extension TerminalSidebarModel {
     }
 
     func workspaceTreeDidChange() {
+        if let canvasInput, let owner = current.window?.terminalController, !owner.surfaceTree.isEmpty,
+           !owner.surfaceTree.contains(where: { $0.id == canvasInput }) {
+            openCanvas()
+        }
         if mode == .workspace { WorkspacePendingCenter.shared.scheduleRefresh() }
         guard let window = current.window else { return }
         if mode == .workspace { discardInactiveRows(in: window.tabGroup) }
         let selected = window.tabGroup?.selectedWindow as? TerminalWindow ?? window
         guard let sidebar = selected.terminalController?.sidebar,
-              sidebar.isVisible || sidebar.showsAgentOverview else { return }
+              sidebar.isVisible || sidebar.showsAgentOverview || sidebar.canvas != nil else { return }
         sidebar.objectWillChange.send()
     }
 
@@ -153,6 +162,7 @@ extension TerminalSidebarModel {
               window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
         let responder = window.firstResponder as? Ghostty.SurfaceView
         guard owner.workspaceFocus.accepts(surface.id, firstResponder: responder?.id) else { return }
+        if canvasInput != nil, responder === surface, canvasInput != surface.id { canvasInput = surface.id }
         surface.markWorkspaceReplyReadIfVisible()
         if surface.workspaceSession.projectID != nil {
             surface.workspaceSession.lastFocused = Date()
@@ -173,11 +183,33 @@ extension TerminalSidebarModel {
         if let groupID = session.groupID { catalog.setGroupCollapsed(false, in: project.id, groupID: groupID) }
     }
 
-    func selectSession(_ surface: Ghostty.SurfaceView, review: WorkspaceReviewRequest? = nil) {
+    func leaveCanvasForInput(_ surface: Ghostty.SurfaceView, in owner: TerminalController) {
+        closeCanvas(restoreFocus: false)
+        owner.sidebar.closeCanvas(restoreFocus: false)
+        owner.sidebar.canvasInput = surface.id
+        // A zoomed-away target may need a run-loop turn to attach. Never
+        // leave the old pane accepting keys while the new one mounts.
+        if let window = owner.window, window.firstResponder is Ghostty.SurfaceView, window.firstResponder !== surface {
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    func selectSession(
+        _ surface: Ghostty.SurfaceView, review: WorkspaceReviewRequest? = nil, enteringFromCanvas: Bool = false
+    ) {
         guard let owner = TerminalController.controller(owning: surface) as? TerminalController,
               let window = owner.window,
               windowTabs.contains(where: { $0.window === window }) else { return }
-        if review == nil, mode == .workspace, isPresented, isVisible,
+        if enteringFromCanvas {
+            guard canvas != nil, window.attachedSheet == nil else { return }
+        } else if let canvas, review == nil {
+            canvas.locate(surface)
+            return
+        }
+        if review != nil { closeCanvas(restoreFocus: false) }
+        // Flushing the disappearing canvas would redraw every visible preview
+        // before the destination can accept its first key.
+        if !enteringFromCanvas, review == nil, mode == .workspace, isPresented, isVisible,
            let outgoing = current.window, outgoing !== window, outgoing.isKeyWindow {
             // Finish a pending sidebar reveal before AppKit moves the tab strip.
             // Commit the incoming tab only if it survives this synchronous
@@ -193,6 +225,7 @@ extension TerminalSidebarModel {
         let selection = owner.workspaceFocus.select(surface.id, review: review != nil) {
             // Explicit selection takes precedence over the covered split's old focus.
             owner.closeGitPreview(restoreFocus: false)
+            if enteringFromCanvas { leaveCanvasForInput(surface, in: owner) }
             window.makeKeyAndOrderFront(nil)
             if owner.surfaceTree.isZoomed, owner.surfaceTree.zoomed != owner.surfaceTree.root?.node(view: surface) {
                 owner.updateZoomForNavigation(to: surface)

@@ -228,13 +228,13 @@ struct ControlFeedbackTests {
         // Keep the same hosting view alive while crossing the glass breakpoint in both directions.
         let widths: [CGFloat] = model.usesGlass ? [172, 199, 200, 199, 236] : [172, 236]
         let rows: [CGFloat] = model.usesGlass ? [20, 88] : [20, 91]
-        let footerRows: [CGFloat] = model.usesGlass ? [337, 376] : [349, 382]
+        let footerRows: [CGFloat] = model.usesGlass ? [307, 337, 376] : [319, 349, 382]
         for width in widths {
             model.resize(to: width)
             try probe.resize(to: model.contentWidth)
             let inset: CGFloat = theme == .liquidGlass && width >= 200 ? 14 : 7
             for row in rows { try probe.checkRow(y: row, inset: inset, hoverX: 65) }
-            // Pending and Add Project share a single-line highlight, including at narrow widths.
+            // Canvas, Pending and Add Project share a single-line highlight, including at narrow widths.
             for row in footerRows {
                 try probe.checkRow(y: row, inset: inset, hoverX: 65, height: 30)
             }
@@ -264,7 +264,7 @@ struct ControlFeedbackTests {
         let divider = 1 / window.backingScaleFactor
         let project = height + 10 + divider + 36 + height / 2
         let pending = 400 - 36 - height / 2
-        for y in [5 + height / 2, project, pending, 382] {
+        for y in [5 + height / 2, project, pending - height, pending, 382] {
             try probe.checkRow(y: y, inset: 7, hoverX: 65, height: height)
         }
     }

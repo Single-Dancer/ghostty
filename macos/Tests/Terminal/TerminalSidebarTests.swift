@@ -303,6 +303,29 @@ struct TerminalSidebarTests {
     }
 
     @MainActor
+    @Test func canvasReclaimsSidebarSpaceWhenCrossingMinimumWidth() throws {
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        let threshold = sidebar.layoutWidth + 310
+        sidebar.updateWindowWidth(threshold)
+        let canvas = WorkspaceCanvas(sidebar)
+        sidebar.canvas = canvas
+        let host = NSHostingView(rootView: WorkspaceServicesPresenter(model: sidebar, terminal: Color.clear)
+            .frame(height: 480))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+        try probe.resize(to: threshold)
+        try probe.wait("Canvas should share the window with the sidebar at 310 points") { canvas.size.width == 310 }
+        sidebar.updateWindowWidth(threshold - 1)
+        try probe.resize(to: threshold - 1)
+        try probe.wait("A narrower canvas should cover the sidebar") { canvas.size.width == threshold - 1 }
+        sidebar.updateWindowWidth(threshold)
+        try probe.resize(to: threshold)
+        try probe.wait("Widening should restore the sidebar") { canvas.size.width == 310 }
+    }
+
+    @MainActor
     @Test func defaultSizeTracksSidebarVisibilityWithoutChangingTerminalColumns() {
         let sidebar = TerminalSidebarModel()
         let container = TerminalViewContainer { Color.clear.frame(width: 1, height: 1) }

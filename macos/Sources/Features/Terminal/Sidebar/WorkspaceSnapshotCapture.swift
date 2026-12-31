@@ -25,9 +25,10 @@ extension WorkspaceSnapshot {
             Project(id: project.id, directory: project.directory, name: project.name,
                     groups: (project.groups ?? []).filter { groups.contains($0.id) })
         }
+        let canvas = model.windowCanvasLayout
         let repositories = try await inspect(panes)
         return Self(id: UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines), created: Date(),
-                    selectedTab: selected, tabs: tabs, projects: projects, repositories: repositories)
+                    selectedTab: selected, tabs: tabs, projects: projects, repositories: repositories, canvas: canvas)
     }
 
     @MainActor

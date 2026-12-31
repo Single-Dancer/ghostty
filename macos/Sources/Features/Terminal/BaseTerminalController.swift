@@ -950,6 +950,10 @@ class BaseTerminalController: NSWindowController,
             little.setDirectoryTitle(surfaceTree.first?.pwd)
             return
         }
+        if hidesOverviewTitle, (self as? TerminalController)?.sidebar.canvas != nil {
+            window.title = localized("Session Canvas")
+            return
+        }
         if hidesOverviewTitle {
             window.title = (self as? TerminalController)?.sidebar.showsServices == true ?
                 localized("Local Tasks") : localized("All Agents")
@@ -1311,7 +1315,8 @@ class BaseTerminalController: NSWindowController,
     }
 
     func syncSurfaceTreeOcclusionState() {
-        let visible = self.window?.occlusionState.contains(.visible) ?? false
+        let visible = self.window?.occlusionState.contains(.visible) == true &&
+            (self as? TerminalController)?.sidebar.canvas == nil
         for view in surfaceTree {
             if let surface = view.surface, view.isWindowVisible != visible {
                 ghostty_surface_set_occlusion(surface, visible)
@@ -1336,12 +1341,12 @@ class BaseTerminalController: NSWindowController,
     // MARK: First Responder
 
     @IBAction func close(_ sender: Any) {
-        if let sidebar = (self as? TerminalController)?.sidebar, sidebar.showsServices {
+        if let sidebar = (self as? TerminalController)?.sidebar, sidebar.coversTerminal {
             if sender is NSMenuItem, let event = NSApp.currentEvent, event.type == .keyDown {
                 (window as? TerminalWindow)?.consumeShortcutPress(event)
                 guard !event.isARepeat else { return }
             }
-            sidebar.closeServices()
+            if sidebar.canvas != nil { sidebar.closeCanvas() } else { sidebar.closeServices() }
             return
         }
         if let view = focusedSurface, view.pendingWorkspaceLaunch != nil {
@@ -1467,7 +1472,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     @IBAction func toggleCommandPalette(_ sender: Any?) {
-        guard (self as? TerminalController)?.sidebar.showsServices != true else { return }
+        guard (self as? TerminalController)?.sidebar.coversTerminal != true else { return }
         commandPaletteIsShowing.toggle()
         if commandPaletteIsShowing {
             if let timeline = (self as? TerminalController)?.sidebar.timeline {

@@ -91,6 +91,7 @@ final class TerminalRestorableState: TerminalRestorable {
         if mode == .light, let position { visible = position == .left }
         // Without a saved layout, let the window load the current preference on attach.
         guard visible != nil || mode == .workspace else { return }
+        if mode == .workspace { sidebar.savedCanvas = internalState.canvas }
         sidebar.applyLayout(mode: mode, visible: visible ?? sidebar.isVisible, lightTabPosition: position)
     }
 

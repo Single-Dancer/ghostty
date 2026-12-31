@@ -78,11 +78,24 @@ extension TerminalSidebarModel {
             guard let window = owner.window, window.attachedSheet == nil, !owner.sidebar.showsAgentOverview,
                   owner.sidebar === self || !owner.sidebar.isSessionSwitcherActive, owner.sidebar.toolRequest == nil,
                   owner.sidebar.gitPreview == nil else { return false }
+            // The visible canvas owns navigation for every split in its tab
+            // group, even if the matching surface belongs to a background tab.
+            let canvas = owner.sidebar.activeCanvas
+            if let canvas {
+                guard let model = canvas.model, model.current.window?.attachedSheet == nil,
+                      !model.showsAgentOverview, model.toolRequest == nil,
+                      model === self || !model.isSessionSwitcherActive else { return false }
+            }
             if target.scope == .output {
-                guard !UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey),
+                guard WorkspaceOutputSearch.readable(surface),
                       surface.searchLatest(target.query) else { return false }
             }
-            owner.sidebar.selectSession(surface)
+            if let canvas, let canvasWindow = canvas.model?.current.window {
+                canvasWindow.makeKeyAndOrderFront(nil)
+                canvas.locate(surface)
+            } else {
+                owner.sidebar.selectSession(surface)
+            }
             return true
         }
         return false
@@ -158,8 +171,8 @@ enum WorkspaceOutputSearch {
     }
 
     @MainActor
-    private static func readable(_ surface: Ghostty.SurfaceView) -> Bool {
-        guard !surface.passwordInput, surface.surface != nil,
+    fileprivate static func readable(_ surface: Ghostty.SurfaceView) -> Bool {
+        guard !WorkspacePendingCenter.protectsOutput(surface),
               let owner = TerminalController.controller(owning: surface) as? TerminalController else { return false }
         return owner.sidebar.mode == .workspace && !UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey)
     }

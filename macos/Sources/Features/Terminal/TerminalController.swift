@@ -1289,6 +1289,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowWillClose(_ notification: Notification) {
         sidebar.timeline?.close(restore: false)
+        sidebar.closeCanvas(restoreFocus: false)
         if sidebar.mode == .workspace { WorkspaceServices.shared.detach(sidebar) }
         closeGitPreview(restoreFocus: false)
         WorkspacePendingCenter.shared.willClose(self)
@@ -1846,7 +1847,11 @@ extension TerminalController {
         if item.action == #selector(newWindow(_:)) { return true }
         // The terminal and its command palette stay mounted under Local Tasks.
         // Only allow commands that act on the visible page or its navigation.
-        if sidebar.showsServices {
+        if item.action == #selector(toggleWorkspaceCanvas(_:)) {
+            item.title = sidebar.canvasTitle
+            return sidebar.isAvailable && sidebar.mode == .workspace && window?.attachedSheet == nil
+        }
+        if sidebar.coversTerminal && item.action != #selector(showSessionSwitcher) {
             switch item.action {
             case #selector(BaseTerminalController.close(_:)), #selector(toggleTerminalSidebar),
                  #selector(showLightSidebar), #selector(showProjectWorkspace):

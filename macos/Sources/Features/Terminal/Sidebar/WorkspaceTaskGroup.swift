@@ -4,6 +4,7 @@ struct WorkspaceTaskGroup: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
     var isCollapsed = false
+    var note: String?
 }
 
 enum WorkspaceGroupError: LocalizedError {

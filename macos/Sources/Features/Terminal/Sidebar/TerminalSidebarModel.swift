@@ -86,6 +86,9 @@ final class TerminalSidebarModel: ObservableObject {
     var isDismissingSessionSwitcher = false
     var isSessionSwitcherActive: Bool { sessionSwitcher != nil || isDismissingSessionSwitcher }
     @Published var showsDisplayOptions = false
+    @Published var canvas: WorkspaceCanvas?
+    @Published var canvasInput: UUID?
+    var savedCanvas: WorkspaceCanvasLayout?
     @Published var showsServices = false {
         didSet {
             guard oldValue != showsServices else { return }
@@ -189,6 +192,7 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     var layoutWidth: CGFloat { isPresented ? constrainedWidth(preferredLayoutWidth) : 0 }
+    var needsFullWidthPage: Bool { windowWidth - layoutWidth < 310 }
 
     /// Align the glass and titlebar with the Git file list without resizing the terminal behind it.
     var glassColumnWidth: CGFloat {
@@ -238,8 +242,10 @@ final class TerminalSidebarModel: ObservableObject {
         guard windowWidth != width else { return }
         let previousGlass = glassColumnWidth
         let previousLayout = layoutWidth
+        let wasFullWidth = needsFullWidthPage
         windowSize.width = width
-        if previousLayout != layoutWidth || previousGlass != glassColumnWidth || showsServices || toolRequest != nil || timeline != nil {
+        if previousLayout != layoutWidth || previousGlass != glassColumnWidth ||
+            (canvas != nil && wasFullWidth != needsFullWidthPage) || showsServices || toolRequest != nil || timeline != nil {
             objectWillChange.send()
         }
         if previousGlass != glassColumnWidth { container?.syncSidebarLayout() }
@@ -293,6 +299,8 @@ final class TerminalSidebarModel: ObservableObject {
         timeline?.close(restore: false)
         if mode == .light {
             if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
+            closeCanvas()
+            canvasInput = nil
             closeServices()
             WorkspaceServices.shared.detach(self)
             current.window?.terminalController?.closeGitPreview()
@@ -457,7 +465,12 @@ final class TerminalSidebarModel: ObservableObject {
     func refresh() {
         guard let window = current.window else { return }
         let group = window.tabGroup
-        if group?.selectedWindow == nil || group?.selectedWindow === window { syncVisibility() }
+        if let selected = group?.selectedWindow, selected !== window {
+            closeCanvas(restoreFocus: false)
+        } else {
+            prepareCanvasForTabSelection()
+            syncVisibility()
+        }
         if observedGroup !== group {
             observedGroup = group
             // AppKit can still be moving a tab while KVO is firing. Rebind
@@ -488,7 +501,7 @@ final class TerminalSidebarModel: ObservableObject {
                     Self.previousWorkspace = self
                 }
                 tabs = []
-            } else if showsAgentOverview || showsServices {
+            } else if showsAgentOverview || coversTerminal {
                 // The hidden sidebar has no published rows to invalidate the sheet.
                 objectWillChange.send()
             }
@@ -498,6 +511,7 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func showWindowTabs() {
+        if current.window?.isSelectingTab == true { prepareCanvasForTabSelection() }
         syncVisibility()
         guard isVisible else { return }
         if Self.previousWorkspace === self {
@@ -525,8 +539,9 @@ extension TerminalController {
         menu.insertItem(withTitle: "Compact Mode", action: #selector(showLightSidebar(_:)), keyEquivalent: "", at: 1)
         menu.insertItem(withTitle: "Project Workspace", action: #selector(showProjectWorkspace(_:)), keyEquivalent: "", at: 2)
         let switcher = menu.insertItem(withTitle: "Quick Switch Session…", action: #selector(showSessionSwitcher(_:)), keyEquivalent: "", at: 3)
-        menu.items.prefix(4).forEach(InterfaceLanguageMenu.shared.register)
-        menu.insertItem(.separator(), at: 4)
+        menu.insertItem(withTitle: "Session Canvas", action: #selector(toggleWorkspaceCanvas(_:)), keyEquivalent: "", at: 4)
+        menu.items.prefix(5).forEach(InterfaceLanguageMenu.shared.register)
+        menu.insertItem(.separator(), at: 5)
         return switcher
     }
 
@@ -534,6 +549,15 @@ extension TerminalController {
     static func syncSidebarShortcut(_ config: Ghostty.Config, in menu: NSMenu?) {
         guard let item = menu?.items.first(where: { $0.action == #selector(toggleTerminalSidebar(_:)) }),
               let handle = config.config else { return }
+        if let canvas = menu?.items.first(where: { $0.action == #selector(toggleWorkspaceCanvas(_:)) }),
+           let shortcut = WorkspacePendingShortcut(key: "b", modifiers: [.command, .shift]) {
+            canvas.keyEquivalent = ""
+            canvas.keyEquivalentModifierMask = []
+            if !shortcut.conflicts(in: config), NSApp.mainMenu.map({ !shortcut.conflicts(in: $0) }) ?? true {
+                canvas.keyEquivalent = String(shortcut.key)
+                canvas.keyEquivalentModifierMask = shortcut.modifiers
+            }
+        }
         let physicalKey = Ghostty.Input.Key.allCases.first { key in
             guard let code = key.keyCode else { return false }
             return KeyboardLayout.character(for: code, modifiers: .command) == "s"
@@ -549,10 +573,12 @@ extension TerminalController {
     var canShowSessionSwitcher: Bool {
         sidebar.isAvailable && window?.isKeyWindow == true && window?.attachedSheet == nil &&
             !commandPaletteIsShowing && !sidebar.showsAgentOverview && sidebar.toolRequest == nil && !sidebar.isSessionSwitcherActive &&
-            sidebar.gitPreview == nil && !sidebar.showsServices
+            sidebar.gitPreview == nil && !sidebar.showsServices &&
+            (sidebar.canvas == nil || !WorkspaceServices.shared.protected)
     }
 
     @IBAction func showSessionSwitcher(_ sender: Any?) {
+        if sidebar.canvas != nil { WorkspaceServices.shared.updateProtection() }
         guard canShowSessionSwitcher else { return }
         sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
     }

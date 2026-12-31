@@ -5,8 +5,8 @@ extension TerminalSidebarModel {
     var overviewAgents: [Ghostty.SurfaceView] { windowTabs.flatMap(\.agents) }
 
     func overviewTabsToCover(hidden: Bool, secure: Bool = false) -> [TerminalSidebarTab] {
-        if (showsAgentOverview && hidden) || (showsServices && (hidden || secure)) { return windowTabs }
-        return showsServices ? [current] : []
+        if (showsAgentOverview && hidden) || (coversTerminal && (hidden || secure)) { return windowTabs }
+        return coversTerminal ? [current] : []
     }
 }
 
@@ -59,12 +59,12 @@ enum WorkspaceOverview {
     @MainActor
     static func containsEvent(from window: NSWindow?) -> Bool {
         if let sidebar = (window?.windowController as? TerminalController)?.sidebar,
-           sidebar.gitPreview != nil || sidebar.showsServices { return true }
+           sidebar.gitPreview != nil || sidebar.coversTerminal { return true }
         // Test and merge confirmations can be sheets on top of the overview.
         var parent = window?.sheetParent
         while let sheet = parent {
             if let sidebar = (sheet.windowController as? TerminalController)?.sidebar {
-                return sidebar.showsServices || sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
+                return sidebar.coversTerminal || sidebar.showsAgentOverview || sidebar.toolRequest != nil || sidebar.isSessionSwitcherActive
             }
             parent = sheet.sheetParent
         }

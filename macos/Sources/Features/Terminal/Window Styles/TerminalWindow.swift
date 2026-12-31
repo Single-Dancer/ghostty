@@ -228,8 +228,11 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     // the covered terminal while the user is reviewing a file.
     @discardableResult
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        if responder is Ghostty.SurfaceView, let sidebar = terminalController?.sidebar,
-           sidebar.gitPreview != nil || sidebar.showsServices { return false }
+        if let surface = responder as? Ghostty.SurfaceView, let owner = terminalController {
+            let sidebar = owner.sidebar
+            if sidebar.gitPreview != nil || sidebar.coversTerminal { return false }
+            if sidebar.canvasInput != nil, !owner.workspaceFocus.accepts(surface.id) { return false }
+        }
         // SwiftUI can remove the focused field or diff when changing panes.
         // Keep the preview's shortcuts available while the next pane loads.
         if responder == nil || responder === self,
@@ -325,8 +328,14 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     override func close() {
         tabTitleEditor.finishEditing(commit: true)
+        // AppKit can detach the closing tab before windowWillClose. Capture
+        // membership now, but let AppKit decide which surviving tab to show.
+        let survivors = terminalController?.sidebar.canvasReturnTabs ?? []
         NotificationCenter.default.post(name: Self.terminalWillCloseNotification, object: self)
         super.close()
+        guard let selected = survivors.first(where: { $0.tabGroup?.selectedWindow === $0 }) ??
+                (survivors.count == 1 ? survivors.first : nil), selected.contentView != nil else { return }
+        selected.terminalController?.sidebar.openCanvas()
     }
 
     override func makeKeyAndOrderFront(_ sender: Any?) {

@@ -127,6 +127,7 @@ extension WorkspaceSnapshot {
     func openWindow(from origin: TerminalController, configurations configs: [UUID: Ghostty.SurfaceConfiguration]) throws {
         guard let app = origin.ghostty.app else { throw WorkspaceSnapshotError.windowUnavailable }
         var previous: TerminalWindow?
+        var restoredIDs: [UUID: UUID] = [:]
         var selected: (controller: TerminalController, surface: Ghostty.SurfaceView)?
         for (index, tab) in tabs.enumerated() {
             var focus: Ghostty.SurfaceView?
@@ -135,6 +136,7 @@ extension WorkspaceSnapshot {
                 // Always allocate a fresh native ID, including on repeat restores.
                 let surface = Ghostty.SurfaceView(app, baseConfig: config)
                 surface.workspaceSession = pane.session
+                restoredIDs[pane.id] = surface.id
                 if pane.id == tab.focused { focus = surface }
                 return surface
             }
@@ -146,6 +148,14 @@ extension WorkspaceSnapshot {
             if index == selectedTab { selected = (controller, focus) }
         }
         if let selected {
+            if let canvas {
+                let groups = Set(projects.flatMap { $0.groups.map(\.id) })
+                let layout = canvas.restored(panes: restoredIDs, groups: groups)
+                for tab in selected.controller.sidebar.windowTabs {
+                    tab.window?.terminalController?.sidebar.savedCanvas = layout
+                    tab.window?.invalidateRestorableState()
+                }
+            }
             selected.controller.relabelTabs()
             selected.controller.sidebar.selectSession(selected.surface)
         }

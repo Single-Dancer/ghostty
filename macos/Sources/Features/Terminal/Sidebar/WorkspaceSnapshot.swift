@@ -13,6 +13,7 @@ struct WorkspaceSnapshot: Codable, Identifiable {
     let tabs: [Tab]
     let projects: [Project]
     let repositories: [String: Repository]
+    var canvas: WorkspaceCanvasLayout?
 
     struct Project: Codable {
         let id: UUID

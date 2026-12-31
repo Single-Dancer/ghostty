@@ -38,7 +38,7 @@ struct TerminalWorkspaceView: View {
             ? sections.lastIndex(where: { !$0.entries.isEmpty }).map { $0 + 1 } ?? 0
             : presentation.eagerCount ?? 0
         let spacing: CGFloat = model.usesGlass ? 4 : 8
-        let target = model.focusedSession.map { surface in
+        let target = (model.canvas == nil ? model.focusedSession : model.canvas?.selected).map { surface in
             let session = surface.workspaceSession
             let project = catalog.projects.first { $0.id == session.projectID }
             return WorkspaceScrollTarget(
@@ -126,6 +126,14 @@ struct TerminalWorkspaceView: View {
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
             }
+            Button { model.current.window?.terminalController?.toggleWorkspaceCanvas(nil) } label: {
+                WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: model.canvas == nil ? "rectangle.3.group" : "terminal")) {
+                    Text(verbatim: model.canvasTitle).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .accessibilityIdentifier("WorkspaceCanvas")
+            .padding(.horizontal, model.workspaceRowInset)
             // Keep a global count separate from this window's Agent overview.
             // Incoming requests must not displace a project under the pointer.
             WorkspacePendingLink(model: model)

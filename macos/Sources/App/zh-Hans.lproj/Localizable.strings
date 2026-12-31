@@ -1393,3 +1393,17 @@
 "Output unavailable" = "无法获取输出";
 "Task" = "任务";
 "Shell" = "Shell";
+
+/* Workspace canvas */
+"Session Canvas" = "会话画布";
+"Terminal View" = "终端视图";
+"Back to Canvas" = "返回画布";
+"Zoom Out" = "缩小";
+"Zoom In" = "放大";
+"Fit All" = "适应全部内容";
+"Arrange Selection" = "整理所选对象";
+"Arrange All" = "整理全部";
+"Task Group Note" = "任务组便签";
+"Hide Output" = "隐藏输出";
+"Canvas Options" = "画布选项";
+"Enter Session" = "进入会话";

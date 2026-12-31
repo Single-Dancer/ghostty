@@ -8,7 +8,7 @@ struct TerminalWorkspaceTests {
         let menu = NSMenu()
         TerminalController.installSidebarMenuItem(in: menu)
         let actions = menu.items.compactMap { $0.action.map(NSStringFromSelector) }
-        #expect(actions == ["toggleTerminalSidebar:", "showLightSidebar:", "showProjectWorkspace:", "showSessionSwitcher:"])
+        #expect(actions == ["toggleTerminalSidebar:", "showLightSidebar:", "showProjectWorkspace:", "showSessionSwitcher:", "toggleWorkspaceCanvas:"])
     }
 
     @Test func commandSTogglesSidebar() throws {

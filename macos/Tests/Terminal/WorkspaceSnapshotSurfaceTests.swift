@@ -38,6 +38,17 @@ struct WorkspaceSnapshotSurfaceTests {
         window.tabbingIdentifier = UUID().uuidString
         controller.bindFocusedSurface(second)
         controller.titleOverride = "Review"
+        controller.sidebar.setMode(.workspace)
+        var layout = WorkspaceCanvasLayout()
+        layout.reconcile([first.id, second.id])
+        layout.center = .init(x: -408, y: 221)
+        layout.scale = 0.75
+        controller.sidebar.savedCanvas = layout
+        let native = TerminalRestorableState(from: controller)
+        let newSidebar = TerminalSidebarModel()
+        native.restoreSidebar(newSidebar)
+        #expect(newSidebar.savedCanvas == layout)
+        #expect(newSidebar.canvas == nil)
         let snapshot = try await WorkspaceSnapshot.capture(name: "  Example  ", from: controller.sidebar)
         #expect(snapshot.name == "Example")
         #expect(snapshot.panes.map(\.id) == [first.id, second.id])
@@ -51,6 +62,8 @@ struct WorkspaceSnapshotSurfaceTests {
         for marker in ["private-launch-text", "private-input-text", "private-environment-text"] {
             #expect(!archive.contains(marker))
         }
+        let decoded = try JSONDecoder().decode(WorkspaceSnapshot.self, from: encoded)
+        #expect(decoded.canvas == layout)
         let restored = try saved.root.materialize { _ in try paused(ghostty) }
         guard case .split(let split) = restored,
               case .leaf(let left) = split.left, case .leaf(let right) = split.right else {
@@ -61,6 +74,9 @@ struct WorkspaceSnapshotSurfaceTests {
         #expect(split.direction == .horizontal)
         #expect(left.id != first.id)
         #expect(right.id != second.id)
+        let remapped = decoded.canvas?.restored(panes: [first.id: left.id, second.id: right.id], groups: [])
+        #expect(remapped?.frames[left.id] == layout.frames[first.id])
+        #expect(remapped?.frames[right.id] == layout.frames[second.id])
     }
 
     @Test func aPendingResumeIncludingAnUndoRetainedSurfaceBlocksAnExplicitResume() throws {

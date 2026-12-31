@@ -115,7 +115,7 @@ final class CommandTimelineSource {
         guard let owner, let window = owner.window, let view, let native,
               owner.focusedSurface === view, view.surfaceModel === native, view.window === window,
               owner.surfaceTree.contains(view), owner.sidebar.mode == mode,
-              !view.processExited, !owner.sidebar.showsAgentOverview, !owner.sidebar.showsServices,
+              !view.processExited, !owner.sidebar.showsAgentOverview, !owner.sidebar.coversTerminal,
               owner.sidebar.gitPreview == nil, !owner.sidebar.isSessionSwitcherActive else { return false }
         // AppKit accepts a click from the search field into another split
         // before SwiftUI updates the controller's focused surface.

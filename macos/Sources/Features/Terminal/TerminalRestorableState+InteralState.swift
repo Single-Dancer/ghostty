@@ -19,6 +19,7 @@ extension TerminalRestorableState {
         var sidebarMode: TerminalSidebarMode?
         // Unknown positions from newer versions must not prevent window restoration.
         var lightTabPosition: String?
+        var canvas: WorkspaceCanvasLayout?
     }
 }
 
@@ -34,6 +35,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             sidebarVisible: controller.sidebar.isAvailable ? controller.sidebar.isVisible : nil,
             sidebarMode: controller.sidebar.isAvailable ? controller.sidebar.mode : nil,
             lightTabPosition: controller.sidebar.isAvailable ? controller.sidebar.lightTabPosition.rawValue : nil,
+            canvas: controller.sidebar.windowCanvasLayout,
         )
     }
 }
