@@ -32,7 +32,7 @@ struct TerminalDisplayOptions: View {
                     .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                     .contentShape(Rectangle())
             }
-            .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: Self.buttonRadius))
+            .terminalToolbarControl(glass: store.selection == .liquidGlass)
             .help(action)
             .accessibilityLabel(action)
             .disabled(model.gitPreview != nil)
@@ -40,7 +40,6 @@ struct TerminalDisplayOptions: View {
             displayOptionsButton
         }
         .font(.system(size: 14, weight: .medium))
-        .buttonStyle(FeedbackButtonStyle(cornerRadius: Self.buttonRadius))
         .focusable(false)
         .interfaceLanguage()
         .frame(width: Self.accessoryWidth, height: Self.titleHeight, alignment: .leading)
@@ -52,7 +51,7 @@ struct TerminalDisplayOptions: View {
                 .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
                 .contentShape(Rectangle())
         }
-        .modifier(TerminalPanelGlass(enabled: store.selection == .liquidGlass, cornerRadius: Self.buttonRadius))
+        .terminalToolbarControl(glass: store.selection == .liquidGlass)
         .help(localized("Display Options (\(currentOptions))"))
         .accessibilityLabel("Display Options")
         .accessibilityValue(currentOptions)

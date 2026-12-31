@@ -28,8 +28,7 @@ struct TimelineClock: View {
                 .background(model.timeline == nil ? Color.clear : Color.accentColor.opacity(0.28),
                             in: RoundedRectangle(cornerRadius: radius))
         }
-        .modifier(TerminalPanelGlass(enabled: model.theme == .liquidGlass, cornerRadius: radius))
-        .buttonStyle(FeedbackButtonStyle(cornerRadius: radius))
+        .terminalToolbarControl(glass: model.theme == .liquidGlass)
         .focusable(false)
         .font(.system(size: 14, weight: .medium))
         .help(timelineText("Command Timeline"))

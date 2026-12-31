@@ -51,10 +51,14 @@ struct ControlFeedbackTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func titlebarButtonsHighlightOnlyThePressedControl(disabled: Bool) throws {
+    @Test(arguments: [false, true], TerminalInterfaceTheme.supportsLiquidGlass ? TerminalInterfaceTheme.allCases : [.classic])
+    func titlebarButtonsHighlightOnlyThePressedControl(disabled: Bool, theme: TerminalInterfaceTheme) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let model = TerminalSidebarModel()
-        let store = TerminalThemeStore(defaults: .standard, supportsLiquidGlass: false)
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(theme)
         let host = NSHostingView(rootView: TerminalDisplayOptions(model: model, store: store)
             .disabled(disabled)
             .background(Color.white)
@@ -94,6 +98,92 @@ struct ControlFeedbackTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
             #expect(try sample(host, at: columns) == idle)
             #expect(!model.showsDisplayOptions)
+        }
+    }
+
+    @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
+    func glassSearchDarkensToItsEdgesWithoutAnInnerRing() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let model = TerminalSidebarModel()
+        let window = TerminalWindow(
+            contentRect: CGRect(x: -3000, y: -3000, width: 768, height: 480),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        model.setMode(.workspace)
+        model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        window.orderBack(nil)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        let leading = window.titlebarAccessoryViewControllers.first { $0.layoutAttribute == .left && $0.view is NSStackView }
+        let stack = try #require(leading?.view as? NSStackView)
+        let search = try #require(stack.arrangedSubviews.dropFirst().first)
+        let size = search.bounds.size
+        #expect(size == CGSize(width: 34, height: 25))
+
+        // Check the strip between the glass edge and the magnifier, including the old inset stroke.
+        func shading() throws -> [CGFloat] {
+            let bitmap = try snapshot(search, in: search.bounds)
+            let scale = CGFloat(bitmap.pixelsWide) / size.width
+            return try (1...7).map { column in
+                let color = try #require(bitmap.colorAt(x: Int(CGFloat(column) * scale), y: bitmap.pixelsHigh / 2))
+                return color.alphaComponent * (1 - color.redComponent)
+            }
+        }
+
+        let idle = try shading()
+        let movement = try mouseEvent(.mouseMoved, in: search, x: size.width / 2)
+        search.mouseEntered(with: movement)
+        search.mouseMoved(with: movement)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        let hover = try shading()
+        #expect(hover[0] > idle[0])
+        search.mouseExited(with: movement)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+
+        for column in [1, size.width / 2, size.width - 1] {
+            try send(.leftMouseDown, in: search, x: column)
+            let pressed = try shading()
+            #expect(pressed[0] > hover[0], "Missed search at x=\(column)")
+            #expect(pressed.allSatisfy { abs($0 - pressed[0]) < 0.01 })
+            #expect(search.bounds.size == size)
+            try send(.leftMouseDragged, in: search, x: 95)
+            try send(.leftMouseUp, in: search, x: 95)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            #expect(try shading() == idle)
+        }
+    }
+
+    @Test(.enabled(if: TerminalInterfaceTheme.supportsLiquidGlass))
+    func glassSegmentsIncludeTheirMarginsButNotTheDivider() throws {
+        var hits: [Int] = []
+        let host = NSHostingView(rootView: HStack(spacing: 0) {
+            Button { hits.append(0) } label: { Image(systemName: "rectangle.split.2x1").frame(width: 30, height: 25) }
+            Divider().frame(height: 14)
+            Button { hits.append(1) } label: { Image(systemName: "plus").frame(width: 30, height: 25) }
+        }
+        .terminalToolbarControl(glass: true, horizontalInset: 2)
+        .background(Color.white))
+        let window = show(host)
+        defer { window.close() }
+        let width = host.bounds.width
+        let columns: [CGFloat] = [1, 33, width - 33, width - 1]
+        let idle = try sample(host, at: columns)
+        for column in columns + [width / 2] {
+            hits.removeAll()
+            let target: [Int] = column == width / 2 ? [] : [column < width / 2 ? 0 : 1]
+            try send(.leftMouseDown, in: host, x: column)
+            let pressed = try sample(host, at: columns)
+            for index in columns.indices {
+                #expect((idle[index] - pressed[index] > 0.1) == target.contains(index / 2))
+            }
+            try send(.leftMouseUp, in: host, x: column)
+            #expect(hits == target, "Unexpected segment at x=\(column)")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         }
     }
 

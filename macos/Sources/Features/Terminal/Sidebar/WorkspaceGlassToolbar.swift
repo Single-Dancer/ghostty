@@ -192,7 +192,7 @@ private struct WorkspaceToolbarActions: View {
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             WorkspaceLayoutButton(model: model, buttonSize: TerminalDisplayOptions.buttonSize)
             Divider().frame(height: 14)
             Button { model.current.window?.terminalController?.newTab(nil) } label: {
@@ -210,11 +210,9 @@ private struct WorkspaceToolbarActions: View {
 @available(macOS 27.0, *)
 private extension View {
     func workspaceControlGroup() -> some View {
-        self.buttonStyle(FeedbackButtonStyle(cornerRadius: 7))
+        self.terminalToolbarControl(glass: true, horizontalInset: 2)
             .focusable(false)
             .font(.system(size: 14, weight: .medium))
-            .padding(.horizontal, 2)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
