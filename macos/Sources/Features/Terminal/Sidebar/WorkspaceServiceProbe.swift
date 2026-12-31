@@ -30,6 +30,11 @@ struct WorkspaceServiceProcess: Sendable {
     let cpu: Double?
     var endpoints: Set<WorkspaceServiceEndpoint> = []
 
+    var parent: pid_t?
+    var session: pid_t?
+    var commandLine: String?
+    var groupMembers: Set<pid_t>?
+
     func belongs(to leader: WorkspaceProcessID) -> Bool {
         id == leader || (group == leader.pid && ancestors.contains(leader.pid) && id.start >= leader.start)
     }
@@ -39,7 +44,11 @@ struct WorkspaceServiceSnapshot: Sendable {
     var processes: [WorkspaceProcessID: WorkspaceServiceProcess] = [:]
     var unreadable = Set<WorkspaceServiceEndpoint>()
     var partial = false
+    var listenersUnavailable = false
     var sampled = Date()
+    var jobSources: [WorkspaceServiceSource] = []
+    var origins: [WorkspaceProcessID: WorkspaceProcessIndex.Root] = [:]
+    var tracked = Set<WorkspaceProcessID>()
 
     func listeners(of leader: WorkspaceProcessID?) -> [WorkspaceServiceProcess] {
         guard let leader, processes[leader] != nil else { return [] }
@@ -55,7 +64,7 @@ struct WorkspaceServiceSnapshot: Sendable {
     }
 
     func hasUnverifiedOwner(of target: WorkspaceServiceEndpoint) -> Bool {
-        unreadable.contains {
+        listenersUnavailable || unreadable.contains {
             target.conflicts(with: $0) || (!target.ipv6 && $0.host == "::" && $0.port == target.port)
         }
     }
@@ -70,16 +79,42 @@ struct WorkspaceServiceSnapshot: Sendable {
 /// only. Re-read the kernel socket and process birth time before granting ownership.
 actor WorkspaceServiceProbe {
     static let shared = WorkspaceServiceProbe()
+    typealias Inventory = [pid_t: [Int32: WorkspaceServiceEndpoint]]
+    private let loadListeners: @Sendable () throws -> Inventory
+
+    init(inventory: @escaping @Sendable () throws -> Inventory = { try WorkspaceServiceProbe.inventory() }) {
+        loadListeners = inventory
+    }
+
     private var previous: [WorkspaceProcessID: (ticks: UInt64, time: Double)] = [:]
 
-    func read(leaders: Set<WorkspaceProcessID>) throws -> WorkspaceServiceSnapshot {
+    func read(
+        leaders: Set<WorkspaceProcessID>, sources: [WorkspaceServiceSource] = [],
+        origins: [WorkspaceProcessID: WorkspaceProcessIndex.Root] = [:]
+    ) throws -> WorkspaceServiceSnapshot {
         try Task.checkCancellation()
-        let inventory = try Self.inventory()
+        var snapshot = WorkspaceServiceSnapshot(jobSources: sources, origins: origins)
+        let inventory: Inventory
+        do {
+            inventory = try loadListeners()
+        } catch {
+            try Task.checkCancellation()
+            // Keep process rows usable, but never approve a port operation without a scan.
+            guard !origins.isEmpty else { throw error }
+            inventory = [:]
+            snapshot.listenersUnavailable = true
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        var snapshot = WorkspaceServiceSnapshot()
         var ticks = [WorkspaceProcessID: (ticks: UInt64, time: Double)]()
-        let pids = Set(inventory.keys).union(leaders.map(\.pid))
+        let missing = sources.filter { source in
+            guard let root = source.agentProcess ?? source.shell else { return false }
+            return origins[root] == nil
+        }
+        let candidatesForJobs = try WorkspaceJobProbe.candidates(missing).union(origins.keys.map(\.pid))
+        var arguments = [UInt8](repeating: 0, count: candidatesForJobs.isEmpty ? 0 : Int(ARG_MAX))
+        let pids = Set(inventory.keys).union(leaders.map(\.pid)).union(candidatesForJobs)
         for pid in pids {
+            try Task.checkCancellation()
             let candidates = inventory[pid] ?? [:]
             guard let id = WorkspaceProcessID.read(pid),
                   var process = describe(id, now: now, ticks: &ticks) else {
@@ -93,13 +128,17 @@ actor WorkspaceServiceProbe {
                     snapshot.unreadable.insert(reported)
                 }
             }
+            if origins[id] != nil || (candidatesForJobs.contains(pid) && sources.contains(where: { $0.matches(process) })) {
+                process.commandLine = WorkspaceJobProbe.command(pid, buffer: &arguments)
+                if process.group == pid { process.groupMembers = WorkspaceJobProbe.members(of: pid) }
+            }
             guard WorkspaceProcessID.read(pid) == id else {
                 snapshot.unreadable.formUnion(candidates.values)
                 continue
             }
             snapshot.processes[id] = process
         }
-        snapshot.partial = !snapshot.unreadable.isEmpty
+        snapshot.partial = snapshot.listenersUnavailable || !snapshot.unreadable.isEmpty
         previous = ticks
         return snapshot
     }
@@ -111,6 +150,7 @@ actor WorkspaceServiceProbe {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard proc_pidinfo(id.pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        guard info.pbi_status != SZOMB else { return nil }
         var task = proc_taskinfo()
         let length = Int32(MemoryLayout.size(ofValue: task))
         var memory: UInt64?
@@ -128,7 +168,8 @@ actor WorkspaceServiceProbe {
         let name = withUnsafeBytes(of: info.pbi_comm) { String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) ?? "—" }
         return .init(id: id, group: pid_t(bitPattern: info.pbi_pgid), tty: info.e_tdev,
                      foreground: pid_t(bitPattern: info.e_tpgid), ancestors: Self.parents(of: info),
-                     name: name, directory: Self.directory(of: id.pid), memory: memory, cpu: cpu)
+                     name: name, directory: Self.directory(of: id.pid), memory: memory, cpu: cpu,
+                     parent: pid_t(bitPattern: info.pbi_ppid), session: getsid(id.pid))
     }
 
     private static func parents(of info: proc_bsdinfo) -> Set<pid_t> {

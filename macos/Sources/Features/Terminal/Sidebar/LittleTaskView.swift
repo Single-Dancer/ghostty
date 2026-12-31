@@ -2,13 +2,13 @@ import SwiftUI
 
 extension WorkspaceServicePage {
     func includes(_ row: LittleTask, hidden: Bool) -> Bool {
-        guard source != .services else { return false }
+        guard source != .services, source != .processes else { return false }
         if source == .ended && (row.commandID == nil || row.state == .running) { return false }
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if term.isEmpty || row.state.title.localizedCaseInsensitiveContains(term) { return true }
         guard !hidden else { return false }
         return [row.command, row.directory].compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(term) } ||
-            row.ports.contains { String($0).contains(term) }
+            row.ports.contains { ":\($0)".contains(term) }
     }
 }
 
@@ -16,43 +16,84 @@ struct LittleTaskRow: View {
     let row: LittleTask
     @ObservedObject var page: WorkspaceServicePage
     let hidden: Bool
-    let width: CGFloat
+
+    var clipboard: NSPasteboard = .general
 
     var body: some View {
         let selected = page.littleSelection == row.id
-        Button {
-            page.selected = nil
-            page.littleSelection = row.id
-            page.error = nil
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: hidden ? "Little Terminal" : row.command ?? "Little Terminal").fontWeight(.medium)
-                    HStack(spacing: 6) {
-                        Text(row.start, style: .time)
-                        if !hidden, let directory = row.directory { Text(verbatim: directory) }
-                    }.font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: hidden ? "—" : row.ports.first.map(String.init) ?? "—").frame(width: 56)
-                Text(row.state.title).minimumScaleFactor(0.8)
-                    .foregroundColor(row.state.rank == 1 ? .red : row.state.rank == 0 ? .green : .secondary)
-                    .frame(width: width < 360 ? 74 : 92, alignment: .leading)
-                if width >= 650 {
-                    Text("—").foregroundStyle(.secondary).frame(width: 66, alignment: .leading)
-                    Text("—").foregroundStyle(.secondary).frame(width: 88, alignment: .leading)
-                    LittleDuration(row: row).frame(width: 82, alignment: .leading)
-                }
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary).frame(width: 22)
+        let name = hidden ? "Little Terminal" : row.command ?? "Little Terminal"
+        let directory = hidden ? nil : row.directory
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: name).fontWeight(.medium)
+                HStack(spacing: 6) {
+                    Text(row.start, style: .time)
+                    if let directory { Text(verbatim: directory) }
+                }.font(.caption).foregroundStyle(.secondary)
             }
-            .lineLimit(1).truncationMode(.middle).monospacedDigit().padding(7).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            if !hidden, let port = row.ports.first {
+                Button {
+                    guard WorkspaceServices.shared.outputAllowed() else { return }
+                    clipboard.clearContents()
+                    if !clipboard.setString(String(port), forType: .string) {
+                        page.error = localized("Could not copy the port number.")
+                    }
+                } label: {
+                    Text(verbatim: ":\(port)").font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.secondary).frame(height: WorkspaceMetrics.buttonSide)
+                }
+                .fixedSize().buttonStyle(.feedback)
+                .help("Copy to Clipboard").accessibilityHint("Copy to Clipboard")
+            }
+            HStack(spacing: 5) {
+                Image(systemName: statusIcon).font(.system(size: row.state.rank == 0 ? 9 : 12))
+                    .foregroundStyle(statusColor).frame(width: 14)
+                Text(row.state.title).font(.callout).minimumScaleFactor(0.8)
+                    .foregroundStyle(row.state.rank == 1 ? Color.orange : .secondary)
+            }
+            .frame(minWidth: 74, alignment: .leading).layoutPriority(1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(FeedbackButtonStyle(cornerRadius: 5))
-        .background(Color.accentColor.opacity(selected ? 0.24 : 0), in: RoundedRectangle(cornerRadius: 5))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("LittleTaskRow")
+        .lineLimit(1).truncationMode(.middle).monospacedDigit()
+        .padding(.horizontal, 12).frame(height: 50)
+        .background {
+            Button {
+                page.selected = nil
+                page.littleSelection = row.id
+                page.error = nil
+            } label: {
+                Color.clear
+            }
+            .buttonStyle(FeedbackButtonStyle(cornerRadius: 7))
+            .accessibilityLabel(Text(verbatim: name))
+            .accessibilityValue([row.state.title, row.start.formatted(date: .omitted, time: .shortened), directory]
+                .compactMap { $0 }.joined(separator: ", "))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("LittleTaskRow")
+        }
+        .background(Color.accentColor.opacity(selected ? 0.24 : 0), in: RoundedRectangle(cornerRadius: 7))
     }
 
+    private var statusIcon: String {
+        switch row.state {
+        case .running, .jobs: return "circle.fill"
+        case .failed: return "exclamationmark.circle.fill"
+        case .succeeded: return "checkmark.circle"
+        default: return "circle"
+        }
+    }
+
+    private var statusColor: Color {
+        switch row.state {
+        case .running, .jobs: return .green
+        case .failed: return .orange
+        default: return .secondary
+        }
+    }
 }
 
 private struct LittleDuration: View {
@@ -71,6 +112,7 @@ struct LittleTaskDetail: View {
     let row: LittleTask
     @ObservedObject var page: WorkspaceServicePage
     let hidden: Bool
+    let split: Bool
     @ObservedObject private var tasks = LittleTasks.shared
     @State private var selection = ""
     @State private var confirmation: Confirmation?
@@ -89,10 +131,12 @@ struct LittleTaskDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
+                if !split { WorkspaceTaskBackButton(page: page, split: false) }
                 Text(row.state.title).font(.headline)
                 Text(row.start.formatted(date: .abbreviated, time: .standard)).foregroundStyle(.secondary)
                 Spacer()
                 LittleDuration(row: row)
+                if split { WorkspaceTaskBackButton(page: page, split: true) }
             }
             .lineLimit(1)
             if !hidden {

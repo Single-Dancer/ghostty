@@ -3,11 +3,12 @@ import SwiftUI
 @MainActor
 final class WorkspaceServicePage: ObservableObject {
     enum Source: CaseIterable {
-        case all, services, temporary, ended
+        case all, processes, services, temporary, ended
 
         var title: String {
             switch self {
             case .all: return localized("All")
+            case .processes: return localized("Processes")
             case .services: return localized("Services")
             case .temporary: return localized("Temporary Tasks")
             case .ended: return localized("Ended")
@@ -16,12 +17,75 @@ final class WorkspaceServicePage: ObservableObject {
     }
     @Published var source = Source.all
     @Published var littleSelection: UUID?
-    @Published var selected: WorkspaceServiceRow.ID?
+    @Published var selected: WorkspaceServiceRow.ID? {
+        didSet {
+            guard selected != oldValue else { return }
+            // Invalidate the old selection synchronously. A deferred SwiftUI
+            // callback could cancel an action already started on the new row.
+            cancelAccess()
+            error = nil
+            if selected != nil { littleSelection = nil }
+        }
+    }
     @Published var search = ""
     @Published var filter = WorkspaceServiceFilter.all
     @Published var expanded = Set<UUID>()
+    @Published var collapsedProcesses = Set<WorkspaceProcessID>()
     @Published var error: String?
+    @Published var confirmation: WorkspaceJobInterrupt?
     private var access: Task<Void, Never>?
+
+    func includes(_ row: WorkspaceServiceRow, hidden: Bool) -> Bool {
+        if row.processOrigin != nil {
+            return !hidden && source == .processes && row.matches(.all, search: search)
+        }
+        if hidden && row.source != nil { return false }
+        switch source {
+        case .temporary, .processes: return false
+        case .services: return row.isService && row.matches(filter, search: search)
+        case .ended: return [.failed, .stopped, .startFailed].contains(row.state) && row.matches(.all, search: search)
+        case .all: return row.matches(.all, search: search)
+        }
+    }
+
+    func requestInterrupt(_ row: WorkspaceServiceRow) {
+        cancelAccess()
+        let services = WorkspaceServices.shared
+        guard services.outputAllowed(), let request = row.interruptRequest(generation: services.privacyGeneration),
+              services.rows.contains(where: { $0.id == row.id && $0.hasSameOrigin(as: row) }) else {
+            error = WorkspaceServiceError.identity.localizedDescription
+            return
+        }
+        confirmation = request
+    }
+
+    func hasValidConfirmation(in rows: [WorkspaceServiceRow]) -> Bool {
+        guard let confirmation else { return true }
+        guard let row = rows.first(where: { $0.id == .job(confirmation.id) }),
+              let current = row.interruptRequest(generation: WorkspaceServices.shared.privacyGeneration) else { return false }
+        return confirmation.matches(current)
+    }
+
+    func confirmInterrupt(_ request: WorkspaceJobInterrupt) {
+        guard confirmation == request else { return }
+        cancelAccess()
+        error = nil
+        access = Task {
+            let services = WorkspaceServices.shared
+            do {
+                try await services.interrupt(request)
+                try await Task.sleep(for: .seconds(1))
+                let active = try await services.sampleJobs()
+                if services.outputAllowed(since: request.generation),
+                   active.contains(where: { $0.id == .job(request.id) }) {
+                    error = localized("The task is still running. Check the original terminal.")
+                }
+                services.refresh()
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
 
     func resetFilter() {
         source = .all
@@ -30,6 +94,7 @@ final class WorkspaceServicePage: ObservableObject {
     }
 
     func cancelAccess() {
+        if confirmation != nil { confirmation = nil }
         access?.cancel()
         access = nil
     }
@@ -46,37 +111,52 @@ final class WorkspaceServicePage: ObservableObject {
     }
 
     func use(
-        _ row: WorkspaceServiceRow, endpoint: WorkspaceServiceEndpoint, action: Action,
+        _ row: WorkspaceServiceRow, endpoint: WorkspaceServiceEndpoint? = nil, action: Action,
         from model: TerminalSidebarModel
     ) {
         cancelAccess()
         error = nil
         access = Task {
             do {
-                let current = try await WorkspaceServices.shared.verify(row, endpoint: endpoint)
+                let current: WorkspaceServiceRow
+                if let origin = row.processOrigin {
+                    let services = WorkspaceServices.shared
+                    let consent = services.privacyGeneration
+                    let live = try await services.sampleProcesses()
+                    try Task.checkCancellation()
+                    guard services.outputAllowed(since: consent),
+                          let match = live.first(where: { $0.id == row.id && $0.processOrigin == origin }),
+                          endpoint.map({ match.endpoints.contains($0) }) ?? true else { throw WorkspaceServiceError.identity }
+                    current = match
+                } else if let endpoint {
+                    current = try await WorkspaceServices.shared.verify(row, endpoint: endpoint)
+                } else {
+                    current = try await WorkspaceServices.shared.verifyJob(row)
+                }
                 guard model.mode == .workspace, model.current.window?.isKeyWindow == true,
                       model.current.window?.attachedSheet == nil else { throw WorkspaceServiceError.identity }
                 switch action {
                 case .open:
-                    guard let url = current.webURL(endpoint), case .allow(let safeURL) = UntrustedURL(url.absoluteString).decision, NSWorkspace.shared.open(safeURL) else {
+                    guard let endpoint, let url = current.webURL(endpoint), case .allow(let safeURL) = UntrustedURL(url.absoluteString).decision, NSWorkspace.shared.open(safeURL) else {
                         throw WorkspaceServiceError.identity
                     }
                 case .copy:
+                    guard let endpoint else { throw WorkspaceServiceError.identity }
                     let address = current.webURL(endpoint)?.absoluteString ?? endpoint.address
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(address, forType: .string)
                 case .visit:
+                    if let origin = current.processOrigin {
+                        try WorkspaceProcessMonitor.visit(origin, from: model)
+                        return
+                    }
                     guard let source = current.source,
                           let owner = TerminalController.all.first(where: { $0.window.map(ObjectIdentifier.init) == source.window }),
                           let surface = owner.surfaceTree.first(where: { $0.id == source.surface }),
                           owner.sidebar.mode == .workspace, !WorkspacePendingCenter.protectsOutput(surface) else {
                         throw WorkspaceServiceError.identity
                     }
-                    if owner.sidebar !== model, let issue = WorkspacePendingNavigation.obstruction(in: owner) {
-                        self.error = issue
-                        return
-                    }
-                    owner.sidebar.selectSession(surface)
+                    model.visitServiceTerminal(surface, in: owner)
                 }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -88,6 +168,17 @@ final class WorkspaceServicePage: ObservableObject {
 }
 
 extension TerminalSidebarModel {
+    func visitServiceTerminal(_ surface: Ghostty.SurfaceView, in owner: TerminalController) {
+        if owner.sidebar !== self, let issue = WorkspacePendingNavigation.obstruction(in: owner, leavingServices: true) {
+            servicePage.error = issue
+            return
+        }
+        // The selected tab can own a canvas spanning the entire target window.
+        // Enter its terminal instead of merely locating the card in that canvas.
+        let sidebar = owner.sidebar.activeCanvas?.model ?? owner.sidebar
+        sidebar.selectSession(surface, enteringFromCanvas: sidebar.canvas != nil)
+    }
+
     func openServices(_ row: WorkspaceServiceRow? = nil) {
         guard mode == .workspace, let window = current.window, window.attachedSheet == nil else { return }
         closeCanvas(restoreFocus: false)
@@ -100,7 +191,7 @@ extension TerminalSidebarModel {
         }
         if let row {
             if !row.matches(servicePage.filter, search: servicePage.search) { servicePage.resetFilter() }
-            servicePage.source = .services
+            servicePage.source = row.isService ? .services : .all
             servicePage.littleSelection = nil
             servicePage.selected = row.id
         }
@@ -110,6 +201,7 @@ extension TerminalSidebarModel {
     func closeServices(restoreFocus: Bool = true) {
         guard showsServices else { return }
         servicePage.cancelAccess()
+        if !servicePage.collapsedProcesses.isEmpty { servicePage.collapsedProcesses.removeAll() }
         showsServices = false
         defer { serviceReturnTarget = nil }
         guard restoreFocus, let owner = current.window?.terminalController else { return }

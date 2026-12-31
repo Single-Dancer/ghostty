@@ -1308,6 +1308,7 @@
 "Clear Display" = "清除顯示";
 "Clear Filters" = "清除篩選";
 "Copy Address" = "複製位址";
+"Could not copy the port number." = "無法複製連接埠號碼。";
 "Could not read TCP listeners. Check permissions and refresh." = "無法讀取 TCP 監聽資訊，請檢查權限後重新整理。";
 "Dependencies…" = "啟動依賴…";
 "Details" = "詳細資訊";
@@ -1382,6 +1383,9 @@
 "Toggle Little Terminal" = "切換 Little Terminal";
 "Move to Workspace" = "移入工作區";
 "Local Tasks" = "本機任務";
+"Select a task to view details" = "選擇任務以查看詳細資訊";
+"Clear Search" = "清除搜尋";
+"Search tasks, projects or ports" = "搜尋任務、專案或連接埠";
 "Search tasks" = "搜尋任務";
 "Temporary Tasks" = "臨時任務";
 "Restore Terminal" = "回復終端機";
@@ -1409,3 +1413,9 @@
 "Hide Output" = "隱藏輸出";
 "Canvas Options" = "畫布選項";
 "Enter Session" = "進入工作階段";
+"Stop…" = "停止…";
+"Interrupt this task?" = "中斷此任務？";
+"The task is still running. Check the original terminal." = "任務仍在執行，請前往原終端機查看。";
+"Processes" = "程序";
+"Detached Processes" = "已脫離終端機";
+"Search processes, PIDs or ports" = "搜尋程序、PID 或連接埠";

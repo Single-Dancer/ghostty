@@ -147,7 +147,7 @@ struct LittleTaskHistoryTests {
         let task = LittleTask(id: UUID(), session: UUID(), commandID: 1, start: Date(), state: .running,
                               command: "serve", directory: "/tmp/fixture", ports: [7452])
         first.source = .temporary
-        for needle in ["serve", "fixture", "7452"] {
+        for needle in ["serve", "fixture", "7452", ":7452"] {
             first.search = needle
             #expect(first.includes(task, hidden: false))
             #expect(!first.includes(task, hidden: true))

@@ -6,6 +6,7 @@ import Combine
 final class WorkspaceServices: ObservableObject {
     static let shared = WorkspaceServices()
     @Published private(set) var rows = [WorkspaceServiceRow]()
+    @Published private(set) var processRows = [WorkspaceServiceRow]()
     @Published private(set) var loading = true
     @Published private(set) var error: String?
     @Published private(set) var protected = false
@@ -17,10 +18,12 @@ final class WorkspaceServices: ObservableObject {
     private var snapshot: WorkspaceServiceSnapshot?
     private var generation = 0
     // Compact terminals observe privacy without loading workspace preferences.
+    private lazy var catalog = WorkspaceCatalog.shared
     private lazy var commands = WorkspaceCommandsStore.shared
     private lazy var littleTasks = LittleTasks.shared
 
-    init(commands: WorkspaceCommandsStore? = nil, littleTasks: LittleTasks? = nil) {
+    init(commands: WorkspaceCommandsStore? = nil, littleTasks: LittleTasks? = nil, catalog: WorkspaceCatalog? = nil) {
+        if let catalog { self.catalog = catalog }
         if let commands { self.commands = commands }
         if let littleTasks { self.littleTasks = littleTasks }
     }
@@ -31,7 +34,7 @@ final class WorkspaceServices: ObservableObject {
         guard model.mode == .workspace, model.isAvailable, !owners.contains(model) else { return }
         owners.add(model)
         if subscriptions.isEmpty {
-            commands.objectWillChange.merge(with: WorkspaceCatalog.shared.serviceChanges)
+            commands.objectWillChange.merge(with: catalog.serviceChanges)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.refresh() }.store(in: &subscriptions)
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
@@ -69,8 +72,8 @@ final class WorkspaceServices: ObservableObject {
                 }.store(in: &subscriptions)
         }
         updateProtection()
-        // Attaching another tab changes which sessions can own a listener,
-        // but the shared scan already covers the whole machine.
+        // The next shared scan will include the new terminal. Don't cancel
+        // an in-flight scan every time a tab is attached.
         if refreshTask == nil {
             refresh()
         } else {
@@ -80,6 +83,8 @@ final class WorkspaceServices: ObservableObject {
 
     func detach(_ model: TerminalSidebarModel) {
         owners.remove(model)
+        model.servicePage.cancelAccess()
+        snapshot?.jobSources.removeAll { $0.window == model.current.window.map(ObjectIdentifier.init) }
         updateProtection()
         if owners.allObjects.isEmpty {
             generation += 1
@@ -87,6 +92,7 @@ final class WorkspaceServices: ObservableObject {
             refreshTask = nil
             subscriptions.removeAll()
             rows = []
+            processRows = []
             snapshot = nil
             loading = true
             error = nil
@@ -97,14 +103,11 @@ final class WorkspaceServices: ObservableObject {
 
     func updateProtection() {
         updateCover(UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey))
-        let secure = owners.allObjects.contains { owner in
-            owner.current.window?.terminalController?.surfaceTree.contains(where: { surface in
-                !surface.processExited && (surface.passwordInput ||
-                    (surface.surface != nil && WorkspacePendingCenter.protectsOutput(surface)))
-            }) == true
+        let secure = !owners.allObjects.isEmpty && BaseTerminalController.processPrivacySurfaces.contains { surface in
+            surface.passwordInput || (surface.surface != nil && WorkspacePendingCenter.protectsOutput(surface))
         }
         if secure != protected {
-            if secure { privacyGeneration &+= 1 }
+            if secure { revokeJobs() }
             protected = secure
             if secure {
                 // A switcher holds frozen titles and search results, even after
@@ -120,7 +123,21 @@ final class WorkspaceServices: ObservableObject {
     private func updateCover(_ covered: Bool) {
         guard covered != outputCovered else { return }
         outputCovered = covered
-        if covered { privacyGeneration &+= 1 }
+        if covered { revokeJobs() }
+        if !owners.allObjects.isEmpty { rebuild() }
+    }
+
+    private func revokeJobs() {
+        privacyGeneration &+= 1
+        snapshot?.jobSources = []
+        snapshot?.origins = [:]
+        processRows = []
+        for owner in owners.allObjects {
+            owner.servicePage.cancelAccess()
+            owner.servicePage.search = ""
+            if case .process = owner.servicePage.selected { owner.servicePage.selected = nil }
+            if case .job = owner.servicePage.selected { owner.servicePage.selected = nil }
+        }
     }
 
     /// Consent for a selected log expires even if the cover is lifted before
@@ -158,10 +175,16 @@ final class WorkspaceServices: ObservableObject {
                     return
                 }
                 do {
-                    let result = try await commands.serviceSnapshot()
+                    let visible = owners.allObjects.contains { $0.current.window?.occlusionState.contains(.visible) == true }
+                    let showProcesses = visible && owners.allObjects.contains { $0.showsServices && $0.servicePage.source == .processes }
+                    let result = try await readSnapshot(includeJobs: visible, includeProcesses: showProcesses)
                     guard generation == request else { return }
                     snapshot = result
-                    error = result.partial ? localized("Some listeners could not be verified.") : nil
+                    if result.listenersUnavailable {
+                        error = WorkspaceServiceError.observation.localizedDescription
+                    } else {
+                        error = result.partial ? localized("Some listeners could not be verified.") : nil
+                    }
                 } catch {
                     guard generation == request else { return }
                     snapshot = nil
@@ -182,49 +205,66 @@ final class WorkspaceServices: ObservableObject {
             window.execution.updateListeners(snapshot)
         }
         rows = collect(snapshot)
+        if !processRows.isEmpty || snapshot?.origins.isEmpty == false { processRows = collectProcesses(snapshot) }
+    }
+
+    private func readSnapshot(includeJobs: Bool = true, includeProcesses: Bool = false) async throws -> WorkspaceServiceSnapshot {
+        let consent = privacyGeneration
+        let origins = includeProcesses && !hidden
+            ? try await WorkspaceProcessIndex.shared.sample(WorkspaceProcessMonitor.currentRoots(), recoverOrphans: true) : [:]
+        var sample = try await commands.serviceSnapshot(sources: includeJobs ? sources() : [], origins: origins)
+        let candidates = Set(sample.processes.values.compactMap { process -> WorkspaceProcessID? in
+            guard !process.endpoints.isEmpty, !process.ancestors.contains(getpid()) else { return nil }
+            return process.id
+        })
+        sample.tracked = try await WorkspaceProcessIndex.shared.trackedListeners(
+            candidates, roots: candidates.isEmpty ? [] : WorkspaceProcessMonitor.currentRoots()
+        )
+        try Task.checkCancellation()
+        if consent != privacyGeneration || hidden {
+            sample.jobSources = []
+            sample.origins = [:]
+        }
+        return sample
+    }
+
+    func sampleProcesses() async throws -> [WorkspaceServiceRow] {
+        let sample = try await readSnapshot(includeJobs: false, includeProcesses: true)
+        updateProtection()
+        return collectProcesses(sample)
+    }
+
+    private func collectProcesses(_ sample: WorkspaceServiceSnapshot?) -> [WorkspaceServiceRow] {
+        guard !hidden, let sample, !sample.origins.isEmpty else { return [] }
+        return sample.processRows(origins: WorkspaceProcessMonitor.origins(), projects: catalog.projects)
+    }
+
+    func sampleJobs() async throws -> [WorkspaceServiceRow] {
+        let sample = try await readSnapshot()
+        return collect(sample).filter { $0.source != nil }
     }
 
     private func collect(_ sample: WorkspaceServiceSnapshot?) -> [WorkspaceServiceRow] {
-        WorkspaceServiceRow.collect(projects: WorkspaceCatalog.shared.projects, commands: commands, snapshot: sample,
-                                    sources: sources(), unavailable: sample == nil && !loading)
+        let sampled = sample?.jobSources ?? []
+        let current = sampled.isEmpty ? [] : sources().filter { source in
+            sampled.contains { source.sameOrigin(as: $0) }
+        }
+        return WorkspaceServiceRow.collect(
+            projects: catalog.projects, commands: commands, snapshot: sample,
+            sources: current, unavailable: sample == nil && !loading
+        )
     }
 
     private func sources() -> [WorkspaceServiceSource] {
-        owners.allObjects.flatMap { model -> [WorkspaceServiceSource] in
+        guard !hidden else { return [] }
+        return owners.allObjects.flatMap { model -> [WorkspaceServiceSource] in
             guard model.mode == .workspace, let window = model.current.window,
                   let controller = window.terminalController else { return [] }
-            return controller.surfaceTree.compactMap { surface in
-                guard !surface.processExited, !WorkspacePendingCenter.protectsOutput(surface), let terminal = surface.surfaceModel,
-                      let group = terminal.foregroundPID.flatMap({ pid_t(exactly: $0) }), group > 1,
-                      let path = terminal.ttyName, path.hasPrefix("/dev/") else { return nil }
-                var device = stat()
-                guard stat(path, &device) == 0, device.st_mode & S_IFMT == S_IFCHR else { return nil }
-                let agent = surface.workspaceAgent
-                let checkout = surface.workspaceCheckout
-                let launch: (id: UUID, directory: URL)?
-                if let agent {
-                    guard agent.confirmsServiceGroup(group), let id = agent.launchProjectID,
-                          let directory = agent.projectDirectory else { return nil }
-                    launch = (id, directory)
-                } else {
-                    launch = checkout.map { ($0.projectID, $0.projectDirectory) }
-                }
-                let projectID = WorkspaceServiceSource.projectID(
-                    assigned: surface.workspaceSession.projectID, launch: launch, projects: WorkspaceCatalog.shared.projects
-                )
-                guard launch == nil || projectID != nil else { return nil }
-                if let checkout, checkout.projectID != projectID || checkout.projectDirectory.path != launch?.directory.path {
-                    return nil
-                }
-                return WorkspaceServiceSource(
-                    window: ObjectIdentifier(window), surface: surface.id, projectID: projectID,
-                    foreground: group, tty: UInt32(bitPattern: device.st_rdev), agentID: agent?.instanceID,
-                    taskID: agent?.taskID, title: agent.map { $0.tool.rawValue + " · " + $0.taskTitle } ?? "Shell",
-                    checkout: checkout?.worktree.directory.path,
-                    shell: agent == nil ? WorkspaceProcessID.read(getsid(group)) : nil
-                )
+            guard !controller.isReceivingLittleTerminal else { return [] }
+            return controller.surfaceTree.compactMap {
+                WorkspaceServiceSource.resolve($0, in: window, projects: catalog.projects)
             }
-        }
+        }.sorted { $0.tty < $1.tty }
     }
 
     func conflicts(for row: WorkspaceServiceRow) -> [WorkspaceServiceRow] {
@@ -240,10 +280,10 @@ final class WorkspaceServices: ObservableObject {
     /// the user. Never turn a stale row into a request for its new occupant.
     func verify(_ row: WorkspaceServiceRow, endpoint: WorkspaceServiceEndpoint) async throws -> WorkspaceServiceRow {
         let consent = privacyGeneration
-        let sample = try await commands.serviceSnapshot()
+        let sample = try await readSnapshot(includeJobs: row.source != nil)
         try Task.checkCancellation()
         guard outputAllowed(since: consent), let current = collect(sample).first(where: { $0.id == row.id }),
-              current.source == row.source, current.endpoints.contains(endpoint),
+              current.hasSameOrigin(as: row), current.endpoints.contains(endpoint),
               current.webURL(endpoint) == row.webURL(endpoint),
               Set(current.processes.filter { $0.endpoints.contains(endpoint) }.map(\.id)) ==
                 Set(row.processes.filter { $0.endpoints.contains(endpoint) }.map(\.id)) else {

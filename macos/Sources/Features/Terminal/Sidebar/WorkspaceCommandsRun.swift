@@ -48,6 +48,7 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
     let instanceID = UUID()
     let serviceTarget: WorkspaceServiceTarget?
     private(set) var leader: WorkspaceProcessID?
+    private(set) var trackingIdentity: WorkspaceProcessID?
     private(set) var outputBytes: UInt64 = 0
     @Published var serviceLogOffset: UInt64 = 0
     @Published private(set) var stopFailure: String?
@@ -126,6 +127,8 @@ final class WorkspaceCommandRun: ObservableObject, Identifiable {
             stoppingGroup = managedGroup
             try gate.fileHandleForWriting.write(contentsOf: Data([10]))
         }
+        trackingIdentity = leader ?? WorkspaceProcessID.read(process.processIdentifier)
+        WorkspaceProcessMonitor.start(run: self)
         Task { await readOutput(reader, groupAtExit: groupAtExit) }
     }
 

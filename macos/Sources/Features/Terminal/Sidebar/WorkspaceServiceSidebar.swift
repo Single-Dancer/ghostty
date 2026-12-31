@@ -57,7 +57,7 @@ struct WorkspaceServiceSidebar: View {
     @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
 
     var body: some View {
-        let rows = services.rows.filter { $0.project?.id == project.id }
+        let rows = services.rows.filter { $0.project?.id == project.id && $0.isService && ($0.source == nil || !(hidden || services.protected)) }
         if !rows.isEmpty {
             WorkspaceServiceGroup(
                 model: model, projectID: project.id, page: page, rows: rows, protected: hidden || services.protected
@@ -174,6 +174,10 @@ private struct ServiceRowFeedback: ViewModifier {
 
 extension WorkspaceServiceRow {
     func displayName(hidden: Bool) -> String {
+        if source != nil {
+            guard !hidden, let pid = processes.first?.id.pid else { return localized("Terminal") }
+            return name + " · " + String(pid)
+        }
         if let checkout, !hidden { return name + " · " + (checkout as NSString).lastPathComponent }
         return name
     }
@@ -221,10 +225,13 @@ struct WorkspaceServiceActions: View {
                 Button("Edit…") { model.toolRequest = .init(page: .serviceEditor(project, command)) }
             }
         }
-        if let endpoint = row.primary, !protected {
-            if row.source != nil {
-                Button("Go to Original Terminal") { model.servicePage.use(row, endpoint: endpoint, action: .visit, from: model) }
+        if row.source != nil && !protected {
+            Button("Go to Original Terminal") { model.servicePage.use(row, action: .visit, from: model) }
+            if row.interruptRequest(generation: WorkspaceServices.shared.privacyGeneration) != nil {
+                Button("Stop…") { model.servicePage.requestInterrupt(row) }
             }
+        }
+        if let endpoint = row.primary, !protected {
             if row.webURL(endpoint) != nil {
                 Button("Open Local Address") { model.servicePage.use(row, endpoint: endpoint, action: .open, from: model) }
             }

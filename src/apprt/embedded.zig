@@ -2170,6 +2170,11 @@ pub const CAPI = struct {
         };
     }
 
+    /// The same identifier that children inherit through GHOSTTY_SURFACE_ID.
+    export fn ghostty_surface_id(surface: *Surface) u64 {
+        return surface.core_surface.id;
+    }
+
     /// Returns the PID of the foreground process for the surface PTY.
     export fn ghostty_surface_foreground_pid(surface: *Surface) u64 {
         return surface.core_surface.getProcessInfo(.foreground_pid) orelse 0;

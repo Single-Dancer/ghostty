@@ -34,7 +34,7 @@ enum WorkspaceServiceFilter: CaseIterable {
     }
 }
 
-struct WorkspaceServiceSource: Equatable {
+struct WorkspaceServiceSource: Equatable, Sendable {
     let window: ObjectIdentifier
     let surface: UUID
     let projectID: UUID?
@@ -45,6 +45,8 @@ struct WorkspaceServiceSource: Equatable {
     let title: String
     let checkout: String?
     var shell: WorkspaceProcessID?
+    var agentProcess: WorkspaceProcessID?
+    var session: pid_t?
 
     static func projectID(
         assigned: UUID?, launch: (id: UUID, directory: URL)?, projects: [WorkspaceProject]
@@ -55,13 +57,17 @@ struct WorkspaceServiceSource: Equatable {
     }
 
     func matches(_ process: WorkspaceServiceProcess) -> Bool {
-        guard process.ancestors.contains(getpid()), process.tty == tty, process.foreground == foreground else { return false }
-        // The foreground job may be a sibling of a background Shell listener.
-        // Agent attribution still requires its own confirmed foreground group.
-        if agentID == nil, let shell {
-            return process.id == shell || (process.ancestors.contains(shell.pid) && process.id.start >= shell.start)
+        guard process.ancestors.contains(getpid()) else { return false }
+        if let agentProcess {
+            return process.ancestors.contains(agentProcess.pid) &&
+                process.id.start >= agentProcess.start
         }
-        return process.group == foreground || process.ancestors.contains(foreground)
+        guard process.tty == tty, session != nil || process.foreground == foreground else { return false }
+        if let shell {
+            return (session == nil || process.session == session) &&
+                (process.id == shell || (process.ancestors.contains(shell.pid) && process.id.start >= shell.start))
+        }
+        return agentID != nil && process.ancestors.contains(foreground)
     }
 }
 
@@ -70,6 +76,8 @@ struct WorkspaceServiceRow: Identifiable {
         case definition(UUID, UUID)
         case instance(UUID)
         case observed(WorkspaceProcessID)
+        case job(WorkspaceJobID)
+        case process(WorkspaceProcessID)
     }
 
     let id: ID
@@ -83,6 +91,7 @@ struct WorkspaceServiceRow: Identifiable {
     let processes: [WorkspaceServiceProcess]
     let started: Date?
     let reason: String?
+    var processOrigin: WorkspaceProcessOrigin?
 
     var endpoints: [WorkspaceServiceEndpoint] {
         Set(processes.flatMap(\.endpoints)).sorted { ($0.port, $0.host) < ($1.port, $1.host) }
@@ -96,7 +105,17 @@ struct WorkspaceServiceRow: Identifiable {
     }
 
     var port: Int? { primary?.port ?? command?.expectedPort }
-    var directory: String? { target?.root.directory.path ?? processes.first?.directory ?? project?.directory.path }
+    var directory: String? {
+        if source != nil || processOrigin != nil { return processes.first?.directory }
+        return target?.root.directory.path ?? processes.first?.directory ?? project?.directory.path
+    }
+
+    var jobCommand: String? { source == nil ? nil : (processes.first?.commandLine ?? name) }
+    var isService: Bool { source == nil || !endpoints.isEmpty }
+    var groupTitle: String {
+        project?.name ?? processOrigin?.kind.title ?? (source == nil ? localized("External") : localized("Ungrouped"))
+    }
+    var groupIcon: String { project != nil ? "folder" : (source == nil && processOrigin == nil ? "desktopcomputer" : "terminal") }
     var checkout: String? { target?.tree?.directory.path ?? source?.checkout }
 
     var memory: String {
@@ -122,6 +141,11 @@ struct WorkspaceServiceRow: Identifiable {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard term.isEmpty || name.localizedCaseInsensitiveContains(term) ||
                 project?.name.localizedCaseInsensitiveContains(term) == true ||
+                processOrigin?.title.localizedCaseInsensitiveContains(term) == true ||
+                ((source != nil || processOrigin != nil) && processes.contains {
+                    String($0.id.pid).contains(term) ||
+                    $0.name.localizedCaseInsensitiveContains(term) || $0.commandLine?.localizedCaseInsensitiveContains(term) == true
+                }) ||
                 (endpoints.map(\.port) + [command?.expectedPort].compactMap { $0 }).contains(where: {
                     ":\($0)".contains(term)
                 }) else { return false }
@@ -155,16 +179,23 @@ extension WorkspaceServiceRow {
             }
         }
         let observed = snapshot?.processes.values.sorted { ($0.name, $0.id.pid) < ($1.name, $1.id.pid) } ?? []
-        for process in observed where !process.endpoints.isEmpty && !used.contains(process.id) {
-            let candidates = sources.filter { $0.matches(process) }
-            let source = candidates.count == 1 ? candidates.first : nil
-            // Unmatched descendants include compact terminals. Their sockets
-            // still block a launch, but their sessions never become external rows.
-            if process.ancestors.contains(getpid()) && source == nil { continue }
-            let project = projects.first { $0.id == source?.projectID }
-            rows.append(.init(id: .observed(process.id), project: project, name: process.name, state: .listening,
-                              command: nil, run: nil, target: nil, source: source, processes: [process],
+        var attributed = [Int: [WorkspaceServiceProcess]]()
+        for process in observed where !used.contains(process.id) {
+            if process.ancestors.contains(getpid()) {
+                let matches = sources.indices.filter { sources[$0].matches(process) }
+                if matches.count == 1 { attributed[matches[0], default: []].append(process) }
+                continue
+            }
+            guard !process.endpoints.isEmpty, snapshot?.tracked.contains(process.id) != true else { continue }
+            rows.append(.init(id: .observed(process.id), project: nil, name: process.name, state: .listening,
+                              command: nil, run: nil, target: nil, source: nil, processes: [process],
                               started: process.id.start, reason: nil))
+        }
+        for index in sources.indices {
+            let source = sources[index]
+            let project = projects.first { $0.id == source.projectID }
+            guard source.projectID == nil || project != nil else { continue }
+            rows += source.jobs(attributed[index] ?? [], project: project)
         }
         return rows
     }

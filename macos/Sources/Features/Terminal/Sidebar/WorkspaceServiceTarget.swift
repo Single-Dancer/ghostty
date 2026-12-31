@@ -166,9 +166,11 @@ extension WorkspaceCommandsStore {
         return snapshot
     }
 
-    func serviceSnapshot() async throws -> WorkspaceServiceSnapshot {
+    func serviceSnapshot(
+        sources: [WorkspaceServiceSource] = [], origins: [WorkspaceProcessID: WorkspaceProcessIndex.Root] = [:]
+    ) async throws -> WorkspaceServiceSnapshot {
         let leaders = runs.compactMap { $0.state.active && $0.command.kind == .start ? $0.leader : nil }
-        return try await WorkspaceServiceProbe.shared.read(leaders: Set(leaders))
+        return try await WorkspaceServiceProbe.shared.read(leaders: Set(leaders), sources: sources, origins: origins)
     }
 
     struct ServiceFailure {

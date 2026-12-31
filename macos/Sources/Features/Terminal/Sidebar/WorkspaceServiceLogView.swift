@@ -84,16 +84,24 @@ struct WorkspaceServiceLogView: View {
         HStack(spacing: 9) {
             Button { frozen = frozen == nil ? visible : nil } label: {
                 Image(systemName: frozen == nil ? "pause.fill" : "play.fill")
-                    .frame(width: 14)
-            }.help(frozen == nil ? localized("Pause") : localized("Resume Following"))
+                    .workspaceIconFrame()
+            }
+            .buttonStyle(.feedback)
+            .help(frozen == nil ? localized("Pause") : localized("Resume Following"))
             .accessibilityLabel(frozen == nil ? localized("Pause") : localized("Resume Following"))
-            Toggle(isOn: $errors) { Image(systemName: "exclamationmark.triangle") }
-                .toggleStyle(.button).help("Errors Only").accessibilityLabel("Errors Only")
+            Toggle(isOn: $errors) {
+                Image(systemName: errors ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
+                    .foregroundStyle(errors ? Color.accentColor : Color.primary)
+                    .workspaceIconFrame()
+            }
+            .toggleStyle(.button).buttonStyle(.feedback)
+            .help("Errors Only").accessibilityLabel("Errors Only")
             Button {
                 run.serviceLogOffset = run.outputBytes
                 frozen = nil
                 selected = ""
-            } label: { Image(systemName: "clear") }
+            } label: { Image(systemName: "clear").workspaceIconFrame() }
+                .buttonStyle(.feedback)
                 .accessibilityLabel("Clear Display").help("Clear Display")
             Button { handoff() } label: {
                 Label("Send to Agent", systemImage: "sparkles")

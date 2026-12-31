@@ -5,6 +5,7 @@ struct WorkspaceServiceDetail: View {
     let row: WorkspaceServiceRow
     let protected: Bool
     let width: CGFloat
+    let split: Bool
     @State private var showDetails = false
     @ObservedObject private var services = WorkspaceServices.shared
 
@@ -39,45 +40,93 @@ struct WorkspaceServiceDetail: View {
     }
 
     private var header: some View {
-        VStack(spacing: 8) {
-            HStack {
-                WorkspaceServiceBadge(state: row.state)
-                Text(verbatim: row.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                if !protected, width >= 500, let endpoint = row.primary, let url = row.webURL(endpoint) {
-                    Button(url.absoluteString) { model.servicePage.use(row, endpoint: endpoint, action: .open, from: model) }
-                        .buttonStyle(.link).lineLimit(1)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if !split { WorkspaceTaskBackButton(page: model.servicePage, split: false) }
+                Text(verbatim: row.name).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
+                if width >= 420 { status }
                 Spacer(minLength: 0)
-                if row.run?.state.active == true {
-                    if !protected && width >= 360 {
-                        Button("Restart…") { model.toolRequest = .init(page: .serviceStart(row)) }.disabled(row.state == .stopping)
-                    }
-                    Button("Stop") { model.servicePage.stop(row) }.disabled(row.state == .stopping)
-                } else if row.command != nil && !protected {
-                    Button(row.state.abnormal ? localized("Retry…") : localized("Start…")) {
-                        model.toolRequest = .init(page: .serviceStart(row))
-                    }
-                }
+                actions.controlSize(width < 420 ? .small : .regular)
+                if split { WorkspaceTaskBackButton(page: model.servicePage, split: true) }
             }
-            if !protected && (row.run != nil || row.state.abnormal) {
-                HStack {
+            if !protected {
+                HStack(spacing: 8) {
+                    if width < 420 { status }
+                    Label(row.groupTitle, systemImage: row.groupIcon)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let endpoint = row.primary, let url = row.webURL(endpoint) {
+                        Text("·")
+                        Button(url.absoluteString) {
+                            model.servicePage.use(row, endpoint: endpoint, action: .open, from: model)
+                        }.buttonStyle(.link).foregroundStyle(Color.accentColor).lineLimit(1).layoutPriority(1)
+                    }
+                }.font(.callout).foregroundStyle(.secondary)
+                if row.started != nil || !row.processes.isEmpty {
+                    HStack(spacing: 0) {
+                        metric("CPU", row.cpu)
+                        metric("Memory", row.memory)
+                        metric("Uptime", row.uptime)
+                    }.padding(.vertical, 8)
+                }
+                if row.run != nil || row.state.abnormal {
                     Picker("Service View", selection: $showDetails) {
                         Text("Logs").tag(false)
                         Text("Details").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 170)
-                    Spacer()
-                    if !showDetails, row.state == .notReady {
-                        Text("Not ready").foregroundStyle(.orange)
-                    }
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 140)
                 }
             }
-        }.padding(.horizontal, 12).padding(.vertical, 9)
+        }
+        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
+    }
+
+    private var status: some View {
+        HStack(spacing: 5) {
+            WorkspaceServiceBadge(state: row.state).accessibilityHidden(true)
+            Text(row.state.title).font(.callout)
+                .foregroundStyle(row.state.abnormal ? Color.orange : Color.secondary)
+        }.fixedSize()
+    }
+
+    private var interruptible: WorkspaceServiceRow? {
+        if case .process(let identity) = row.id {
+            // Never offer a group interrupt for a single selected child.
+            return services.rows.first {
+                $0.processes.count == 1 && $0.processes.first?.id == identity &&
+                $0.source?.surface == row.processOrigin?.root.instance &&
+                $0.interruptRequest(generation: services.privacyGeneration) != nil
+            }
+        }
+        return row.interruptRequest(generation: services.privacyGeneration) == nil ? nil : row
+    }
+
+    @ViewBuilder private var actions: some View {
+        if row.run?.state.active == true {
+            if !protected {
+                Button("Restart…") { model.toolRequest = .init(page: .serviceStart(row)) }
+                    .disabled(row.state == .stopping)
+            }
+            Button("Stop") { model.servicePage.stop(row) }.disabled(row.state == .stopping)
+        } else if !protected, let interruptible {
+            Button("Stop…") { model.servicePage.requestInterrupt(interruptible) }
+        } else if row.command != nil && !protected {
+            Button(row.state.abnormal ? localized("Retry…") : localized("Start…")) {
+                model.toolRequest = .init(page: .serviceStart(row))
+            }
+        }
+    }
+
+    private func metric(_ name: LocalizedStringKey, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(name).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.system(size: 16, weight: .medium)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var details: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: row.source?.title ?? (row.command == nil ? localized("External") : localized("Project Commands")))
+                Text(verbatim: row.processOrigin?.title ?? row.source?.title ?? (row.command == nil ? localized("External") : localized("Project Commands")))
                     .font(.headline)
                 if let directory = row.directory { Label(directory, systemImage: "folder") }
                 if let tree = row.checkout { Label(tree, systemImage: "arrow.triangle.branch") }
@@ -87,9 +136,11 @@ struct WorkspaceServiceDetail: View {
                         Text(localized("Expected port") + " · " + endpoint.address)
                     }
                 }
-                Text(verbatim: "CPU \(row.cpu)   ·   \(row.memory)   ·   \(row.uptime)").monospacedDigit()
                 ForEach(row.processes, id: \.id) { process in
                     Text(verbatim: "\(process.name) · PID \(process.id.pid)")
+                    if row.source != nil || row.processOrigin != nil, let command = process.commandLine {
+                        Text(verbatim: command).font(.system(.callout, design: .monospaced))
+                    }
                     if let cwd = process.directory, cwd != row.directory { Text(verbatim: cwd).foregroundStyle(.secondary) }
                 }
                 ForEach(row.endpoints, id: \.self) { endpoint in
@@ -101,12 +152,11 @@ struct WorkspaceServiceDetail: View {
                         Button("Copy") { model.servicePage.use(row, endpoint: endpoint, action: .copy, from: model) }
                     }
                 }
-                if row.source != nil, let endpoint = row.primary {
-                    Button("Go to Original Terminal") { model.servicePage.use(row, endpoint: endpoint, action: .visit, from: model) }
-                }
-                if row.command == nil {
+                if row.source != nil || row.processOrigin?.canVisit == true {
+                    Button("Go to Original Terminal") { model.servicePage.use(row, action: .visit, from: model) }
+                } else if row.command == nil && row.processOrigin == nil {
                     Text("Read-only. Logs are available only for managed services.").foregroundStyle(.secondary)
-                } else if row.run == nil {
+                } else if row.run == nil && row.processOrigin == nil {
                     Text("No logs for this run.").foregroundStyle(.secondary)
                 }
             }

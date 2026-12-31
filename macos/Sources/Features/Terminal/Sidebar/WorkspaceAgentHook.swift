@@ -92,6 +92,7 @@ final class WorkspaceAgentSession: ObservableObject {
     var resumableID: UUID? { history.resumableID }
     private var channel: WorkspaceAgentChannel?
     private var lastGroup: pid_t?
+    private(set) var serviceProcess: WorkspaceProcessID?
     private var wrapperFailure: Bool?
 
     func confirmsServiceGroup(_ group: pid_t) -> Bool {
@@ -221,6 +222,12 @@ final class WorkspaceAgentSession: ObservableObject {
         let foreground = surface.surfaceModel?.foregroundPID.flatMap { pid_t(exactly: $0) }
         let finished = surface.processExited || status.phase.finished
         guard let group = foreground ?? (finished ? lastGroup : nil), groups.contains(group) else { return false }
+        if lastGroup != group || serviceProcess == nil {
+            // login(1) can own the foreground group without exposing its
+            // birth time. Pin its sole verified child in that same group.
+            let leader = getsid(group) == group ? TerminalShell.leader(group: group) : WorkspaceProcessID.read(group)
+            serviceProcess = leader.flatMap { getpgid($0.pid) == group ? $0 : nil }
+        }
         lastGroup = group
 
         switch message {

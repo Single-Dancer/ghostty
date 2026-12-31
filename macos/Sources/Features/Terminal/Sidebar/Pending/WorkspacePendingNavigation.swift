@@ -126,8 +126,9 @@ final class WorkspacePendingNavigation: NSObject {
         }
     }
 
-    /// Do not dismiss any of these views to reach the terminal underneath.
-    static func obstruction(in owner: TerminalController) -> String? {
+    /// Only an explicit Local Tasks visit can leave another window's
+    /// task page, including its search field. Sheets still take priority.
+    static func obstruction(in owner: TerminalController, leavingServices: Bool = false) -> String? {
         let sidebar = owner.sidebar
         guard sidebar.mode == .workspace, let window = owner.window, window.contentView != nil else { return expired }
         if NSApp.modalWindow != nil || window.attachedSheet != nil || window.tabGroup?.selectedWindow?.attachedSheet != nil {
@@ -136,10 +137,11 @@ final class WorkspacePendingNavigation: NSObject {
         if sidebar.gitPreview != nil {
             return pendingNavigationText("Close the Git preview in the target window first.")
         }
+        let leavingPage = leavingServices && sidebar.showsServices
         if owner.commandPaletteIsShowing || window.tabGroup?.isOverviewVisible == true ||
-            sidebar.showsAgentOverview || sidebar.showsServices || sidebar.isSessionSwitcherActive || sidebar.showsDisplayOptions ||
+            sidebar.showsAgentOverview || (sidebar.showsServices && !leavingPage) || sidebar.isSessionSwitcherActive || sidebar.showsDisplayOptions ||
             sidebar.toolRequest != nil || sidebar.newSessionRequest != nil || sidebar.groupRequest != nil ||
-            sidebar.historyProject != nil || window.firstResponder is NSTextView || sidebar.activeCanvas?.editing != nil {
+            sidebar.historyProject != nil || (!leavingPage && window.firstResponder is NSTextView) || sidebar.activeCanvas?.editing != nil {
             return pendingNavigationText("Another view needs attention in the target window.")
         }
         return nil

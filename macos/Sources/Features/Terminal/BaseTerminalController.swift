@@ -38,6 +38,21 @@ class BaseTerminalController: NSWindowController,
     private static let surfaceControllers =
         NSMapTable<Ghostty.SurfaceView, BaseTerminalController>.weakToWeakObjects()
 
+    // Undo may retain a live PTY after its navigation owner has gone away.
+    private static let privacySurfaces = NSHashTable<Ghostty.SurfaceView>.weakObjects()
+
+    static var processPrivacySurfaces: [Ghostty.SurfaceView] {
+        privacySurfaces.allObjects.filter { !$0.processExited && $0.surface != nil }
+    }
+
+    static var processSurfaces: [Ghostty.SurfaceView] {
+        surfaceControllers.keyEnumerator().allObjects.compactMap { key in
+            guard let view = key as? Ghostty.SurfaceView, surfaceControllers.object(forKey: view) != nil,
+                  !view.processExited else { return nil }
+            return view
+        }
+    }
+
     /// The app instance that this terminal view will represent.
     let ghostty: Ghostty.App
 
@@ -301,13 +316,16 @@ class BaseTerminalController: NSWindowController,
     ) {
         for surface in oldTree where !newTree.contains(surface) {
             if surfaceControllers.object(forKey: surface) === controller {
+                WorkspaceProcessMonitor.removing(surface)
                 surfaceControllers.removeObject(forKey: surface)
             }
         }
 
         for surface in newTree {
+            privacySurfaces.add(surface)
             surfaceControllers.setObject(controller, forKey: surface)
         }
+        if !newTree.isEmpty { WorkspaceProcessMonitor.start() }
     }
 
     /// Create a new split.

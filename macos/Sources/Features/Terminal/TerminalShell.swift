@@ -2,10 +2,28 @@ import Darwin
 import Foundation
 
 enum TerminalShell {
+    /// tcgetpgrp can still return a pipeline's PGID after its first process
+    /// exits. A surviving member can identify the session for display only.
+    static func trackingLeader(group: pid_t) -> WorkspaceProcessID? {
+        guard group > 1 else { return nil }
+        let session = getsid(group)
+        if session > 1 { return leader(session: session) }
+        guard session == -1, errno == ESRCH, let members = WorkspaceJobProbe.members(of: group) else { return nil }
+        for member in members {
+            let session = getsid(member)
+            guard session > 1, getpgid(member) == group else { continue }
+            return leader(session: session)
+        }
+        return nil
+    }
+
+    static func leader(group: pid_t) -> WorkspaceProcessID? {
+        leader(session: getsid(group))
+    }
+
     /// macOS can start an interactive shell under /usr/bin/login. That
     /// wrapper owns the session but its only child is the actual shell.
-    static func leader(group: pid_t) -> WorkspaceProcessID? {
-        let session = getsid(group)
+    private static func leader(session: pid_t) -> WorkspaceProcessID? {
         var info = proc_bsdshortinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard session > 1, proc_pidinfo(session, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size,
