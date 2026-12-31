@@ -4,6 +4,41 @@ import Testing
 
 @MainActor
 struct NonNativeFullscreenTests {
+    @Test(arguments: [false, true])
+    func repeatedExitsPreserveWindowFrame(compactToolbar: Bool) throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 768, height: 400),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        if compactToolbar {
+            window.toolbarStyle = .unifiedCompact
+            window.toolbar = NSToolbar(identifier: "TestCompactToolbar")
+        }
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        accessory.view = NSView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        window.addTitlebarAccessoryViewController(accessory)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        let originalFrame = window.frame
+        let originalToolbar = window.toolbar
+        let originalStyle = window.toolbarStyle
+
+        // Exercise AppKit's teardown without changing the user's menu bar or Dock.
+        for _ in 0..<3 {
+            let saved = try #require(NonNativeFullscreen.SavedState(window))
+            window.styleMask.remove([.titled, .resizable])
+            window.setFrame(NSRect(x: 0, y: 0, width: 900, height: 600), display: false)
+            saved.restoreWindow(window)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            #expect(window.frame == originalFrame)
+            #expect(window.toolbar === originalToolbar)
+            #expect(window.toolbarStyle == originalStyle)
+            #expect(window.titlebarAccessoryViewControllers.contains(accessory))
+        }
+    }
+
     @Test(
         .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate },
         arguments: [TerminalSidebarMode.light, .workspace]

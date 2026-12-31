@@ -265,30 +265,9 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
             unhideMenu()
         }
 
-        // Restore our saved state
-        window.styleMask = savedState.styleMask
-        window.setFrame(window.frameRect(forContentRect: savedState.contentFrame), display: true)
-
-        // Removing the "titled" style also derefs all our accessory view controllers
-        // so we need to restore those.
-        for c in savedState.titlebarAccessoryViewControllers {
-            // Restoring the tab bar causes all sorts of problems. Its best to just ignore it,
-            // even though this is kind of a hack.
-            if let window = window as? TerminalWindow, window.isTabBar(c) {
-                continue
-            }
-
-            if window.titlebarAccessoryViewControllers.firstIndex(of: c) == nil {
-                window.addTitlebarAccessoryViewController(c)
-            }
-        }
-
-        // Removing "titled" also clears our toolbar
-        window.toolbar = savedState.toolbar
-        window.toolbarStyle = savedState.toolbarStyle
-
         // Finish rejoining the group before AppKit restores focus and shows the window.
         MainActor.assumeIsolated {
+            savedState.restoreWindow(window)
             savedState.restoreTabGroup(for: window)
         }
 
@@ -386,6 +365,24 @@ class NonNativeFullscreen: FullscreenBase, FullscreenStyle {
         let titlebarAccessoryViewControllers: [NSTitlebarAccessoryViewController]
         let dock: Bool
         let menu: Bool
+
+        @MainActor
+        func restoreWindow(_ window: NSWindow) {
+            window.styleMask = styleMask
+            // Removing .titled clears the toolbar. Reinstall it before converting
+            // the content rect so AppKit doesn't grow the frame on every exit.
+            window.toolbar = toolbar
+            window.toolbarStyle = toolbarStyle
+            window.setFrame(window.frameRect(forContentRect: contentFrame), display: true)
+
+            // AppKit recreates its tab bar when the window rejoins its group.
+            for accessory in titlebarAccessoryViewControllers {
+                if let terminal = window as? TerminalWindow, terminal.isTabBar(accessory) { continue }
+                if !window.titlebarAccessoryViewControllers.contains(accessory) {
+                    window.addTitlebarAccessoryViewController(accessory)
+                }
+            }
+        }
 
         @MainActor
         func restoreTabGroup(for window: NSWindow) {
