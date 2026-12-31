@@ -55,7 +55,7 @@ struct LittleTask: Identifiable, Equatable {
 final class LittleTasks: ObservableObject {
     static let shared = LittleTasks()
     nonisolated static let notificationPrefix = "little-terminal."
-    let sizes = LittleTerminalScreenStateCache()
+    private let sizes = LittleTerminalScreenStateCache()
     private(set) var windows: [LittleTerminalController] = []
     private var workspaces: [Weak<TerminalController>] = []
     @Published private(set) var current: [UUID: LittleTask] = [:]
@@ -92,7 +92,7 @@ final class LittleTasks: ObservableObject {
         let source = (NSApp.keyWindow?.windowController as? BaseTerminalController)?.focusedSurface
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = directory ?? source.flatMap(LittleExecution.localDirectory)
-        let controller = LittleTerminalController(app, baseConfig: config)
+        let controller = LittleTerminalController(app, baseConfig: config, sizes: sizes)
         windows.insert(controller, at: 0)
         return controller
     }

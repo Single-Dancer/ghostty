@@ -59,3 +59,44 @@ private final class MockSizedScreen: NSScreen {
     override var frame: NSRect { mockFrame }
     override var backingScaleFactor: CGFloat { mockScale }
 }
+
+struct LittleTerminalSizeTests {
+    @Test func automaticSizeFitsLandscapePortraitAndNarrowDisplays() {
+        let size = LittleTerminalSize()
+        let cases: [(CGSize, CGSize)] = [
+            (.init(width: 1440, height: 900), .init(width: 900, height: 675)),
+            (.init(width: 3440, height: 1440), .init(width: 1440, height: 1080)),
+            (.init(width: 768, height: 1024), .init(width: 576, height: 432)),
+            (.init(width: 390, height: 844), .init(width: 320, height: 240)),
+            (.init(width: 1512, height: 911), .init(width: 908, height: 681))
+        ]
+        for (screen, expected) in cases {
+            #expect(size.calculate(screenDimensions: screen) == expected)
+        }
+    }
+
+    @Test func singleDimensionDerivesTheOtherFromTheAspectRatio() {
+        let size = LittleTerminalSize(primary: .percentage(50))
+        #expect(size.calculate(screenDimensions: .init(width: 1600, height: 900)) == .init(width: 800, height: 600))
+        #expect(size.calculate(screenDimensions: .init(width: 900, height: 1200)) == .init(width: 800, height: 600))
+    }
+
+    @Test func configuredDimensionsOnlyApplyBeforeTheFirstResize() {
+        let size = LittleTerminalSize(primary: .pixels(800), secondary: .pixels(400))
+        let screen = CGSize(width: 1600, height: 1000)
+        #expect(size.calculate(screenDimensions: screen) == .init(width: 800, height: 400))
+        #expect(size.calculate(screenDimensions: screen, remembered: .init(width: 960, height: 720))
+                == .init(width: 960, height: 720))
+        #expect(size.calculate(screenDimensions: screen, remembered: .init(width: 900, height: 420))
+                == .init(width: 560, height: 420))
+    }
+
+    @Test func restoredSizeFitsBothTheLastFrameAndTheVisibleScreen() {
+        let size = LittleTerminalSize()
+        let screen = CGSize(width: 1260, height: 736)
+        #expect(size.calculate(screenDimensions: screen, remembered: .init(width: 900, height: 420))
+                == .init(width: 560, height: 420))
+        #expect(size.calculate(screenDimensions: screen, remembered: .init(width: 1200, height: 900))
+                == .init(width: 980, height: 735))
+    }
+}

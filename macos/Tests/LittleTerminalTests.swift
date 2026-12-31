@@ -27,6 +27,33 @@ struct LittleTerminalTests {
         #expect(recent.surfaceTree.first?.surface == surface)
     }
 
+    // AppKit can keep a closed window's surface alive beyond the end of the test.
+    private static let layoutApp = Result {
+        let settings = try TemporaryConfig("")
+        return Ghostty.App(configPath: settings.temporaryFile.path)
+    }
+
+    @Test func consecutiveWindowsOpenCenteredAtFourByThree() throws {
+        let app = try Self.layoutApp.get()
+        let sizes = LittleTerminalScreenStateCache()
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        config.workingDirectory = "/private/tmp"
+
+        for _ in 0..<2 {
+            let controller = LittleTerminalController(app, baseConfig: config, sizes: sizes)
+            controller.animateIn()
+            let panel = try #require(controller.window)
+            defer { panel.close() }
+            let area = try #require(panel.screen).visibleFrame
+            let frame = panel.frame
+            #expect(frame.width * 3 == frame.height * 4)
+            #expect(abs(frame.midX - area.midX) <= 1)
+            #expect(abs(frame.midY - area.midY) <= 1)
+            #expect(area.contains(frame))
+        }
+    }
+
     @Test func temporaryWindowHasNormalControlsAndOneTerminal() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let controller = LittleTerminalController(app)

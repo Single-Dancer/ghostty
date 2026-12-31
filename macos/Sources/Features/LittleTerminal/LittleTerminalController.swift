@@ -10,6 +10,7 @@ final class LittleTerminalController: BaseTerminalController {
     let sessionID = UUID()
     lazy var execution = LittleExecution(owner: self)
     private let configuration: Ghostty.SurfaceConfiguration
+    private let sizes: LittleTerminalScreenStateCache
     private var previousApp: NSRunningApplication?
     private var titleObserver: AnyCancellable?
     private let transferButton = NSButton()
@@ -21,7 +22,12 @@ final class LittleTerminalController: BaseTerminalController {
             window?.attachedSheet == nil
     }
 
-    init(_ ghostty: Ghostty.App, baseConfig: Ghostty.SurfaceConfiguration = .init()) {
+    init(
+        _ ghostty: Ghostty.App,
+        baseConfig: Ghostty.SurfaceConfiguration = .init(),
+        sizes: LittleTerminalScreenStateCache = .init()
+    ) {
+        self.sizes = sizes
         var config = baseConfig
         config.environmentVariables["GHOSTTY_LITTLE_TERMINAL"] = "1"
         configuration = config
@@ -37,20 +43,25 @@ final class LittleTerminalController: BaseTerminalController {
         fatalError("init(coder:) is not supported")
     }
 
+    override func windowWillLoad() {
+        // AppKit would otherwise offset the centered frame on subsequent opens.
+        shouldCascadeWindows = false
+    }
+
     override func windowDidLoad() {
         super.windowDidLoad()
         guard let window = window as? LittleTerminalWindow else { return }
         window.isRestorable = false
         window.delegate = self
-        window.minSize = NSSize(width: 320, height: 180)
+        window.minSize = LittleTerminalSize.minimumSize
         if let screen = ghostty.config.littleTerminalScreen.screen ?? NSScreen.main {
             let frame = screen.visibleFrame
-            let size = LittleTasks.shared.sizes.frame(for: screen)?.size ??
-                ghostty.config.littleTerminalSize.calculate(screenDimensions: frame.size)
-            let width = min(size.width, frame.width)
-            let height = min(size.height, frame.height)
-            window.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
-                                   width: width, height: height), display: false)
+            let size = ghostty.config.littleTerminalSize.calculate(
+                screenDimensions: frame.size,
+                remembered: sizes.frame(for: screen)?.size
+            )
+            let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2)
+            window.setFrame(NSRect(origin: origin, size: size), display: false)
         }
         window.initialFrame = window.frame
         window.contentView = TerminalViewContainer {
@@ -85,7 +96,7 @@ final class LittleTerminalController: BaseTerminalController {
     override func windowDidResize(_ notification: Notification) {
         super.windowDidResize(notification)
         guard visible, let window, let screen = window.screen, !window.styleMask.contains(.fullScreen) else { return }
-        LittleTasks.shared.sizes.save(frame: window.frame, for: screen)
+        sizes.save(frame: window.frame, for: screen)
     }
 
     override func windowDidBecomeKey(_ notification: Notification) {
