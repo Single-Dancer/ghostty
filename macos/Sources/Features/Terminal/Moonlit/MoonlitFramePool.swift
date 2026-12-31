@@ -24,10 +24,10 @@ final class MoonlitFrame: @unchecked Sendable {
 }
 
 /// One pool per tab group, accessed only on the renderer's serial queue.
-/// Allow two in-flight renders and one displayed frame. If all slots are
-/// pinned, keep displaying the last frame and let the animation run.
+/// Allow two in-flight renders and one displayed frame.
 struct MoonlitFramePool {
     private var frames: [MoonlitFrame] = []
+    private weak var blockedFrame: MoonlitFrame?
     var isFull: Bool { frames.count == 3 }
 
     mutating func relinquish(_ frame: MoonlitFrame) {
@@ -38,16 +38,32 @@ struct MoonlitFramePool {
         guard size.width >= 1, size.height >= 1 else { return nil }
         let width = Int(size.width)
         let height = Int(size.height)
+        var busyIndex: Int?
         for index in frames.indices {
-            // Core Animation can still be reading an old surface after
-            // the main thread has already replaced its layer's contents.
-            guard isKnownUniquelyReferenced(&frames[index]), !IOSurfaceIsInUse(frames[index].surface) else { continue }
+            guard isKnownUniquelyReferenced(&frames[index]) else { continue }
+            if IOSurfaceIsInUse(frames[index].surface) {
+                // An earlier slot may lose its last output reference before
+                // the only static retry. Prefer the surface already waiting.
+                if busyIndex == nil || blockedFrame === frames[index] { busyIndex = index }
+                continue
+            }
+            blockedFrame = nil
             let texture = frames[index].texture
             if texture.width == width, texture.height == height { return frames[index] }
             frames.remove(at: index)
             break
         }
-        guard !isFull else { return nil }
+        if isFull {
+            // Core Animation can pin a hidden tab's surface until it is
+            // selected again. Give it one retry, then replace the slot
+            // without writing into a surface the compositor still reads.
+            guard let busyIndex, blockedFrame === frames[busyIndex] else {
+                blockedFrame = busyIndex.map { frames[$0] }
+                return nil
+            }
+            frames.remove(at: busyIndex)
+        }
+        blockedFrame = nil
         guard let frame = MoonlitFrame(device: device, width: width, height: height) else {
             Ghostty.logger.warning("Could not allocate a Moonlit frame")
             return nil

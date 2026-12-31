@@ -168,6 +168,74 @@ struct MoonlitTabTests {
     }
 
     @Test(arguments: [false, true])
+    func hiddenTabSurfacesCannotStallTheSelectedTab(releasedBeforeRetry: Bool) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let size = CGSize(width: 4, height: 4)
+        var pool = MoonlitFramePool()
+        func acquire() throws -> MoonlitFrame {
+            let frame = pool.acquire(device: device, size: size)
+            return try #require(frame)
+        }
+        let displayed = try acquire()
+        // Hidden windows can retain their IOSurfaces in the compositor
+        // after the corresponding outputs have released their frames.
+        var hidden: [IOSurfaceRef] = []
+        defer { for surface in hidden { IOSurfaceDecrementUseCount(surface) } }
+        for _ in 0..<2 {
+            let frame = try acquire()
+            IOSurfaceIncrementUseCount(frame.surface)
+            hidden.append(frame.surface)
+        }
+
+        #expect(pool.acquire(device: device, size: size) == nil)
+        let released = releasedBeforeRetry ? hidden.removeLast() : nil
+        if let released { IOSurfaceDecrementUseCount(released) }
+        let next = try acquire()
+        #expect(next !== displayed)
+        if let released { #expect(next.surface === released) }
+        #expect(!hidden.contains { $0 === next.surface })
+        #expect(pool.isFull)
+    }
+
+    @Test func staticRetryReplacesTheBlockedFrameWhenAnEarlierOutputReleasesItsFrame() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let size = CGSize(width: 4, height: 4)
+        var pool = MoonlitFramePool()
+        func acquire() throws -> MoonlitFrame {
+            let frame = pool.acquire(device: device, size: size)
+            return try #require(frame)
+        }
+        var hidden: [IOSurfaceRef] = []
+        defer { for surface in hidden { IOSurfaceDecrementUseCount(surface) } }
+        func pinSurface() throws -> MoonlitFrame {
+            let frame = try acquire()
+            IOSurfaceIncrementUseCount(frame.surface)
+            hidden.append(frame.surface)
+            return frame
+        }
+
+        // Only the second slot is pool-owned until the previous output
+        // releases the first. Both surfaces stay in use across the retry.
+        var previous: MoonlitRenderer.Output? = MoonlitRenderer.Output(layer: CALayer(), frame: try pinSurface())
+        weak var blocked: MoonlitFrame?
+        blocked = try pinSurface()
+        var displayed = try acquire()
+        withExtendedLifetime(previous) {
+            #expect(pool.acquire(device: device, size: size) == nil)
+        }
+        previous = nil
+
+        for _ in 0..<6 {
+            let next = try acquire()
+            #expect(next !== displayed)
+            #expect(!hidden.contains { $0 === next.surface })
+            #expect(pool.isFull)
+            displayed = next
+        }
+        #expect(blocked == nil)
+    }
+
+    @Test(arguments: [false, true])
     func handoffPreservesMotionAndIgnoresLateCallbacks(hideFirst: Bool) throws {
         let first = MoonlitRenderer.Output(layer: CALayer(), frame: nil)
         let second = MoonlitRenderer.Output(layer: CALayer(), frame: nil)
