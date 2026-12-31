@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Check the index without linting or building unrelated working-tree edits."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def lint(paths):
+    with tempfile.TemporaryDirectory(prefix="ghostty-lint-") as temp:
+        subprocess.run(["git", "checkout-index", f"--prefix={temp}/", "--",
+                        "macos/.swiftlint.yml", *paths], check=True)
+        if any((Path(temp) / name).is_symlink() for name in [*paths, "macos/.swiftlint.yml"]):
+            sys.exit("Expected regular Swift sources and lint configuration")
+        subprocess.run(["swiftlint", "lint", "--strict", "--no-cache",
+                        "--config", ".swiftlint.yml", *(str(Path(name).relative_to("macos")) for name in paths)],
+                       cwd=Path(temp) / "macos", check=True)
+
+
+def test_controls():
+    scripts = Path.cwd() / ".agents/skills/verify-ghostty/scripts"
+    session = scripts / "session"
+    os.environ["RUN"] = subprocess.check_output([session, "start"], text=True).strip()
+    try:
+        repo = subprocess.check_output([session, "isolate", "--staged", "--reuse-kit"], text=True).strip()
+        # A commit can have its own temporary index. Never expose it to Xcode.
+        env = os.environ.copy()
+        for key in subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split():
+            env.pop(key, None)
+        developer = subprocess.check_output(["xcode-select", "-p"], text=True).strip()
+        if developer.endswith("/CommandLineTools"):
+            developer = "/Applications/Xcode.app/Contents/Developer"
+        env.setdefault("DEVELOPER_DIR", developer)
+        major = int(subprocess.check_output(["sw_vers", "-productVersion"], text=True).split(".")[0])
+        options = ["--require-glass"] if major >= 27 else []
+        # A synthetic click in another test can dismiss the options popover.
+        # Give it a separate host, reusing the same products and DerivedData.
+        for suites in ([*options, "ControlFeedbackTests", "WorkspaceGlassToolbarTests"],
+                       ["TerminalDisplayOptionsTests"]):
+            subprocess.run([scripts / "macos-build", "test", *suites], cwd=repo, env=env, check=True)
+    finally:
+        subprocess.run([session, "cleanup"], check=True)
+
+
+def main():
+    subprocess.run(["git", "diff", "--cached", "--check"], check=True)
+    if sys.platform != "darwin":
+        return
+    output = subprocess.check_output(["git", "diff", "--cached", "--name-only", "-z",
+                                      "--diff-filter=ACMR", "--", "macos"])
+    paths = [os.fsdecode(name) for name in output.split(b"\0") if name.endswith(b".swift")]
+    if paths:
+        lint(paths)
+    controls = {
+        "FeedbackButtonStyle.swift", "TerminalPanelGlass.swift", "WorkspaceGlassToolbar.swift",
+        "TerminalDisplayOptions.swift", "TerminalWorkspaceView.swift", "TerminalSidebarModel.swift",
+        "TerminalSidebarView.swift", "WorkspaceAgentNavigation.swift", "WorkspaceServiceSidebar.swift",
+        "WorkspaceMetrics.swift", "WorkspaceGroupView.swift", "WorkspaceLayoutPicker.swift",
+        "WorkspaceSessionList.swift", "WorkspaceSessionRow.swift",
+        "ControlFeedbackProbe.swift", "ControlFeedbackTests.swift", "WorkspaceGlassToolbarTests.swift",
+        "TerminalDisplayOptionsTests.swift",
+    }
+    if any(Path(name).name in controls for name in paths):
+        test_controls()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Pre-commit check failed: {error}")

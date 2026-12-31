@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Capture the composited macOS titlebar from an isolated Ghostty test host."""
+import argparse
+import base64
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import time
+
+scripts = Path(__file__).resolve().parent
+scenes = ("dark-1100", "dark-768", "dark-390", "light-768")
+states = ("idle", "hover", "pressed", "cancel")
+frames = [f"{scene}-{state}.png" for scene in scenes for state in states]
+usage = argparse.ArgumentParser(description=__doc__)
+usage.add_argument("action", choices=("preflight", "before", "after", "compare"))
+usage.add_argument("directories", nargs="*", type=Path, help="Optional BEFORE_DIR AFTER_DIR for compare")
+
+
+def preflight():
+    if not shutil.which("screencapture"):
+        raise SystemExit("Missing macOS screencapture")
+    result = subprocess.run(["xcrun", "swift", "-e", r'''
+import AppKit
+var problems: [String] = []
+let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+if session?[kCGSessionOnConsoleKey] as? Bool != true ||
+    session?["CGSSessionScreenIsLocked"] as? Bool == true {
+    problems.append("Unlock this user's macOS desktop and keep it visible.")
+}
+if !CGPreflightScreenCaptureAccess() {
+    problems.append("Screen Recording access is required for the invoking application.")
+}
+if #unavailable(macOS 27) { problems.append("The workspace glass titlebar requires macOS 27.") }
+if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.mitchellh.ghostty.debug").isEmpty {
+    problems.append("Another Ghostty Debug process exists. Use a separate test session.")
+}
+if !problems.isEmpty {
+    print("Visual verification incomplete:", problems.joined(separator: " "))
+    exit(1)
+}
+print("Desktop unlocked, screen capture available, no competing Ghostty Debug instance.")
+'''])
+    if result.returncode:
+        raise SystemExit(result.returncode)
+
+
+def dimensions(path):
+    with path.open("rb") as stream:
+        header = stream.read(24)
+    if not header.startswith(b"\x89PNG\r\n\x1a\n") or len(header) != 24:
+        raise SystemExit(f"Invalid screenshot: {path}")
+    return struct.unpack(">II", header[16:])
+
+
+def compare(before, after, output):
+    rows = ['<!doctype html><html lang="zh"><meta charset="utf-8"><title>玻璃标题栏对比</title>',
+            '<style>body{font:15px system-ui}section{display:flex;gap:12px}figure{flex:1;margin:0}img{width:100%}</style>']
+    for name in frames:
+        left, right = before / name, after / name
+        if dimensions(left) != dimensions(right):
+            raise SystemExit(f"Different viewport or scale: {name}")
+        rows.append(f"<h2>{name[:-4]}</h2><section>")
+        for label, path in (("变更前", left), ("变更后", right)):
+            data = base64.b64encode(path.read_bytes()).decode()
+            rows.append(f'<figure>{label}<img alt="{label}" src="data:image/png;base64,{data}"></figure>')
+        rows.append("</section>")
+    output.write_text("\n".join(rows + ["</html>"]), encoding="utf-8")
+    print(output)
+
+
+def serve(process, staging, app):
+    # Run screencapture from the invoking terminal's permission context.
+    pid = None
+    done = set()
+    while process.poll() is None:
+        time.sleep(0.04)
+        if pid is None:
+            if not (staging / "pid").exists():
+                continue
+            pid = int((staging / "pid").read_text())
+            actual = subprocess.check_output(["ps", "-p", str(pid), "-o", "comm="], text=True).strip()
+            if Path(actual).resolve() != app / "Contents/MacOS/ghostty":
+                raise SystemExit("Unexpected test host. Visual verification incomplete.")
+            subprocess.run(["osascript", "-e", f'tell application "{app}" to activate'], check=True, timeout=5)
+            (staging / "activated").touch()
+        request = staging / "request"
+        if not request.exists():
+            continue
+        name, region = request.read_text().split()
+        if name in done:
+            continue
+        if name not in frames or not re.fullmatch(r"\d+,\d+,\d+,64", region):
+            raise SystemExit("Invalid capture request")
+        expected_width = int(name.split("-")[1]) - 36
+        if int(region.split(",")[2]) != expected_width:
+            raise SystemExit("Invalid capture request")
+        subprocess.run(["screencapture", "-x", "-R" + region, str(staging / name)], check=True, timeout=4)
+        done.add(name)
+        (staging / (name + ".ready")).touch()
+    if process.returncode or done != set(frames):
+        raise SystemExit("Visual verification incomplete. Inspect macos-build test logs in RUN/evidence.")
+
+
+def capture(run, stage):
+    root, work = Path.cwd().resolve(), run / "work"
+    tests = (root / "macos/Tests/Terminal").resolve()
+    if (root != work / "repo" or not tests.is_relative_to(root) or work.is_symlink()
+            or (work / ".owner").read_text() != str(run)):
+        raise SystemExit("Run from the isolated checkout at RUN/work/repo, never the user's checkout.")
+    app = work / "build/Debug/Ghostty.app"
+    output = run / "evidence" / ("capture-" + stage)
+    if output.exists():
+        raise SystemExit(f"Preserving previous evidence: {output}. Start a fresh session.")
+    preflight()
+    subprocess.run([scripts / "cli-smoke", "doctor"], check=True)
+    fixture = tests / "CaptureTitlebarTests.swift"
+    wallpaper = root / "macos/Sources/Features/Terminal/Moonlit/moonlit-pipa.png"
+    with tempfile.TemporaryDirectory(dir=work, prefix="capture-") as tmp:
+        staging = Path(tmp)
+        shutil.copyfile(wallpaper, staging / "wallpaper.png")
+        template = (scripts / fixture.name).read_text()
+        with ExitStack() as cleanup:
+            with fixture.open("x") as source:
+                cleanup.callback(fixture.unlink)
+                source.write(template.replace('"CAPTURE_DIR"', json.dumps(str(staging))))
+            # A before checkout may predate the shared native event helper.
+            probe = tests / "ControlFeedbackProbe.swift"
+            if not probe.exists():
+                with probe.open("x") as source:
+                    cleanup.callback(probe.unlink)
+                    source.write((scripts.parents[3] / probe.relative_to(root)).read_text())
+            with subprocess.Popen([scripts / "macos-build", "test", fixture.stem]) as process:
+                serve(process, staging, app)
+        for name in frames:
+            record = json.loads((staging / Path(name).with_suffix(".json")).read_text())
+            scale = record["scale"]
+            if dimensions(staging / name) != ((int(name.split("-")[1]) - 36) * scale, 64 * scale):
+                raise SystemExit(f"Viewport changed during capture: {name}")
+        output.mkdir()
+        with (output / "windows.jsonl").open("w") as log:
+            for name in frames:
+                print((staging / Path(name).with_suffix(".json")).read_text(), file=log)
+        for name in frames:
+            (staging / name).rename(output / name)
+        print(f"Captured {len(frames)} images in {output}. Check the rendered states before sign-off.")
+
+
+def main():
+    args = usage.parse_args()
+    if args.directories and (args.action != "compare" or len(args.directories) != 2):
+        usage.error("Only compare accepts BEFORE_DIR AFTER_DIR")
+    if args.action == "preflight":
+        preflight()
+        return
+    if not os.getenv("RUN"):
+        usage.error("Set RUN using session start")
+    run = Path(os.environ["RUN"]).resolve(strict=True)
+    evidence = run / "evidence"
+    if args.action == "compare":
+        before, after = args.directories or [evidence / "capture-before", evidence / "capture-after"]
+        compare(before, after, evidence / "compare.html")
+    else:
+        capture(run, args.action)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Visual verification incomplete: {error}")
