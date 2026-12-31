@@ -67,10 +67,11 @@ git status -sb -uall > "$E/after.txt"
 test ! -e "$W" && test -s "$E/baseline.txt" && ls -la "$E"
 ```
 
-清理只移除本次带所有权标记的 `work/`，包括 DerivedData、临时应用、配置和样例库。若被占用，用 `lsof -nP +D "$W"` 核实 PID、路径、启动记录，结束自己创建的进程后重试。禁止按名称杀进程或清空用户偏好、`.zig-cache`、`zig-out`、`macos/build`、GhosttyKit 及其他任务的目录。对照基线检查工作区，确认关键日志、截图或测试包仍可读取。返回 `$E` 的绝对路径，需长期保留时复制到指定归档处，系统可能定期清理临时目录。
+清理只移除本次带所有权标记的 `work/`，包括 DerivedData、临时应用、配置和样例库。Xcode 构建结束后，允许 `ibtoold` 仅保留副本 `macos/` 的线程工作目录引用。若有其他占用，用 `lsof -nP +D "$W"` 核实 PID、路径、启动记录，结束自己创建的进程后重试。禁止按名称杀进程或清空用户偏好、`.zig-cache`、`zig-out`、`macos/build`、GhosttyKit 及其他任务的目录。对照基线检查工作区，确认关键日志、截图或测试包仍可读取。返回 `$E` 的绝对路径，需长期保留时复制到指定归档处，系统可能定期清理临时目录。
 
 ## Helpers
 
 - `"$V/session" start` 分配私有目录。`"$V/session" record fmt zig fmt --check src/cli/args.zig` 将命令、合并输出和退出码放入独立子目录，并透传结果。`"$V/session" cleanup` 保留同级证据。
-- `"$V/macos-build" build` 和 `"$V/macos-build" test WorkspaceGlobalSearchTests` 使用 `macos/build.nu` 的临时副本，将完整 Xcode 路径传入 `env -i`，隔离产物并支持按套件筛选。脚本结构不匹配会停下。`"$V/macos-build" test` 执行全部非 UI 测试。原始入口 `macos/build.nu` 和 `macos/build.nu --action test` 共用 `macos/build/`，都会使用系统选中的工具链。
+- `"$V/session" isolate` 在 `$W/repo` 检出当前 HEAD。可追加指定文件或 `--staged` 导入暂存区。仅在底层库和资源匹配时加 `--reuse-kit` 复制 GhosttyKit 与 zig-out。后续从原仓库运行 `"$V/session" sync macos/build.nu` 等命令同步指定的普通文件。删除或重命名用新会话的 `--staged`。用 `(cd "$W/repo" && "$V/macos-build" build)` 在副本构建，Doctor 和测试也在副本执行，清理前回原仓库。
+- `"$V/macos-build" build` 和 `"$V/macos-build" test WorkspaceGlobalSearchTests` 直接调用 `macos/build.nu`，传入独立的 `--build-dir`、`--derived-data` 和锁定包选项。测试另传 `--result-bundle`，可用 `--test-suites` 指定逗号分隔的套件。省略套件时执行全部非 UI 测试。玻璃控件用[严格模式](references/checks.md#本地提交检查)和[真机截图](references/macos.md#液态玻璃标题栏截图)。
 - `"$V/cli-smoke" doctor` 与 `"$V/cli-smoke" validate` 只针对本次 macOS Debug 包。按上文套用 `session record` 保留完整控制台记录。

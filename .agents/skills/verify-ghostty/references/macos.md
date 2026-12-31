@@ -48,6 +48,27 @@ cat "$E/terminal-ready.txt"
 
 首个窗口应有可用的终端 ID、TTY 和前台 PID。在该终端键入 `pwd`、`tty`、`printf 'ready-%s\n' 731` 并回车，确认路径为 `$W/terminal` 的实际绝对路径、TTY 与脚本一致并出现 `ready-731`。看不到提示符或输出、脚本返回空对象、配置加载报错都需先排查。UI 操作优先用可访问性名称、菜单项和快捷键。键入终端的命令使用实际路径，启动 shell 中的 `W` 等变量不会自动传入终端。
 
+## 液态玻璃标题栏截图
+
+在 macOS 27+ 的已解锁桌面上，用 [macos-capture](../scripts/macos-capture) 检查工作区标题栏搜索按钮。先完成 Launch 的会话初始化和工具链检查。预检只读取录屏权限、锁屏状态、系统版本和 Debug 实例。保持主屏有足够空间（至少 1140 × 400 点），截图期间不要切换窗口。
+
+```sh
+"$V/macos-capture" preflight
+"$V/session" isolate --reuse-kit
+(cd "$W/repo" && "$V/macos-build" build && "$V/macos-capture" before)
+```
+
+上例假定已有匹配的 GhosttyKit 和 zig-out。若 HEAD 中的 `macos/build.nu` 尚不支持隔离参数，在首次构建前从原仓库执行 `"$V/session" sync macos/build.nu`，两轮使用同一份构建脚本。否则省略 `--reuse-kit`，在隔离仓库按 Launch 先完成 Zig 构建。从原仓库用 `"$V/session" sync 文件路径…` 同步本轮 Swift 改动，保留同一基线、壁纸和显示缩放，再执行以下命令。
+
+```sh
+(cd "$W/repo" && "$V/macos-build" build && "$V/macos-capture" after)
+"$V/macos-capture" compare
+```
+
+工具只在 `$W/repo` 临时加入[原生测试](../scripts/CaptureTitlebarTests.swift)，用本轮 Debug 宿主的真实标题栏、独立空工作区和样例壁纸。它核对进程绝对路径后激活宿主，向测试窗口发送悬停、按下、拖出和松开事件，不移动系统指针。每次在 `screencapture -R` 前后核对窗口 PID、前台、关键窗口、屏幕范围和遮挡，只保留系统合成后的标题栏区域。锁屏、权限不足、失焦、裁切或遮挡时记录「视觉验收未完成」，排除阻塞后重跑。视图缓存和单窗口截图无法验证系统合成的玻璃效果。
+
+核对 `$E/capture-before`、`$E/capture-after` 各 16 张 PNG 和 `windows.jsonl`。深色窗口宽 1100、768、390 点，浅色宽 768 点，高均为 360 点。若两轮分属不同会话，用 `"$V/macos-capture" compare "$BEFORE_DIR" "$AFTER_DIR"` 指定对应截图目录。打开 `$E/compare.html`，逐项检查 `idle` 默认、`hover` 悬停、`pressed` 按下和 `cancel` 取消。确认按压沿原玻璃轮廓变深、无额外内圈、移出松开后复原。对比命令只校验文件和像素尺寸，仍需人工检查状态变化。该流程不覆盖真实终端输入、其他按钮或物理鼠标操作。
+
 ## XCUITest 与截图
 
 - 单独跑 UI 自动化前先退出手动实例。用 `open -a Xcode macos/Ghostty.xcodeproj` 打开工程，选择 `Ghostty` scheme 和 My Mac，在 Test Navigator 逐项运行 `GhosttyUITests`。命令面板选 `GhosttyCommandPaletteTests/testDismissingCommandPalette`，焦点选 `GhosttyMouseStateTests/testSearchFocusState` 及 `testSelectionFocusChange`。`testSelectCommandWithMouse` 会关闭全部窗口，只在完全隔离的测试会话中使用。

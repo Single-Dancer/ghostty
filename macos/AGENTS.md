@@ -10,6 +10,10 @@
   - Output: `macos/build/<configuration>/Ghostty.app` (e.g. `macos/build/Debug/Ghostty.app`)
 - Run unit tests directly with `macos/build.nu --action test`
 
+For native controls, read [DESIGN.md](DESIGN.md). Use
+[verify-ghostty](../.agents/skills/verify-ghostty/SKILL.md) for isolated
+builds, targeted tests, and composited titlebar screenshots.
+
 ## AppleScript
 
 - The AppleScript scripting definition is in `macos/Ghostty.sdef`.
@@ -26,7 +30,7 @@
   (2) Launch and activate the app via osascript using the absolute path
       to the built app bundle:
       `osascript -e 'tell application "<absolute path to build/Debug/Ghostty.app>" to activate'`
-  (3) Wait a few seconds for the app to fully launch and open a terminal.
+  (3) Wait for the target process and its terminal to be ready, with a timeout.
   (4) Run test scripts with `osascript`, always targeting the app by
       its absolute path (not by name) to avoid calling the wrong
       application.

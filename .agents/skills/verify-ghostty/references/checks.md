@@ -37,6 +37,16 @@
 
 macOS 原生 C 检查显式关闭 XCFramework。若改到 Apple 打包，还要另跑 `zig build -Demit-lib-vt --summary all`，包含 iOS 真机及模拟器切片。在 Zig 0.17.0 下若遇到 `Io.Threaded.NullFile` 缺少 `fd`，保留报错的目标与日志，单独报告跨平台打包失败。原生 C 示例不能证明这些切片可用。
 
+## 本地提交检查
+
+仓库根目录的 [pre-commit](../../../../.githooks/pre-commit) 可直接运行。用 `git config --local core.hooksPath .githooks` 在当前仓库启用，先确认没有自定义钩子。恢复默认用 `git config --local --unset core.hooksPath`。不依赖发布工作流。
+
+检查暂存差异中的空白错误。在 macOS 上还会从索引提取改动的 Swift 文件和配置，执行严格 SwiftLint。涉及钩子中列出的侧栏、标题栏和反馈控件时，在全新的隔离副本里对暂存内容运行 `ControlFeedbackTests`、`WorkspaceGlassToolbarTests` 和 `TerminalDisplayOptionsTests`。需要完整 Xcode、匹配的 GhosttyKit 和 zig-out。修改底层库或资源后须先按 Launch 重建。
+
+在 macOS 27 及以上，钩子启用 `--require-glass`。手动重跑用 `"$V/macos-build" test --require-glass ControlFeedbackTests WorkspaceGlassToolbarTests`。检查 `glass.json` 的系统版本和 `missing` 列表，包含搜索、分隔线、调整窗口宽度以及参数化的玻璃分支。旧系统用普通模式列出缺测项，单独报告未验证的玻璃效果。
+
+弹窗和命令时间线搜索都依赖当前窗口焦点。钩子在控件测试结束后单独运行 `"$V/macos-build" test TerminalDisplayOptionsTests`，避免模拟点击关闭弹窗。涉及时间线时，另行执行 `"$V/macos-build" test CommandTimelineTests CommandTimelineFocusTests`。若同一宿主内出现过失败，保留原始结果并分别报告。
+
 ## macOS 宿主、UI 与本地化
 
 ```sh
