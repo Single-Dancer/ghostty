@@ -50,26 +50,38 @@ struct WorkspaceServiceLink: View {
 }
 
 struct WorkspaceServiceSidebar: View {
-    @Environment(\.workspaceMetrics) private var metrics
     let model: TerminalSidebarModel
     let project: WorkspaceProject
-    @ObservedObject var page: WorkspaceServicePage
+    let page: WorkspaceServicePage
     @ObservedObject private var services = WorkspaceServices.shared
     @AppStorage(WorkspaceOverview.hideOutputKey) private var hidden = false
 
     var body: some View {
         let rows = services.rows.filter { $0.project?.id == project.id }
         if !rows.isEmpty {
-            serviceGroup(rows)
+            WorkspaceServiceGroup(
+                model: model, projectID: project.id, page: page, rows: rows, protected: hidden || services.protected
+            )
         }
     }
+}
 
-    private func serviceGroup(_ rows: [WorkspaceServiceRow]) -> some View {
-        let expanded = page.expanded.contains(project.id)
+struct WorkspaceServiceGroup: View {
+    @Environment(\.workspaceMetrics) private var metrics
+    let model: TerminalSidebarModel
+    let projectID: UUID
+    @ObservedObject var page: WorkspaceServicePage
+    let rows: [WorkspaceServiceRow]
+    let protected: Bool
+
+    private var indent: CGFloat { model.contentWidth > 200 ? 22 : 8 }
+
+    var body: some View {
+        let expanded = page.expanded.contains(projectID)
         let count = rows.filter { $0.state.live }.count
         return VStack(spacing: 0) {
             Button {
-                if expanded { page.expanded.remove(project.id) } else { page.expanded.insert(project.id) }
+                if expanded { page.expanded.remove(projectID) } else { page.expanded.insert(projectID) }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
@@ -77,31 +89,86 @@ struct WorkspaceServiceSidebar: View {
                     Text("Services").lineLimit(1)
                     Spacer(minLength: 0)
                     Text(verbatim: "\(count)/\(rows.count)").monospacedDigit().foregroundStyle(.secondary)
-                }.font(.system(size: metrics.labelSize - 1, weight: .medium)).frame(minHeight: metrics.rowHeight).contentShape(Rectangle())
+                }
+                .font(.system(size: metrics.labelSize - 1, weight: .medium))
+                .padding(.leading, indent)
+                .padding(.trailing, 7)
+                .frame(minHeight: metrics.rowHeight)
+                .contentShape(Rectangle())
             }
             .accessibilityIdentifier("WorkspaceServiceDisclosure")
             .accessibilityValue(expanded ? localized("Expanded") : localized("Collapsed"))
             if expanded {
                 ForEach(rows) { row in
-                    HStack(spacing: 5) {
-                        Button { model.openServices(row) } label: {
-                            HStack(spacing: 6) {
-                                WorkspaceServiceBadge(state: row.state)
-                                Text(verbatim: row.displayName(hidden: hidden || services.protected))
-                                    .lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 0)
-                            }.frame(minHeight: metrics.rowHeight).contentShape(Rectangle())
-                        }
-                        .accessibilityHint(row.state.title)
-                        .help(row.state.title)
-                        WorkspaceServicePort(model: model, row: row, protected: hidden || services.protected)
-                    }
-                    .font(.system(size: metrics.labelSize - 1))
-                    .padding(.leading, model.contentWidth > 200 ? 16 : 0)
-                    .contextMenu { WorkspaceServiceActions(model: model, row: row, protected: hidden || services.protected) }
+                    serviceRow(row)
                 }
             }
-        }.padding(.leading, model.contentWidth > 200 ? 22 : 8).padding(.trailing, 7)
+        }
+    }
+
+    private func serviceRow(_ row: WorkspaceServiceRow) -> some View {
+        let name = row.displayName(hidden: protected)
+        return HStack(spacing: 6) {
+            WorkspaceServiceBadge(state: row.state)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            Text(verbatim: name)
+                .lineLimit(1).truncationMode(.middle)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            WorkspaceServicePort(model: model, row: row, protected: protected)
+                .allowsHitTesting(row.primary != nil && !protected)
+        }
+        .font(.system(size: metrics.labelSize - 1))
+        .padding(.leading, indent + (model.contentWidth > 200 ? 16 : 0))
+        .padding(.trailing, 7)
+        .frame(maxWidth: .infinity, minHeight: metrics.rowHeight, alignment: .leading)
+        .background {
+            // Keep one row target behind the label without nesting the port button.
+            Button { model.openServices(row) } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(verbatim: name))
+            .accessibilityValue(row.state.title)
+            .help(row.state.title)
+        }
+        .modifier(ServiceRowFeedback(color: model.foreground))
+        .contextMenu { WorkspaceServiceActions(model: model, row: row, protected: protected) }
+    }
+}
+
+/// Hover spans the row, but only the button being pressed draws feedback during a click.
+private struct ServiceRowFeedback: ViewModifier {
+    let color: Color
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(ServiceButtonStyle(color: color))
+            .onHover { hovered = $0 }
+            .overlayPreferenceValue(Pressed.self) { pressed in
+                if !pressed {
+                    ButtonFeedbackOverlay(pressed: false, hovered: hovered, style: FeedbackButtonStyle(color: color))
+                }
+            }
+    }
+
+    private struct ServiceButtonStyle: ButtonStyle {
+        let color: Color
+
+        func makeBody(configuration: Configuration) -> some View {
+            FeedbackButtonStyle(showsHover: false, color: color)
+                .makeBody(configuration: configuration)
+                .preference(key: Pressed.self, value: configuration.isPressed)
+        }
+    }
+
+    private struct Pressed: PreferenceKey {
+        static var defaultValue: Bool { false }
+
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
     }
 }
 
@@ -128,7 +195,6 @@ struct WorkspaceServicePort: View {
                     Text(verbatim: ":\(endpoint.port)").foregroundColor(web ? .accentColor : .secondary)
                         .frame(minHeight: WorkspaceMetrics.buttonSide)
                 }
-                .buttonStyle(.feedback)
                 .help(web ? localized("Open Local Address") : localized("Copy Address"))
             } else {
                 Text(verbatim: row.port.map { ":\($0)" } ?? "—").foregroundStyle(.secondary)

@@ -221,6 +221,7 @@ struct WorkspaceServiceTableRow: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             WorkspaceServicePort(model: model, row: row, protected: protected)
+                .buttonStyle(.feedback)
                 .frame(width: 56)
                 .allowsHitTesting(row.primary != nil && !protected)
             Group {

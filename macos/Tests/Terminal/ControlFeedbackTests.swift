@@ -450,6 +450,72 @@ struct ControlFeedbackTests {
         #expect(original.width >= NSHostingView(rootView: Button("Hide Preview") {}).intrinsicContentSize.width)
     }
 
+    @Test(arguments: [CGFloat(160), 236])
+    func projectServicesShareRowFeedback(width: CGFloat) throws {
+        let model = TerminalSidebarModel()
+        model.resize(to: width + 2 * TerminalSidebarModel.inset)
+        let projectID = UUID()
+        model.servicePage.expanded.insert(projectID)
+        let process = WorkspaceServiceProcess(
+            id: .init(pid: 333, seconds: 100, microseconds: 0), group: 333, tty: 34, foreground: 234,
+            ancestors: [], name: "Web", directory: nil, memory: nil, cpu: nil,
+            endpoints: [.init(host: "127.0.0.1", port: 5173)]
+        )
+        let row = WorkspaceServiceRow(
+            id: .observed(process.id), project: nil, name: "Web", state: .listening, command: nil,
+            run: nil, target: nil, source: nil, processes: [process], started: nil, reason: nil
+        )
+        let host = NSHostingView(rootView: WorkspaceServiceGroup(
+            model: model, projectID: projectID, page: model.servicePage, rows: [row], protected: false
+        )
+        .buttonStyle(.feedback)
+        .padding(.horizontal, model.workspaceRowInset)
+        .padding(.vertical, 5)
+        .frame(width: width)
+        .background(Color.white)
+        .environment(\.sidebarRowSize, .medium)
+        .environment(\.colorScheme, .light))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+
+        for y: CGFloat in [20, 50] {
+            try probe.checkRow(y: y, inset: model.workspaceRowInset, hoverX: 65, height: 30)
+        }
+        // The port follows "Web" even when the sidebar grows. It shares the
+        // row hover but pressing it must not press the details button.
+        let portX: CGFloat = width == 160 ? 85 : 115
+        try probe.checkRow(y: 50, inset: model.workspaceRowInset, hoverX: portX, height: 30)
+
+        // Sample above the text and keep the pointer inside through mouse-down.
+        // A separate hover layer would darken the press beyond the disclosure.
+        func pressContrast(x: CGFloat, y: CGFloat) throws -> [CGFloat] {
+            let columns: [CGFloat] = [16, portX, width - 16]
+            let sampleY = y - 9
+            let idle = try probe.sample(at: columns, y: sampleY)
+            try probe.hover(true, x: x, y: y)
+            _ = try probe.waitForStablePixels(
+                "Missing row hover before pressing at (\(x), \(y))",
+                read: { try probe.sample(at: columns, y: sampleY) },
+                when: { idle[0] - $0[0] > 0.04 }
+            )
+            try probe.send(.leftMouseDown, x: x, y: y)
+            let pressed = try probe.sample(at: columns, y: sampleY)
+            try probe.cancelPress(y: y)
+            try probe.hover(false, x: x, y: y)
+            try probe.waitForIdle(idle, at: columns, y: sampleY)
+            return columns.indices.map { idle[$0] - pressed[$0] }
+        }
+
+        let disclosure = try pressContrast(x: 65, y: 20)[0]
+        try #require(disclosure > 0.1)
+        let details = try pressContrast(x: portX - 36, y: 50)
+        for contrast in details { #expect(abs(contrast - disclosure) < 0.01) }
+        let port = try pressContrast(x: portX, y: 50)
+        #expect(port[0] == 0 && port[2] == 0)
+        #expect(abs(port[1] - disclosure) < 0.01)
+    }
+
     @Test(arguments: [CGFloat(300), 450, 768, 1440])
     func serviceLabelsAndGapsShareOneRowTarget(width: CGFloat) throws {
         let model = TerminalSidebarModel()
