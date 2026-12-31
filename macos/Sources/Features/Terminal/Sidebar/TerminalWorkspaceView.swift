@@ -128,6 +128,7 @@ struct TerminalWorkspaceView: View {
                         Button("Add Current Directory as Project") { model.addDirectory(of: focused) }
                     }
                     Divider()
+                    Button("Persistent Sessions…") { model.toolRequest = .init(page: .persistentSessions) }
                     Button("Compact Mode") { model.current.window?.terminalController?.showLightSidebar(nil) }
                     Button("Hide Sidebar") { model.current.window?.terminalController?.toggleTerminalSidebar(nil) }
                 }
@@ -323,6 +324,9 @@ struct TerminalWorkspaceView: View {
                     Button("Recent Conversations") { model.historyProject = project }
                     Divider()
                 }
+                Button("Persistent Sessions…") {
+                    model.newSessionRequest = .init(project: project, persistent: true)
+                }
                 WorkspaceToolMenu(model: model, project: project)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: metrics.labelSize)).workspaceIconFrame()
@@ -354,6 +358,7 @@ struct TerminalWorkspaceView: View {
         }
         .contextMenu {
             Button("New Session…") { model.newSessionRequest = .init(project: project) }
+            Button("Persistent Sessions…") { model.newSessionRequest = .init(project: project, persistent: true) }
             Button("New Shell") { model.openSession(in: project) }
             Button("New Task Group…") { model.groupRequest = .init(project: project) }
             Divider()

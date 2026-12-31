@@ -4,11 +4,38 @@ import Combine
 @MainActor
 final class WorkspaceCanvas: ObservableObject {
     weak var model: TerminalSidebarModel?
-    @Published var layout: WorkspaceCanvasLayout
-    @Published var selection: Set<UUID> = []
+    // Panning changes geometry on every pointer event. Only a change in
+    // magnification also needs to update the toolbar and its menus.
+    @MainActor final class Viewport: ObservableObject {
+        @Published var layout: WorkspaceCanvasLayout
+
+        init(_ layout: WorkspaceCanvasLayout) {
+            self.layout = layout
+        }
+    }
+
+    let viewport: Viewport
+    var layout: WorkspaceCanvasLayout {
+        get { viewport.layout }
+        set {
+            if newValue.scale != viewport.layout.scale { objectWillChange.send() }
+            viewport.layout = newValue
+        }
+    }
+
+    @Published var selection: Set<UUID> = [] {
+        didSet {
+            if selection.count == 1 { endpoint = selection.first }
+            if let endpoint, !selection.contains(endpoint) { self.endpoint = nil }
+        }
+    }
+    var endpoint: UUID?
+    @Published var creatingNeighbor = false
     @Published var marquee: CGRect?
     @Published var guides = [WorkspaceCanvasLayout.Guide]()
-    weak var inputView: NSView?
+    weak var inputView: WorkspaceCanvasInput.InputView?
+    @Published var inline: WorkspaceCanvasInline?
+    @Published var inlineUnavailable = false
     @Published var editing: UUID? {
         didSet {
             guard oldValue != nil, editing == nil else { return }
@@ -22,7 +49,7 @@ final class WorkspaceCanvas: ObservableObject {
     init(_ model: TerminalSidebarModel) {
         self.model = model
         let saved = model.windowCanvasLayout
-        layout = saved ?? WorkspaceCanvasLayout()
+        viewport = Viewport(saved ?? WorkspaceCanvasLayout())
         needsFit = saved == nil
         if let id = model.focusedSession?.id { selection = [id] }
     }
@@ -55,20 +82,37 @@ final class WorkspaceCanvas: ObservableObject {
 
     func update(size: CGSize) {
         self.size = size
-        let ids = self.ids
-        if layout.frames.keys.allSatisfy({ !ids.contains($0) }) { needsFit = true }
-        layout.reconcile(ids)
-        for id in layout.resized { applySize(id) }
+        let batches = sections.flatMap(\.canvasGroups)
+        let ids = batches.flatMap(\.ids)
+        if Set(layout.frames.keys).isDisjoint(with: ids) { needsFit = true }
+        layout.reconcile(ids, groups: batches, width: size.width)
         selection.formIntersection(ids)
         if let editing, !ids.contains(editing) { self.editing = nil }
         if needsFit, size.width > 0, size.height > 0, !ids.isEmpty {
             layout.fit(in: size)
             needsFit = false
         }
+        // A sibling or note can disappear during IME composition. Preserve
+        // the live viewport only while the same renderer is still selected.
+        if let inline, selected !== inline.surface || !repositionInline(in: size) {
+            endInline()
+        }
+        for id in layout.resized where id != inline?.surface.id { applySize(id) }
         save()
     }
 
+    private func repositionInline(in size: CGSize) -> Bool {
+        guard let inline, let frame = layout.frames[inline.surface.id] else { return false }
+        return inline.reposition(card: layout.screen(frame, in: size), in: size)
+    }
+
     func resizeViewport(_ next: CGSize) {
+        // Keep a live card at its current scale while the window resizes.
+        if repositionInline(in: next) {
+            size = next
+            return
+        }
+        endInline()
         var fitted = layout
         fitted.fit(in: size)
         size = next
@@ -80,12 +124,13 @@ final class WorkspaceCanvas: ObservableObject {
     }
 
     func restoreBrowsingFocus() {
-        guard model?.canvas === self, editing == nil, let inputView,
+        guard model?.canvas === self, editing == nil, inline == nil, let inputView,
               let window = inputView.window, window.attachedSheet == nil else { return }
         window.makeFirstResponder(inputView)
     }
 
     func locate(_ surface: Ghostty.SurfaceView) {
+        endInline()
         editing = nil
         restoreBrowsingFocus()
         if layout.frames[surface.id] == nil { update(size: size) }
@@ -95,9 +140,9 @@ final class WorkspaceCanvas: ObservableObject {
         model?.current.window?.invalidateRestorableState()
     }
 
-    func arrange() {
+    func arrange(grid: Bool = false) {
         let targets = selection.count > 1 ? ids.filter(selection.contains) : ids
-        layout.arrange(targets)
+        layout.arrange(targets, groups: grid ? [] : sections.flatMap(\.canvasGroups), width: size.width)
         layout.fit(in: size)
         save()
     }
@@ -112,27 +157,36 @@ final class WorkspaceCanvas: ObservableObject {
         }
     }
 
+    func activateCard(_ id: UUID) {
+        guard inputView?.isDragging != true, model?.canvas === self, editing == nil, ids.contains(id) else { return }
+        // VoiceOver can reach a different card without a mouse-down first.
+        let returning = inline != nil
+        endInline()
+        selection = [id]
+        model?.objectWillChange.send()
+        if !returning { enter() }
+    }
+
     func enter() {
-        guard let model, model.canvas === self else { return }
+        guard inputView?.isDragging != true, let model, model.canvas === self, inline == nil, editing == nil else { return }
         if let surface = selected {
-            model.selectSession(surface, enteringFromCanvas: true)
+            // A paused launch has no PTY to mount. Its recovery controls
+            // live on the complete terminal page.
+            if surface.surface == nil {
+                openFullTerminal()
+            } else {
+                beginInline(surface)
+            }
         } else if let id = selection.first, selection.count == 1, groups.contains(where: { $0.id == id }) {
             editNote(id)
         }
     }
 
     func editNote(_ id: UUID) {
-        guard let group = groups.first(where: { $0.id == id }), !WorkspaceServices.shared.hidden else { return }
+        guard inline == nil, let group = groups.first(where: { $0.id == id }), !WorkspaceServices.shared.hidden else { return }
         if group.note == nil {
             WorkspaceCatalog.shared.setCanvasNote("", for: id)
-            let anchor = sessions.first { $0.workspaceSession.groupID == id }
-            if let anchor, let frame = layout.frames[anchor.id] {
-                var note = CGRect(x: frame.maxX + 28, y: frame.minY, width: 340, height: 232)
-                while layout.frames.values.contains(where: { $0.intersects(note) }) {
-                    note.origin.y += note.height + 28
-                }
-                layout.frames[id] = note
-            }
+            update(size: size)
         }
         selection = [id]
         layout.locate(id, in: size)
@@ -187,6 +241,7 @@ extension TerminalSidebarModel {
 
     var coversTerminal: Bool { showsServices || canvas != nil }
     var canvasTitle: String {
+        if canvas?.inline != nil { return localized("Back to Browsing") }
         if canvas != nil { return localized("Terminal View") }
         return canvasInput == nil ? localized("Session Canvas") : localized("Back to Canvas")
     }
@@ -211,6 +266,7 @@ extension TerminalSidebarModel {
 
     func closeCanvas(restoreFocus: Bool = true) {
         guard let canvas else { return }
+        canvas.endInline()
         if savedCanvas != canvas.layout { canvas.save() }
         if !canvas.layout.resized.isEmpty {
             for surface in canvas.sessions where surface.canvasContentSize != nil { surface.canvasContentSize = nil }
@@ -233,8 +289,14 @@ extension TerminalController {
         guard sidebar.mode == .workspace else { return }
         if let event = NSApp.currentEvent, event.type == .keyDown {
             guard !event.isARepeat else { return }
-            (window as? TerminalWindow)?.consumeShortcutPress(event)
+            (window as? TerminalWindow)?.consumeCanvasShortcut(event)
         }
-        if sidebar.canvas == nil { sidebar.openCanvas() } else { sidebar.closeCanvas() }
+        if let canvas = sidebar.canvas, canvas.inline != nil {
+            canvas.endInline()
+        } else if sidebar.canvas == nil {
+            sidebar.openCanvas()
+        } else {
+            sidebar.closeCanvas()
+        }
     }
 }

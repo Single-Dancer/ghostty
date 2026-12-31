@@ -57,7 +57,7 @@ extension WorkspaceSnapshot {
             }
             // Automatic titles may include user input, including passwords.
             return .pane(Pane(id: surface.id, title: surface.titleOverride, directory: directory, session: membership,
-                              checkout: surface.workspaceCheckout, agent: agent))
+                              checkout: surface.workspaceCheckout, agent: agent, persistent: surface.workspacePersistent))
         }
     }
 

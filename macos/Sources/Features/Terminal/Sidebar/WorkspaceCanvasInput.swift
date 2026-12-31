@@ -15,10 +15,12 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
     final class InputView: NSView {
         var canvas: WorkspaceCanvas
         private enum Gesture {
-            case pan, box, move(UUID), resize(UUID)
+            case pan, box, move(UUID, Set<UUID>), resize(UUID)
         }
         private var drag: (gesture: Gesture, point: CGPoint, layout: WorkspaceCanvasLayout)?
+        var isDragging: Bool { drag != nil }
         private var zoomWheel = false
+        private var navigationKeys = Set<UInt16>()
 
         init(canvas: WorkspaceCanvas) {
             self.canvas = canvas
@@ -39,24 +41,42 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
             canvas.restoreBrowsingFocus()
         }
 
+        // AppKit can deliver the rest of a gesture to its original view
+        // after Return has already moved focus into a terminal.
+        private func beginViewportChange(_ phase: NSEvent.Phase, momentum: NSEvent.Phase = []) -> Bool {
+            guard drag == nil else { return false }
+            if canvas.inline != nil, phase != .began, !phase.isEmpty || !momentum.isEmpty {
+                if phase == .ended || phase == .cancelled || momentum == .ended { canvas.save() }
+                return false
+            }
+            canvas.endInline()
+            return true
+        }
+
         override func magnify(with event: NSEvent) {
-            guard drag == nil else { return }
+            guard beginViewportChange(event.phase) else { return }
             canvas.layout.zoom(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil), in: bounds.size)
             if event.phase.isEmpty || event.phase == .ended { canvas.save() }
         }
 
         override func scrollWheel(with event: NSEvent) {
-            guard drag == nil else { return }
+            guard beginViewportChange(event.phase, momentum: event.momentumPhase) else { return }
             if event.phase == .began || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
                 zoomWheel = event.modifierFlags.contains(.command)
             }
             let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 14
+            let dx = event.scrollingDeltaX * step
             let dy = event.scrollingDeltaY * step
             if zoomWheel {
-                canvas.layout.zoom(by: exp(dy * 0.008), at: convert(event.locationInWindow, from: nil), in: bounds.size)
-            } else {
-                canvas.layout.center.x -= event.scrollingDeltaX * step / canvas.layout.scale
-                canvas.layout.center.y -= dy / canvas.layout.scale
+                if dy != 0 {
+                    canvas.layout.zoom(by: exp(dy * 0.008), at: convert(event.locationInWindow, from: nil), in: bounds.size)
+                }
+            } else if dx != 0 || dy != 0 {
+                // Publish both axes together, without a partial viewport between them.
+                let layout = canvas.layout
+                canvas.layout.center = CGPoint(
+                    x: layout.center.x - dx / layout.scale,
+                    y: layout.center.y - dy / layout.scale)
             }
             // Avoid invalidating every native tab on each trackpad sample.
             if event.phase == .ended || event.momentumPhase == .ended || !event.hasPreciseScrollingDeltas {
@@ -64,23 +84,58 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
             }
         }
 
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard drag == nil else { return nil }
+            let point = convert(event.locationInWindow, from: nil)
+            guard let id = card(at: point), canvas.sessions.contains(where: { $0.id == id }) else { return nil }
+            canvas.endInline()
+            canvas.selection = [id]
+            canvas.model?.objectWillChange.send()
+            let menu = NSMenu()
+            let full = menu.addItem(withTitle: localized("Open in Full Terminal"),
+                                    action: #selector(openFullTerminal), keyEquivalent: "\r")
+            full.keyEquivalentModifierMask = [.command, .control]
+            full.target = self
+            if !WorkspaceServices.shared.hidden {
+                menu.addItem(withTitle: localized("New Shell Beside Session"),
+                             action: #selector(newNeighbor), keyEquivalent: "").target = self
+            }
+            return menu
+        }
+
+        @objc private func openFullTerminal() { canvas.openFullTerminal() }
+        @objc private func newNeighbor() { canvas.newNeighbor() }
+
+        private func card(at point: CGPoint) -> UUID? {
+            let layout = canvas.layout
+            return canvas.orderedIDs.reversed().first {
+                guard let frame = layout.frames[$0] else { return false }
+                return layout.screen(frame, in: bounds.size).contains(point)
+            }
+        }
+
         override func mouseDown(with event: NSEvent) {
+            let returning = canvas.inline != nil
+            canvas.endInline()
             window?.makeFirstResponder(self)
             let point = convert(event.locationInWindow, from: nil)
             let layout = canvas.layout
             let multi = !event.modifierFlags.isDisjoint(with: [.shift, .command])
-            guard let id = canvas.orderedIDs.reversed().first(where: {
-                guard let frame = layout.frames[$0] else { return false }
-                return layout.screen(frame, in: bounds.size).contains(point)
-            }), let frame = layout.frames[id] else {
+            guard let id = card(at: point), let frame = layout.frames[id] else {
                 canvas.selection = []
                 drag = (multi ? .box : .pan, point, layout)
+                canvas.model?.objectWillChange.send()
+                return
+            }
+            if returning {
+                canvas.selection = [id]
                 canvas.model?.objectWillChange.send()
                 return
             }
             let rect = layout.screen(frame, in: bounds.size)
             if multi {
                 canvas.selection.formSymmetricDifference([id])
+                if canvas.selection.contains(id) { canvas.endpoint = id }
             } else if !canvas.selection.contains(id) || event.clickCount == 2 {
                 canvas.selection = [id]
             }
@@ -91,7 +146,7 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
             } else if point.x >= rect.maxX - 14 || point.y >= rect.maxY - 14 {
                 drag = (.resize(id), point, layout)
             } else if point.y <= rect.minY + 52 {
-                drag = (.move(id), point, layout)
+                drag = (.move(id, canvas.movingIDs), point, layout)
             }
         }
 
@@ -109,9 +164,9 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
                 canvas.marquee = box
                 canvas.selection = Set(layout.frames.filter { layout.screen($0.value, in: bounds.size).intersects(box) }.keys)
                 return
-            case .move(let id):
-                (layout, canvas.guides) = layout.move(canvas.selection, anchor: id, delta: delta,
-                                                      snap: !event.modifierFlags.contains(.option))
+            case .move(let id, let moving):
+                (layout, canvas.guides) = layout.move(moving, anchor: id, delta: delta,
+                                                     snap: !event.modifierFlags.contains(.option))
             case .resize(let id):
                 guard let frame = layout.frames[id] else { return }
                 let rect = layout.screen(frame, in: bounds.size)
@@ -127,8 +182,13 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
+            finishDrag()
+        }
+
+        private func finishDrag() {
             guard let drag else { return }
             self.drag = nil
+            guard canvas.model?.canvas === canvas else { return }
             canvas.marquee = nil
             canvas.guides = []
             if case .resize(let id) = drag.gesture { canvas.applySize(id) }
@@ -136,34 +196,48 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
             canvas.save()
         }
 
+        override func resignFirstResponder() -> Bool {
+            guard super.resignFirstResponder() else { return false }
+            finishDrag()
+            // Allow repeats while browsing, but never finish the same physical
+            // key press in a terminal after an activation or a tab switch.
+            (window as? TerminalWindow)?.consumedShortcutKeys.formUnion(navigationKeys)
+            navigationKeys.removeAll()
+            return true
+        }
+
+        override func keyUp(with event: NSEvent) {
+            if navigationKeys.remove(event.keyCode) == nil { super.keyUp(with: event) }
+        }
+
         override func keyDown(with event: NSEvent) {
             guard let window, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else {
                 super.keyDown(with: event)
                 return
             }
+            guard window.firstResponder === self, canvas.inline == nil, canvas.editing == nil,
+                  canvas.model?.canvas === canvas else { return }
             switch event.keyCode {
             case 36, 76, 53:
                 guard !event.isARepeat else { return }
-                (window as? TerminalWindow)?.consumeShortcutPress(event)
+                (window as? TerminalWindow)?.consumeCanvasShortcut(event)
                 if event.keyCode == 53 {
                     canvas.model?.closeCanvas()
                     return
                 }
                 canvas.enter()
-                // Native tabs have separate responder chains. Repeats and key-up
-                // now arrive at the selected tab, possibly over a shell draft.
-                if let selected = window.tabGroup?.selectedWindow as? TerminalWindow, selected !== window {
-                    selected.consumeShortcutPress(event)
+            case 48, 123...126:
+                guard drag == nil else {
+                    navigationKeys.remove(event.keyCode)
+                    (window as? TerminalWindow)?.consumeCanvasShortcut(event)
+                    return
                 }
-            case 48:
-                let ids = canvas.ids
-                guard !ids.isEmpty else { return }
-                let index = canvas.selection.first.flatMap { ids.firstIndex(of: $0) } ?? -1
-                let next = ids[(index + (event.modifierFlags.contains(.shift) ? -1 : 1) + ids.count) % ids.count]
-                canvas.selection = [next]
-                canvas.layout.locate(next, in: bounds.size)
-                canvas.model?.objectWillChange.send()
-                canvas.save()
+                if navigationKeys.insert(event.keyCode).inserted {
+                    for case let tab as TerminalWindow in window.tabGroup?.windows ?? [] where tab !== window {
+                        tab.consumeShortcutPress(event)
+                    }
+                }
+                canvas.navigate(keyCode: event.keyCode, extending: event.modifierFlags.contains(.shift))
             default: break
             }
         }
@@ -173,7 +247,11 @@ struct WorkspaceCanvasInput: NSViewRepresentable {
 extension WorkspaceCanvas {
     var orderedIDs: [UUID] {
         let order = ids
-        return order.filter { !selection.contains($0) } + order.filter(selection.contains)
+        let selected = order.filter(selection.contains)
+        guard let endpoint, selected.count > 1, selected.contains(endpoint) else {
+            return order.filter { !selection.contains($0) } + selected
+        }
+        return order.filter { !selection.contains($0) } + selected.filter { $0 != endpoint } + [endpoint]
     }
 
     func applySize(_ id: UUID) {

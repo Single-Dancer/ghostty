@@ -166,6 +166,8 @@ class SurfaceScrollView: NSView {
 
     override func layout() {
         super.layout()
+        // A canvas overlay can temporarily host the same native renderer.
+        guard surfaceView.superview === documentView else { return }
 
         // Fill entire bounds with scroll view
         scrollView.frame = bounds
@@ -198,6 +200,7 @@ class SurfaceScrollView: NSView {
     /// actual terminal rendering) always fills exactly the visible portion of the document view,
     /// so the renderer only needs to render what's currently on screen.
     private func synchronizeSurfaceView() {
+        guard surfaceView.superview === documentView else { return }
         let visibleRect = scrollView.contentView.documentVisibleRect
         surfaceView.frame.origin = visibleRect.origin
     }
@@ -209,6 +212,7 @@ class SurfaceScrollView: NSView {
         // Only update the pty if we have a valid (non-zero) content size. The content size
         // can be zero when this is added early to a view, or to an invisible hierarchy.
         // Practically, this happened in the Little Terminal.
+        guard surfaceView.superview === documentView else { return }
         let width = scrollView.contentSize.width
         let height = surfaceView.frame.height
         if width > 0 && height > 0 {

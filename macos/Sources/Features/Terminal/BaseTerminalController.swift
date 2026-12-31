@@ -316,8 +316,11 @@ class BaseTerminalController: NSWindowController,
     ) {
         for surface in oldTree where !newTree.contains(surface) {
             if surfaceControllers.object(forKey: surface) === controller {
+                // An undo record can keep a removed terminal alive.
+                surface.workspaceAgent?.conductor?.revoke()
                 WorkspaceProcessMonitor.removing(surface)
                 surfaceControllers.removeObject(forKey: surface)
+                surface.releasePersistentClientIfClosed()
             }
         }
 
@@ -383,11 +386,19 @@ class BaseTerminalController: NSWindowController,
         }
     }
 
+    // A background tab can lend its renderer to the selected tab's canvas.
+    // Only removing that renderer should end its live input session.
+    private func endInlineIfRemoving(_ surface: Ghostty.SurfaceView) {
+        let board = (surface.window as? TerminalWindow)?.terminalController?.sidebar.canvas
+        if board?.inline?.surface === surface { board?.endInline() }
+    }
+
     /// Called when the surfaceTree variable changed.
     ///
     /// Subclasses should call super first.
     func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
         for surfaceView in from where !to.contains(surfaceView) {
+            endInlineIfRemoving(surfaceView)
             cancelPendingClipboardConfirmation(for: surfaceView)
         }
 
@@ -405,9 +416,8 @@ class BaseTerminalController: NSWindowController,
         for surfaceView in surfaceTree {
             // Our focus state requires that this window is key and our currently
             // focused surface is the surface in this view.
-            let focused: Bool = (window?.isKeyWindow ?? false) &&
-                surfaceView == focusedSurface &&
-                surfaceView.isFirstResponder
+            let focused: Bool = surfaceView.isCanvasInput ? surfaceView.window?.isKeyWindow == true :
+                (window?.isKeyWindow == true && surfaceView == focusedSurface && surfaceView.isFirstResponder)
             surfaceView.focusDidChange(focused)
             if focused { newlyFocused = surfaceView }
         }
@@ -716,7 +726,7 @@ class BaseTerminalController: NSWindowController,
         guard let node = surfaceTree.root?.node(view: target) else { return }
         closeSurface(
             node,
-            withConfirmation: (notification.userInfo?["process_alive"] as? Bool) ?? false)
+            withConfirmation: target.workspacePersistent == nil && (notification.userInfo?["process_alive"] as? Bool == true))
     }
 
     @objc private func ghosttyDidNewSplit(_ notification: Notification) {
@@ -905,7 +915,7 @@ class BaseTerminalController: NSWindowController,
     // needs to pair a modifier press with a release after the preview closes.
     func modifierEventTargets(isMainWindow: Bool) -> [Ghostty.SurfaceView] {
         let direct = isMainWindow && !WorkspaceOverview.containsEvent(from: window) ? focusedSurface : nil
-        return surfaceTree.filter { $0 !== direct }
+        return surfaceTree.filter { $0 !== direct && !$0.isCanvasInput }
     }
 
     private func localEventFlagsChanged(_ event: NSEvent) -> NSEvent? {
@@ -1279,6 +1289,7 @@ class BaseTerminalController: NSWindowController,
     func windowWillClose(_ notification: Notification) {
         guard let window else { return }
 
+        for surfaceView in surfaceTree { endInlineIfRemoving(surfaceView) }
         Self.updateSurfaceControllers(self, from: surfaceTree, to: .init())
         for surfaceView in surfaceTree {
             cancelPendingClipboardConfirmation(for: surfaceView)
@@ -1324,6 +1335,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        (self as? TerminalController)?.sidebar.canvas?.endInline()
         // Becoming/losing key means we have to notify our surface(s) that we have focus
         // so things like cursors blink, pty events are sent, etc.
         self.syncFocusToSurfaceTree()
@@ -1334,9 +1346,11 @@ class BaseTerminalController: NSWindowController,
     }
 
     func syncSurfaceTreeOcclusionState() {
-        let visible = self.window?.occlusionState.contains(.visible) == true &&
+        let treeVisible = self.window?.occlusionState.contains(.visible) == true &&
             (self as? TerminalController)?.sidebar.canvas == nil
         for view in surfaceTree {
+            let board = (view.window as? TerminalWindow)?.terminalController?.sidebar.canvas
+            let visible = board?.inline?.surface === view ? view.window?.occlusionState.contains(.visible) == true : treeVisible
             if let surface = view.surface, view.isWindowVisible != visible {
                 ghostty_surface_set_occlusion(surface, visible)
                 view.isWindowVisible = visible
@@ -1724,7 +1738,7 @@ extension BaseTerminalController {
 
         // Preserve the prior behavior for confirmation types other than an
         // OSC 52 read: only the controller's selected surface may present it.
-        guard target == focusedSurface else {
+        guard target == focusedSurface || target.isCanvasInput else {
             target.pendingClipboardConfirmation = nil
             return
         }
@@ -1734,13 +1748,16 @@ extension BaseTerminalController {
     private func presentClipboardConfirmation(
         _ request: Ghostty.ClipboardConfirmationRequest
     ) -> Bool {
-        guard clipboardConfirmation == nil, let window else { return false }
+        // Inline responders can belong to a different native tab. Present
+        // consent over the surface the user is actually interacting with.
+        let parent = request.surface?.isCanvasInput == true ? request.surface?.window : window
+        guard clipboardConfirmation == nil, let parent else { return false }
 
         clipboardConfirmation = ClipboardConfirmationController(
             confirmation: request,
             delegate: self
         )
-        window.beginSheet(clipboardConfirmation!.window!)
+        parent.beginSheet(clipboardConfirmation!.window!)
         return true
     }
 
@@ -1750,7 +1767,7 @@ extension BaseTerminalController {
         guard clipboardConfirmation === confirmation else { return }
         clipboardConfirmation = nil
         if let confirmationWindow = confirmation.window {
-            window?.endSheet(confirmationWindow)
+            confirmationWindow.sheetParent?.endSheet(confirmationWindow)
         }
     }
 

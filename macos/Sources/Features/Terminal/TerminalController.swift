@@ -1516,6 +1516,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         return true
     }
 
+    private static func closeDetail(_ windows: [NSWindow]) -> String.LocalizationValue {
+        for window in windows {
+            if let owner = window.windowController as? TerminalController,
+               owner.surfaceTree.contains(where: { $0.workspacePersistent != nil }) {
+                return "Regular sessions will close. Persistent sessions will disconnect and keep running."
+            }
+        }
+        return "All terminal sessions in this window will be terminated."
+    }
+
     @IBAction override func closeWindow(_ sender: Any?) {
         guard let window = window else { return }
 
@@ -1537,7 +1547,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // attached to the window that needs confirmation.
             confirmControllers[0].confirmClose(
                 messageText: "Close Window?",
-                informativeText: "All terminal sessions in this window will be terminated.",
+                informativeText: Self.closeDetail(windows),
             ) {
                 self.closeWindowImmediately()
             }
@@ -1564,7 +1574,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         for controller in controllers {
             let response = await controller.confirmCloseAsync(
                 messageText: "Close Window?",
-                informativeText: "All terminal sessions in this window will be terminated.",
+                informativeText: Self.closeDetail([window]),
             )
 
             if [.OK, .alertFirstButtonReturn].contains(response) {

@@ -91,6 +91,8 @@ final class WorkspaceAgentSession: ObservableObject {
     var sessionID: UUID? { history.sessionID }
     var resumableID: UUID? { history.resumableID }
     private var channel: WorkspaceAgentChannel?
+    var conductorRoute: UUID? { channel?.token }
+    @Published var conductor: WorkspaceConductor?
     private var lastGroup: pid_t?
     private(set) var serviceProcess: WorkspaceProcessID?
     private var wrapperFailure: Bool?
@@ -145,6 +147,10 @@ final class WorkspaceAgentSession: ObservableObject {
         if let assignment = config.workspaceAssignment {
             guard let executable = Bundle.main.executablePath else { throw WorkspaceLaunchError.missingExecutable }
             let isolation = assignment.isolation
+            if assignment.canStart != nil, surface.workspaceSession.projectID != launchProjectID {
+                _ = assignment.take()
+                throw WorkspaceLaunchError.directoryChanged
+            }
             let prompt = try assignment.takeForLaunch()
             config.command = try tool.command(
                 executable: executable, resumeID: sessionID, assigned: prompt != nil, expectedRoot: assignment.root,
@@ -155,6 +161,7 @@ final class WorkspaceAgentSession: ObservableObject {
         }
         channel = listener
         config.environmentVariables[WorkspaceAgentHook.route] = listener.token.uuidString
+        config.environmentVariables["GHOSTTY_WORKSPACE_CLI"] = Bundle.main.executablePath
         config.environmentVariables["GHOSTTY_WORKSPACE_DIRECTORY"] = resolved
         // The controller attaches the new surface after this initializer returns.
         Task { @MainActor [weak self] in self?.saveTask() }
@@ -228,6 +235,7 @@ final class WorkspaceAgentSession: ObservableObject {
             let leader = getsid(group) == group ? TerminalShell.leader(group: group) : WorkspaceProcessID.read(group)
             serviceProcess = leader.flatMap { getpgid($0.pid) == group ? $0 : nil }
         }
+        if lastGroup != group { conductor?.revoke() }
         lastGroup = group
 
         switch message {
@@ -241,6 +249,7 @@ final class WorkspaceAgentSession: ObservableObject {
         case .event(let event):
             guard accepts(event, finished: finished) else { return false }
             track(event)
+            if event.kind == .ended || conductor?.conversation != sessionID { conductor?.revoke() }
             if !finished || status.acceptsLateFailure(event) {
                 let now = Date()
                 update(event) { status in
@@ -327,7 +336,10 @@ final class WorkspaceAgentSession: ObservableObject {
         if changedRequests {
             NotificationCenter.default.post(name: .workspacePendingSignalsDidChange, object: self)
         }
-        if changedLiveness { WorkspaceConversationRegistry.shared.changed() }
+        if changedLiveness {
+            conductor?.revoke()
+            WorkspaceConversationRegistry.shared.changed()
+        }
         if changedBadge { notifySidebar() }
         if changedTurn { saveTask() }
     }

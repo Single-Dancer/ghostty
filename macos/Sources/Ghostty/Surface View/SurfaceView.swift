@@ -142,9 +142,17 @@ extension Ghostty {
 
                 // If our surface is not healthy, then we render an error view over it.
                 if surfaceView.isCheckingWorkspace {
-                    ProgressView("Verifying worktree…")
+                    if surfaceView.workspacePersistent != nil {
+                        ProgressView("Checking session…")
+                    } else {
+                        ProgressView("Verifying worktree…")
+                    }
                 } else if let pending = surfaceView.pendingWorkspaceLaunch {
-                    WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
+                    if pending.workspacePersistent != nil {
+                        WorkspacePersistentRecoveryView(surface: surfaceView)
+                    } else {
+                        WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
+                    }
                 } else if !surfaceView.healthy {
                     Rectangle().fill(ghostty.config.backgroundColor)
                     SurfaceRendererUnhealthyView()
@@ -583,6 +591,8 @@ extension Ghostty {
         var workspaceSession = WorkspaceSession()
         var workspaceAgent: WorkspaceAgent?
         var workspaceAssignment: WorkspaceAssignment?
+        var workspacePersistent: WorkspacePersistentSession?
+        var connectPersistent = false
         var workspaceProjectDirectory: URL?
         var workspaceWorktree: WorkspaceWorktree?
         var inheritedWorkspaceProjectID: UUID?
@@ -1115,6 +1125,10 @@ extension Ghostty {
         }
 
         let work: DispatchWorkItem = .init {
+            // A delayed split change must not resign the renderer now in
+            // the canvas. Its sibling cannot become first responder there.
+            if from?.isCanvasInput == true { return }
+
             // If the callback runs before the surface is attached to a view
             // then the window will be nil. We just reschedule in that case.
             guard let window = to.window else {

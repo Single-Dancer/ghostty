@@ -11,7 +11,14 @@ extension Ghostty {
         var workspaceSession = WorkspaceSession() {
             didSet {
                 guard workspaceSession != oldValue else { return }
+                if let workspacePersistent, workspaceSession.projectID == oldValue.projectID,
+                   workspaceSession.groupID != oldValue.groupID {
+                    WorkspacePersistentStore.shared.updateMetadata(for: workspacePersistent, in: workspaceSession.projectID) {
+                        $0.groupID = workspaceSession.groupID
+                    }
+                }
                 if workspaceAgent != nil, workspaceSession.projectID != oldValue.projectID {
+                    workspaceAgent?.conductor?.revoke()
                     WorkspacePendingCenter.shared.scheduleRefresh()
                 }
                 // Zoom detaches the other splits. Invalidate their owner
@@ -195,7 +202,7 @@ extension Ghostty {
         // Returns true if quit confirmation is required for this surface to
         // exit safely.
         var needsConfirmQuit: Bool {
-            guard let surface = self.surface else { return false }
+            guard workspacePersistent == nil, let surface = self.surface else { return false }
             return ghostty_surface_needs_confirm_quit(surface)
         }
 
@@ -243,6 +250,8 @@ extension Ghostty {
         private var workspaceCheckError: Swift.Error?
         var workspaceCheckFailure: String? { workspaceCheckError?.localizedDescription }
         private(set) var workspaceCheckout: WorkspaceCheckout?
+        private(set) var workspacePersistent: WorkspacePersistentSession?
+        private(set) var persistentTTY: WorkspacePersistentTTY?
         private(set) var workspaceAgent: WorkspaceAgentSession?
         /// Follows the live pane through transfers and undo without archiving a command.
         let hasCustomCommand: Bool
@@ -456,6 +465,13 @@ extension Ghostty {
             var config = baseConfig ?? SurfaceConfiguration()
             if let title = config.workspaceTitle { titleOverride = title }
             workspaceCheckout = config.workspaceCheckout
+            if let session = config.workspacePersistent {
+                workspacePersistent = session
+                pendingWorkspaceLaunch = config
+                pwd = config.workingDirectory
+                if config.connectPersistent { beginPersistentConnection() }
+                return
+            }
             if workspaceSession.projectID != nil || config.workspaceAgent != nil || config.workspaceWorktree != nil {
                 do {
                     try config.prepareWorkspaceDirectory(in: .shared)
@@ -537,6 +553,55 @@ extension Ghostty {
             }
         }
 
+        var persistentSidebar: TerminalSidebarModel? {
+            (BaseTerminalController.controller(owning: self) as? TerminalController)?.sidebar
+        }
+
+        func reconnectPersistent() {
+            guard persistentSidebar?.mode == .workspace else { return }
+            beginPersistentConnection()
+        }
+
+        private func beginPersistentConnection() {
+            guard let session = workspacePersistent, let config = pendingWorkspaceLaunch,
+                  surface == nil, !isCheckingWorkspace else { return }
+            // Undo can leave two recovery views pointing at the same session.
+            // Reserve it synchronously, before either view probes tmux.
+            do {
+                try session.requireNoLocalClient()
+            } catch {
+                objectWillChange.send()
+                workspaceCheckError = error
+                return
+            }
+            workspaceCheckError = nil
+            isCheckingWorkspace = true
+            Task { @MainActor [weak self] in
+                defer { self?.isCheckingWorkspace = false }
+                // Initial creation reserves the session before the controller
+                // owns this view. Check its mode before probing either backend.
+                guard self?.persistentSidebar?.mode == .workspace else { return }
+                do {
+                    var connection = config
+                    if let tree = connection.workspaceWorktree, let project = connection.workspaceProjectDirectory {
+                        try await tree.validateGit(for: project)
+                        guard self?.persistentSidebar?.mode == .workspace else { return }
+                    }
+                    let details = try await session.connection(using: WorkspacePersistentTool())
+                    connection.command = details.command
+                    guard let self, self.persistentSidebar?.mode == .workspace,
+                          self.pendingWorkspaceLaunch?.workspacePersistent == session else { return }
+                    connection.workspaceSession = self.workspaceSession
+                    try connection.prepareWorkspaceDirectory(in: .shared)
+                    connection.initialInput = ""
+                    self.persistentTTY = details.tty
+                    self.startPendingWorkspace(connection)
+                } catch {
+                    self?.workspaceCheckError = error
+                }
+            }
+        }
+
         func releaseClosedLittleTerminal() {
             // AppKit may retain the view after close. Little Terminal has no
             // Undo, but a close callback from libghostty must unwind first.
@@ -546,8 +611,26 @@ extension Ghostty {
             }
         }
 
+        func releasePersistentClientIfClosed() {
+            guard let session = workspacePersistent else { return }
+            // Closing a tab retains the view for Undo. Wait for same-turn
+            // split transfers before releasing just the outer PTY.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, BaseTerminalController.controller(owning: self) == nil,
+                      self.surfaceModel != nil else { return }
+                var config = SurfaceConfiguration()
+                config.workspacePersistent = session
+                config.workspaceSession = self.workspaceSession
+                config.workingDirectory = self.pwd
+                config.inheritWorkspaceCheckout(self.workspaceCheckout)
+                self.pendingWorkspaceLaunch = config
+                self.persistentTTY = nil
+                self.surfaceModel = nil
+            }
+        }
+
         func retryWorkspaceLaunch(in directory: URL? = nil) throws {
-            guard !isCheckingWorkspace, var config = pendingWorkspaceLaunch, surface == nil else { return }
+            guard workspacePersistent == nil, !isCheckingWorkspace, var config = pendingWorkspaceLaunch, surface == nil else { return }
             try config.prepareWorkspaceDirectory(in: .shared, excluding: self, selection: directory)
             if let tree = config.workspaceWorktree {
                 checkWorkspace(tree, config: config)
@@ -808,6 +891,11 @@ extension Ghostty {
 
             set {
                 defer {
+                    if let workspacePersistent {
+                        WorkspacePersistentStore.shared.updateMetadata(for: workspacePersistent, in: workspaceSession.projectID) {
+                            $0.title = titleOverride
+                        }
+                    }
                     if let agent = workspaceAgent, let id = agent.sessionID, let projectID = agent.launchProjectID,
                        WorkspaceConversationRegistry.shared.surface(for: agent.tool, sessionID: id, excluding: self) == nil {
                         WorkspaceCatalog.shared.renameConversation(
@@ -930,7 +1018,7 @@ extension Ghostty {
             // so we send them here.
             let target = event.window ?? NSApp.keyWindow
             if (target as? TerminalShortcutWindow)?.consumeShortcutKeyContinuation(event) == true { return nil }
-            guard focused, !WorkspaceOverview.containsEvent(from: target) else { return event }
+            guard focused, isCanvasInput || !WorkspaceOverview.containsEvent(from: target) else { return event }
             // Command may have been pressed after Escape closed the popover.
             if (target as? TerminalWindow)?.consumeDisplayOptionsEscape(event) == true { return nil }
             self.keyUp(with: event)
@@ -1690,7 +1778,7 @@ extension Ghostty {
             guard let surface, let forwarded = overviewModifiers.forwardedFlags(
                 mods.rawValue, code: event.keyCode, modifier: mod,
                 pressed: action == GHOSTTY_ACTION_PRESS,
-                inOverview: WorkspaceOverview.containsEvent(from: event.window ?? NSApp.keyWindow)
+                inOverview: !isCanvasInput && WorkspaceOverview.containsEvent(from: event.window ?? NSApp.keyWindow)
             ) else { return }
             var key = event.ghosttyKeyEvent(action)
             key.mods = ghostty_input_mods_e(forwarded)
@@ -2144,6 +2232,7 @@ extension Ghostty {
             case isUserSetTitle
             case workspaceSession
             case workspaceCheckout
+            case workspacePersistent
         }
 
         required convenience init(from decoder: Decoder) throws {
@@ -2161,13 +2250,17 @@ extension Ghostty {
             config.workspaceSession = try container.decodeIfPresent(WorkspaceSession.self, forKey: .workspaceSession)
                 ?? WorkspaceSession()
             config.inheritWorkspaceCheckout(try container.decodeIfPresent(WorkspaceCheckout.self, forKey: .workspaceCheckout))
+            config.workspacePersistent = try container.decodeIfPresent(WorkspacePersistentSession.self, forKey: .workspacePersistent)
             let savedTitle = try container.decodeIfPresent(String.self, forKey: .title)
             let isUserSetTitle = try container.decodeIfPresent(Bool.self, forKey: .isUserSetTitle) ?? false
+            // Persistent archives only contain explicit overrides. Restore
+            // through the same path as a reconnect, before attaching a PTY.
+            if config.workspacePersistent != nil { config.workspaceTitle = savedTitle }
 
             self.init(app, baseConfig: config, uuid: uuid)
 
             // Restore the saved title after initialization
-            if let title = savedTitle {
+            if config.workspacePersistent == nil, let title = savedTitle {
                 self.title = title
                 // If this was a user-set title, we need to prevent it from being overwritten
                 if isUserSetTitle {
@@ -2180,8 +2273,13 @@ extension Ghostty {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(pwd, forKey: .pwd)
             try container.encode(id.uuidString, forKey: .uuid)
-            try container.encode(title, forKey: .title)
-            try container.encode(titleFromTerminal != nil, forKey: .isUserSetTitle)
+            if let workspacePersistent {
+                try container.encode(workspacePersistent, forKey: .workspacePersistent)
+                try container.encodeIfPresent(titleOverride, forKey: .title)
+            } else {
+                try container.encode(title, forKey: .title)
+                try container.encode(titleFromTerminal != nil, forKey: .isUserSetTitle)
+            }
             if workspaceSession != WorkspaceSession() {
                 try container.encode(workspaceSession, forKey: .workspaceSession)
             }
@@ -2601,10 +2699,16 @@ extension Ghostty.SurfaceView {
 // MARK: Accessibility
 
 extension Ghostty.SurfaceView {
-    // The AppKit text area remains attached behind the SwiftUI services page.
-    // VoiceOver can query cached elements even after SwiftUI hides the tree.
+    // VoiceOver can query a cached text area behind a workspace overlay.
+    // Only the live canvas responder may expose content through that overlay.
     private var coveredByServices: Bool {
-        (window?.windowController as? TerminalController)?.sidebar.coversTerminal == true
+        // Enabling secure input tears down the inline host synchronously.
+        // A cached AX reference can outlive that host and its window link.
+        let controller = window?.windowController ?? BaseTerminalController.controller(owning: self)
+        guard let sidebar = (controller as? TerminalController)?.sidebar,
+              sidebar.coversTerminal || sidebar.activeCanvas != nil else { return false }
+        return sidebar.showsServices || !isCanvasInput || WorkspaceServices.shared.hidden ||
+            WorkspacePendingCenter.protectsOutput(self)
     }
 
     override func isAccessibilityElement() -> Bool {

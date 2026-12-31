@@ -11,34 +11,13 @@ struct WorkspaceCanvasView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            GeometryReader { proxy in
-                let size = proxy.size
-                let groups = canvas.groups.filter { $0.note != nil }
+            let groups = canvas.groups.filter { $0.note != nil }
+            Board(viewport: canvas.viewport) { size, layout in
                 ZStack(alignment: .topLeading) {
-                    grid(size)
-                    ForEach(sessions) { surface in
-                        tile(surface.id, in: size) { rect in
-                            WorkspaceCanvasTerminal(surface: surface, size: rect.size, hidden: hidden)
-                        }
-                    }
-                    ForEach(groups) { group in
-                        tile(group.id, in: size) { _ in
-                            Group {
-                                if hidden {
-                                    Image(systemName: "eye.slash")
-                                } else {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Label(group.name, systemImage: "note.text").font(.headline)
-                                        Divider()
-                                        Text(.init(group.note ?? "")).font(.body)
-                                    }
-                                    .padding(14)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(Color.yellow.opacity(0.12))
-                        }
-                    }
+                    grid(size, layout: layout)
+                    Tiles(canvas: canvas, sessions: sessions, groups: groups, hidden: hidden,
+                          size: size, layout: layout.visibleTiles(in: size))
+                        .offset(x: -layout.center.x * layout.scale, y: -layout.center.y * layout.scale)
                     WorkspaceCanvasInput(canvas: canvas)
                         .frame(width: size.width, height: size.height)
                         .allowsHitTesting(canvas.editing == nil)
@@ -56,18 +35,79 @@ struct WorkspaceCanvasView: View {
                 .onAppear { canvas.update(size: size) }
                 .onChange(of: size) { canvas.resizeViewport($0) }
                 .onChange(of: sessions.map(\.id) + groups.map(\.id)) { _ in canvas.update(size: size) }
-                .onChange(of: hidden) { if $0 { canvas.editing = nil } }
+                .onChange(of: hidden) { hidden in
+                    if hidden {
+                        canvas.endInline()
+                        canvas.editing = nil
+                    }
+                }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .alert("Inline input is unavailable", isPresented: $canvas.inlineUnavailable) {
+            Button("Open in Full Terminal") { canvas.openFullTerminal() }
+            Button("Cancel", role: .cancel) { canvas.restoreBrowsingFocus() }
+        } message: {
+            Text("Show the whole card at a readable size. Protected output cannot be displayed on the canvas.")
+        }
     }
 
-    @ViewBuilder
-    private func tile<Content: View>(_ id: UUID, in size: CGSize, @ViewBuilder content: (CGRect) -> Content) -> some View {
-        if let frame = canvas.layout.frames[id] {
-            let rect = canvas.layout.screen(frame, in: size)
-            if rect.intersects(CGRect(origin: .zero, size: size)) {
+    private struct Board<Content: View>: View {
+        @ObservedObject var viewport: WorkspaceCanvas.Viewport
+        @ViewBuilder let content: (CGSize, WorkspaceCanvasLayout) -> Content
+
+        var body: some View {
+            GeometryReader { proxy in content(proxy.size, viewport.layout) }
+        }
+    }
+
+    // A pan changes the offset alone until a tile crosses the viewport edge.
+    private struct Tiles: View {
+        @ObservedObject var canvas: WorkspaceCanvas
+        let sessions: [Ghostty.SurfaceView]
+        let groups: [WorkspaceTaskGroup]
+        let hidden: Bool
+        let size: CGSize
+        let layout: WorkspaceCanvasLayout
+
+        var body: some View {
+            ZStack(alignment: .topLeading) {
+                ForEach(sessions) { surface in
+                    tile(surface.id) { rect in
+                        WorkspaceCanvasTerminal(surface: surface, size: rect.size, hidden: hidden,
+                                                live: canvas.inline?.surface === surface)
+                    }
+                }
+                ForEach(groups) { group in
+                    tile(group.id) { _ in
+                        Group {
+                            if hidden {
+                                Image(systemName: "eye.slash")
+                            } else {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Label(group.name, systemImage: "note.text").font(.headline)
+                                    Divider()
+                                    Text(.init(group.note ?? "")).font(.body)
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(Color.yellow.opacity(0.12))
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        }
+
+        @ViewBuilder
+        private func tile<Content: View>(
+            _ id: UUID, @ViewBuilder content: (CGRect) -> Content
+        ) -> some View {
+            if let frame = layout.frames[id] {
+                let rect = layout.screen(frame, in: size)
                 let selected = canvas.selection.contains(id)
+                let endpoint = canvas.selection.count > 1 && canvas.endpoint == id
                 let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                 content(rect)
                     .frame(width: rect.width, height: rect.height)
@@ -78,60 +118,112 @@ struct WorkspaceCanvasView: View {
                         }
                     }
                     .clipShape(shape)
-                    .overlay(shape.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: selected ? 2 : 1))
+                    .overlay(shape.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: endpoint ? 4 : selected ? 2 : 1))
+                    .modifier(CompactCardLayer(size: rect.size))
                     .position(x: rect.midX, y: rect.midY)
-                    .zIndex(selected ? 1 : 0)
+                    .zIndex(endpoint ? 1.5 : selected ? 1 : 0)
                     .accessibilityElement(children: .combine)
+                    .accessibilityValue(endpoint ? localized("Keyboard Target") : "")
                     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityAction {
-                        canvas.selection = [id]
-                        canvas.enter()
-                    }
+                    .accessibilityAction { canvas.activateCard(id) }
             }
         }
     }
 
-    private func grid(_ size: CGSize) -> some View {
-        let layout = canvas.layout
+    // Flatten only small cards. Panning can then move one layer per card
+    // without allocating viewport-sized textures for larger tiles.
+    private struct CompactCardLayer: ViewModifier {
+        let size: CGSize
+
+        @ViewBuilder
+        func body(content: Content) -> some View {
+            let minimum = WorkspaceCanvasInline.minimumCardSize
+            if size.width < minimum.width && size.height < minimum.height {
+                content.drawingGroup()
+            } else {
+                content
+            }
+        }
+    }
+
+    private func grid(_ size: CGSize, layout: WorkspaceCanvasLayout) -> some View {
         let origin = layout.screen(.zero, in: size).origin
-        // The renderer can outlive the board. Only retain its drawing
-        // data, never the view's list of live terminals.
+        let scale = layout.scale
+        let step = max(18, min(48, 28 * scale))
         let marquee = canvas.marquee
         let guides = canvas.guides
-        return Canvas { context, _ in
-            let step = max(18, min(48, 28 * layout.scale))
-            var dots = Path()
-            for x in stride(from: origin.x.truncatingRemainder(dividingBy: step), to: size.width, by: step) {
-                for y in stride(from: origin.y.truncatingRemainder(dividingBy: step), to: size.height, by: step) {
-                    dots.addRect(CGRect(x: x, y: y, width: 1.5, height: 1.5))
+
+        // Allow one cell of overscan. Panning only translates the dot pattern.
+        return Dots(step: step)
+            .equatable()
+            .frame(width: size.width + step, height: size.height + step)
+            .offset(x: origin.x.truncatingRemainder(dividingBy: step),
+                    y: origin.y.truncatingRemainder(dividingBy: step))
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .overlay {
+                if marquee != nil || !guides.isEmpty {
+                    Canvas { context, _ in
+                        if let box = marquee {
+                            context.fill(Path(box), with: .color(.accentColor.opacity(0.16)))
+                            context.stroke(Path(box), with: .color(.accentColor))
+                        }
+                        for guide in guides {
+                            let line: CGRect
+                            switch guide {
+                            case .vertical(let x):
+                                line = CGRect(x: origin.x + x * scale, y: 0, width: 1, height: size.height)
+                            case .horizontal(let y):
+                                line = CGRect(x: 0, y: origin.y + y * scale, width: size.width, height: 1)
+                            }
+                            context.fill(Path(line), with: .color(.accentColor))
+                        }
+                    }
                 }
             }
-            context.fill(dots, with: .color(.primary.opacity(0.16)))
-            if let box = marquee {
-                context.fill(Path(box), with: .color(.accentColor.opacity(0.16)))
-                context.stroke(Path(box), with: .color(.accentColor))
-            }
-            for guide in guides {
-                let line: CGRect
-                switch guide {
-                case .vertical(let x):
-                    line = CGRect(x: origin.x + x * layout.scale, y: 0, width: 1, height: size.height)
-                case .horizontal(let y):
-                    line = CGRect(x: 0, y: origin.y + y * layout.scale, width: size.width, height: 1)
+    }
+
+    private struct Dots: View, Equatable {
+        let step: CGFloat
+
+        var body: some View {
+            Canvas { context, size in
+                var dots = Path()
+                for x in stride(from: CGFloat.zero, to: size.width, by: step) {
+                    for y in stride(from: CGFloat.zero, to: size.height, by: step) {
+                        dots.addRect(CGRect(x: x, y: y, width: 1.5, height: 1.5))
+                    }
                 }
-                context.fill(Path(line), with: .color(.accentColor))
+                context.fill(dots, with: .color(.primary.opacity(0.16)))
             }
         }
     }
 
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
-            controls(compact: false)
-            controls(compact: true)
+            if canvas.inline != nil {
+                inlineControls
+            } else {
+                controls(compact: false)
+                controls(compact: true)
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
         .disabled(canvas.editing != nil)
+    }
+
+    private var inlineControls: some View {
+        HStack(spacing: 6) {
+            Button { canvas.endInline() } label: {
+                Label("Back to Browsing", systemImage: "arrow.uturn.backward")
+                    .lineLimit(1).frame(minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            .help(canvas.model?.canvasTitle ?? localized("Back to Browsing"))
+            Spacer(minLength: 4)
+            tool("eye.slash", localized("Hide Output")) { hideOutput = true }
+            tool("arrow.up.left.and.arrow.down.right", localized("Open in Full Terminal")) { canvas.openFullTerminal() }
+        }
     }
 
     private func controls(compact: Bool) -> some View {
@@ -154,7 +246,24 @@ struct WorkspaceCanvasView: View {
                     Button("Zoom In") { zoom(1.25) }
                     Button("Zoom Out") { zoom(0.8) }
                 }
-                Button(canvas.selection.count > 1 ? localized("Arrange Selection") : localized("Arrange All")) { canvas.arrange() }
+                if canvas.selected != nil {
+                    Button("Open in Full Terminal") { canvas.openFullTerminal() }
+                    if !hidden {
+                        Button("New Shell Beside Session") { canvas.newNeighbor() }
+                            .disabled(canvas.creatingNeighbor)
+                        if canvas.selected?.workspaceSession.groupID != nil {
+                            Button("Select Task Group") { canvas.selectGroup() }
+                        }
+                    }
+                    Divider()
+                }
+                let subset = canvas.selection.count > 1
+                Button(subset ? localized("Arrange Selection by Task Group") : localized("Arrange All by Task Group")) {
+                    canvas.arrange()
+                }
+                Button(subset ? localized("Arrange Selection in Grid") : localized("Arrange All in Grid")) {
+                    canvas.arrange(grid: true)
+                }
                 if let project = canvas.selectedSection?.project, !hidden {
                     Menu("Move to Task Group") {
                         ForEach(project.groups ?? []) { group in
@@ -168,7 +277,12 @@ struct WorkspaceCanvasView: View {
                 }
                 if !hidden, !canvas.groups.isEmpty {
                     Menu("Task Group Note") {
-                        ForEach(canvas.groups) { group in Button(group.name) { canvas.editNote(group.id) } }
+                        ForEach(canvas.groups) { group in
+                            let project = catalog.projects.first { $0.group(group.id) != nil }
+                            Button([project?.name, group.name].compactMap { $0 }.joined(separator: " / ")) {
+                                canvas.editNote(group.id)
+                            }
+                        }
                     }
                 }
                 Divider()
@@ -192,5 +306,14 @@ struct WorkspaceCanvasView: View {
     private func zoom(_ factor: CGFloat) {
         canvas.layout.zoom(by: factor, at: CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2), in: canvas.size)
         canvas.save()
+    }
+}
+
+extension WorkspaceCanvasLayout {
+    /// Cull in screen space but keep the visible geometry independent of the camera.
+    func visibleTiles(in size: CGSize) -> Self {
+        let bounds = CGRect(origin: .zero, size: size)
+        let visible = frames.filter { screen($0.value, in: size).intersects(bounds) }
+        return Self(frames: visible, scale: scale)
     }
 }

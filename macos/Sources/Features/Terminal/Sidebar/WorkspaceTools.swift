@@ -3,6 +3,8 @@ import SwiftUI
 struct WorkspaceToolRequest: Identifiable {
     enum Page {
         case snapshots(initialSelection: UUID? = nil)
+        case persistentSessions
+        case conductor(WorkspaceProject, Ghostty.SurfaceView)
         case templates(WorkspaceProject, autoPreviewTemplateID: UUID? = nil)
         case files(WorkspaceProject, WorkspaceWorktree?)
         case commands(WorkspaceProject, WorkspaceWorktree?)
@@ -20,6 +22,14 @@ struct WorkspaceToolRequest: Identifiable {
     @MainActor @ViewBuilder
     func content(model: TerminalSidebarModel) -> some View {
         switch page {
+        case .persistentSessions:
+            WorkspaceServiceGuard(model: model) {
+                WorkspacePersistentSessionsView(model: model, project: nil)
+            }
+        case .conductor(let project, let surface):
+            WorkspaceServiceGuard(model: model) {
+                WorkspaceConductorView(model: model, project: project, surface: surface)
+            }
         case .snapshots(let initialSelection):
             WorkspaceSnapshotsView(model: model, initialSelection: initialSelection)
         case .templates(let project, let autoPreviewTemplateID):

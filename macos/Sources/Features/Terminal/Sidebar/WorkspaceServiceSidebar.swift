@@ -25,14 +25,16 @@ struct WorkspaceServiceLink: View {
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var page: WorkspaceServicePage
     @ObservedObject private var little = LittleTasks.shared
-    @ObservedObject private var services = WorkspaceServices.shared
+    // Every native tab has a sidebar. A refresh with the same count
+    // should not invalidate the link in every tab.
+    @State private var serviceCount = WorkspaceServices.shared.rows.lazy.filter { $0.state.live }.count
 
     var body: some View {
         Button { model.openServices() } label: {
             WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "server.rack")) {
                 Text("Local Tasks").lineLimit(1)
                 Spacer(minLength: 0)
-                let count = services.rows.filter { $0.state.live }.count +
+                let count = serviceCount +
                     little.current.values.filter { $0.state == .running || $0.state == .jobs || !$0.ports.isEmpty }.count
                 if count > 0 { Text(verbatim: String(count)).monospacedDigit().foregroundStyle(.secondary) }
             }
@@ -40,6 +42,10 @@ struct WorkspaceServiceLink: View {
         }
         .accessibilityAddTraits(model.showsServices ? .isSelected : [])
         .accessibilityIdentifier("WorkspaceLocalServices")
+        .onReceive(WorkspaceServices.shared.$rows) { rows in
+            let count = rows.lazy.filter { $0.state.live }.count
+            if count != serviceCount { serviceCount = count }
+        }
         .padding(.horizontal, model.workspaceRowInset)
         .padding(.vertical, 5)
         if let error = page.error, !model.showsServices {

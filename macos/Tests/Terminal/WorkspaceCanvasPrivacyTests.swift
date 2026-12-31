@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct WorkspaceCanvasPrivacyTests {
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func passwordProtectionRevokesAnOpenCanvasSearch() throws {
+    func passwordProtectionRevokesAnOpenCanvasSearch() async throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = "/dev/null"
@@ -21,10 +21,20 @@ struct WorkspaceCanvasPrivacyTests {
         sidebar.openCanvas()
         let surface = try #require(owner.surfaceTree.first)
         try #require(sidebar.canvas != nil)
+        // Protection spans all PTYs in this test host. A concurrent password
+        // prompt can already be active when we attach. The real switcher
+        // cannot open until that prompt clears.
+        services.updateProtection()
+        for _ in 0..<125 where services.protected {
+            try await Task.sleep(for: .milliseconds(40))
+            services.updateProtection()
+        }
+        try #require(!services.protected)
         sidebar.sessionSwitcher = sidebar.sessionSearch(in: .shared)
         try #require(sidebar.sessionSwitcher != nil)
 
         surface.passwordInput = true
+        defer { surface.passwordInput = false }
         services.updateProtection()
         try #require(services.protected)
         #expect(sidebar.sessionSwitcher == nil)

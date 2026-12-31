@@ -62,6 +62,7 @@ struct WorkspaceSnapshot: Codable, Identifiable {
         let session: WorkspaceSession
         let checkout: WorkspaceCheckout?
         let agent: Agent?
+        var persistent: WorkspacePersistentSession?
     }
 
     struct Agent: Codable {
@@ -76,6 +77,9 @@ struct WorkspaceSnapshot: Codable, Identifiable {
     func validate() throws {
         guard tabs.indices.contains(selectedTab), Set(panes.map(\.id)).count == panes.count,
               Set(projects.map(\.id)).count == projects.count else { throw WorkspaceSnapshotError.invalid }
+        let saved = panes.compactMap(\.persistent)
+        guard Set(saved.map(\.id)).count == saved.count,
+              panes.allSatisfy({ $0.agent == nil || $0.persistent == nil }) else { throw WorkspaceSnapshotError.invalid }
         for tab in tabs {
             try tab.root.validate()
             guard tab.root.panes.contains(where: { $0.id == tab.focused }) else { throw WorkspaceSnapshotError.invalid }

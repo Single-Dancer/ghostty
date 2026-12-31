@@ -18,6 +18,11 @@ extension WorkspaceSnapshot.Pane {
         config.initialInput = ""
         config.workspaceSession = session
         config.workspaceTitle = title
+        if let persistent {
+            guard agent == nil, !resuming else { throw WorkspaceSnapshotError.invalid }
+            config.workspacePersistent = persistent
+            config.connectPersistent = true
+        }
         guard resuming else {
             config.inheritWorkspaceCheckout(checkout)
             return config
@@ -84,6 +89,7 @@ extension WorkspaceSnapshot {
         var results = [UUID: Ghostty.SurfaceConfiguration]()
         for (index, tab) in tabs.enumerated() {
             for (split, pane) in tab.root.panes.enumerated() {
+                try pane.persistent?.requireNoLocalClient()
                 var config = try pane.configuration(resuming: ids.contains(pane.id), in: projects)
                 if let tool = config.workspaceAgent, let id = config.workspaceResumeID,
                    !seen.insert("\(tool.rawValue)/\(id)").inserted { throw WorkspaceLaunchError.conversationInUse }
@@ -105,6 +111,9 @@ extension WorkspaceSnapshot {
         from model: TerminalSidebarModel, resuming ids: Set<UUID>, confirmed: Confirmation?
     ) async throws -> Confirmation? {
         try validate()
+        for session in panes.compactMap(\.persistent) {
+            _ = try await session.connection(using: WorkspacePersistentTool())
+        }
         let actual = try await Self.inspect(panes)
         try Task.checkCancellation()
         guard let origin = model.current.window?.terminalController, origin.ghostty.app != nil,

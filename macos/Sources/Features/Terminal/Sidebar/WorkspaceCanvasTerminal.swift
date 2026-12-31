@@ -1,17 +1,20 @@
+import Combine
 import SwiftUI
 
 struct WorkspaceCanvasTerminal: View {
     let surface: Ghostty.SurfaceView
     let size: CGSize
     let hidden: Bool
+    var live = false
 
     var body: some View {
         let session = surface.workspaceSession
         let project = WorkspaceCatalog.shared.projects.first { $0.id == session.projectID }
         let group = project?.group(session.groupID)
         let path = [project?.name ?? localized("Ungrouped"), group?.name].compactMap { $0 }.joined(separator: "  /  ")
-        let detailed = size.width >= 232 && size.height >= 132
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        let minimum = WorkspaceCanvasInline.minimumCardSize
+        let detailed = size.width >= minimum.width && size.height >= minimum.height
+        CanvasPreview { _ in
             let locked = hidden || WorkspaceServices.shared.hidden || WorkspacePendingCenter.protectsOutput(surface)
             let agent = surface.workspaceAgent
             let name = locked ? surface.titleOverride ?? "" : surface.title
@@ -31,7 +34,7 @@ struct WorkspaceCanvasTerminal: View {
                 .padding(.horizontal, size.width < 130 ? 6 : 12)
                 .frame(height: min(52, size.height))
                 .background(Color.primary.opacity(0.045))
-                if detailed {
+                if detailed && !live {
                     Divider()
                     if locked {
                         Label("Terminal output is hidden.", systemImage: "eye.slash").foregroundStyle(.secondary).padding(12)
@@ -69,5 +72,20 @@ private struct WorkspaceCanvasStatus: View {
         }
         .fixedSize()
         .accessibilityLabel(agent.status.phase.title)
+    }
+}
+
+// Per-card TimelineViews caused periodic long updates when panning a dense
+// canvas. Share one clock while any preview is mounted, and keep its ticks
+// local to the preview so the board and its layout stay unchanged.
+@MainActor private let previewClock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+private struct CanvasPreview<Content: View>: View {
+    @ViewBuilder let content: (Date) -> Content
+    @State private var tick = Date()
+
+    var body: some View {
+        content(tick)
+            .onReceive(previewClock) { tick = $0 }
     }
 }

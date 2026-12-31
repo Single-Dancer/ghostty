@@ -196,4 +196,27 @@ struct WorkspaceSnapshotTests {
             #expect(throws: WorkspaceGitError.self) { try snapshot.branchChanges(comparedTo: replaced) }
         }
     }
+
+    @Test func aMissingOrForeignPersistentReferenceNeverBecomesAnOrdinaryLaunch() async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: directory) }
+        // Neither failure can depend on whether the test machine has tmux.
+        try files.createSymbolicLink(atPath: directory.appendingPathComponent("tmux").path, withDestinationPath: "/usr/bin/false")
+        let tool = try WorkspacePersistentTool(environment: ["PATH": directory.path], additionalPaths: [])
+        for user in [geteuid(), geteuid() ^ 1] {
+            let session = WorkspacePersistentSession(id: UUID(), user: user, server: 42, started: 7, number: 1, created: 8)
+            let pane = Snapshot.Pane(id: UUID(), title: nil, directory: directory, session: .init(),
+                                     checkout: nil, agent: nil, persistent: session)
+            let saved = try PropertyListEncoder().encode(pane)
+            let decoded = try PropertyListDecoder().decode(Snapshot.Pane.self, from: saved)
+            let config = try decoded.configuration(resuming: false, in: [])
+            let restored = try #require(config.workspacePersistent)
+            #expect(config.connectPersistent && config.command == nil && config.initialInput == "")
+            #expect(config.workspaceAgent == nil && config.workspaceResumeID == nil)
+            let expected: WorkspacePersistentError = user == geteuid() ? .unavailable : .changed
+            await #expect(throws: expected) { try await restored.connection(using: tool) }
+        }
+    }
 }

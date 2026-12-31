@@ -144,8 +144,9 @@ struct WorkspaceCanvasTests {
         #expect(window.firstResponder !== first && window.firstResponder !== target)
         let view = canvas.layout
         let key = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            with: .keyDown, location: .zero, modifierFlags: [.command, .control],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r",
             isARepeat: false, keyCode: 36
         ))
         window.sendEvent(key)

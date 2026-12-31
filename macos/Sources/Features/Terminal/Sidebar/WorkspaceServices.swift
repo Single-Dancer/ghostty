@@ -133,6 +133,7 @@ final class WorkspaceServices: ObservableObject {
         snapshot?.origins = [:]
         processRows = []
         for owner in owners.allObjects {
+            owner.canvas?.endInline()
             owner.servicePage.cancelAccess()
             owner.servicePage.search = ""
             if case .process = owner.servicePage.selected { owner.servicePage.selected = nil }

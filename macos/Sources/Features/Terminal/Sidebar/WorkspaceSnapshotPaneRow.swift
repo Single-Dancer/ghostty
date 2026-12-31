@@ -20,6 +20,7 @@ struct WorkspaceSnapshotPaneRow: View {
                 Label(repository.head, systemImage: "arrow.triangle.branch")
                     .foregroundStyle(.secondary).help(repository.head)
             }
+            if pane.persistent != nil { Label("Persistent Shell", systemImage: "link") }
             if let agent = pane.agent { conversation(agent) }
         }
         .lineLimit(1)

@@ -8,6 +8,8 @@ struct WorkspaceNewSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tool: WorkspaceAgent? = .codex
     @State private var name = ""
+    @State private var persistent = false
+    @State private var managing = false
     @State private var location = WorkspaceLaunchDirectory()
     @State private var splitRight = false
     @State private var failure: Error?
@@ -22,6 +24,7 @@ struct WorkspaceNewSessionView: View {
     init(model: TerminalSidebarModel, request: WorkspaceSessionRequest) {
         self.model = model
         project = request.project
+        _managing = State(initialValue: request.persistent)
         _groupID = State(initialValue: request.groupID)
         _separate = State(initialValue: request.separateWorktree)
     }
@@ -40,6 +43,19 @@ struct WorkspaceNewSessionView: View {
     }
 
     var body: some View {
+        if managing {
+            WorkspacePersistentSessionsView(model: model, project: project, failure: failure) {
+                failure = nil
+                tool = nil
+                persistent = true
+                managing = false
+            }
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
                 Text("New Session").font(.title2.weight(.semibold))
@@ -59,6 +75,12 @@ struct WorkspaceNewSessionView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                }
+                if tool == nil {
+                    GridRow {
+                        Color.clear.frame(width: 0, height: 0)
+                        Toggle("Keep running with tmux", isOn: $persistent)
+                    }
                 }
                 GridRow {
                     Text("Name")
@@ -131,6 +153,9 @@ struct WorkspaceNewSessionView: View {
             }
             if let failure {
                 Text(verbatim: failure.localizedDescription).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            } else if tool == nil && persistent {
+                Text("Closing disconnects this terminal. Its shell and jobs keep using resources until ended.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if tool == .codex {
                 Text("In Codex, use /hooks to trust event hooks and show sidebar status.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -152,6 +177,8 @@ struct WorkspaceNewSessionView: View {
         .disabled(creating)
         .interactiveDismissDisabled(creating)
         .task { await inspectRepository() }
+        .onChange(of: tool) { _ in persistent = false; failure = nil }
+        .onChange(of: persistent) { _ in failure = nil }
         .onChange(of: branch) { _ in failure = nil }
         .onChange(of: separate) { _ in failure = nil }
     }
@@ -208,6 +235,7 @@ struct WorkspaceNewSessionView: View {
     private func launch() async {
         do {
             if let groupID, !groups.contains(where: { $0.id == groupID }) { throw WorkspaceGroupError.changed }
+            let backend = try (tool == nil && persistent) ? WorkspacePersistentTool() : nil
             if separate && created == nil {
                 guard let repository else { throw WorkspaceGitError.invalidWorktree }
                 let source = try location.validated(in: project, catalog: catalog)
@@ -216,6 +244,20 @@ struct WorkspaceNewSessionView: View {
                 location.use(tree, subdirectory: relative)
             }
             let destination = try location.validated(in: project, catalog: catalog)
+            if let backend {
+                guard model.mode == .workspace else { throw WorkspaceLaunchError.cannotCreateTab }
+                let record = try await WorkspacePersistentStore.shared.create(
+                    project: project, group: groupID, directory: destination, worktree: created, name: name, using: backend
+                )
+                do {
+                    try record.open(in: model, splitRight: splitRight)
+                    dismiss()
+                } catch {
+                    managing = true
+                    failure = WorkspacePersistentError.created
+                }
+                return
+            }
             guard try model.newSession(
                 in: project, agent: tool, name: name, directory: destination, splitRight: splitRight,
                 groupID: groupID, worktree: created

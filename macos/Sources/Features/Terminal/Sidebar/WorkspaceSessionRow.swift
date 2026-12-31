@@ -118,6 +118,11 @@ struct WorkspaceSessionRow: View {
         Button { model.selectSession(surface) } label: {
             HStack(spacing: model.usesGlass ? 11 : 9) {
                 sessionIcon
+                if surface.workspacePersistent != nil {
+                    Image(systemName: "link")
+                        .help("Disconnects on close and keeps running")
+                        .accessibilityLabel("Disconnects on close and keeps running")
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: displayTitle)
                         .font(.system(size: metrics.labelSize - 1, weight: .medium))
@@ -199,6 +204,9 @@ struct WorkspaceSessionRow: View {
                 }
             }
             if let project {
+                if surface.workspaceAgent != nil {
+                    WorkspaceConductorMenu(model: model, project: project, surface: surface)
+                }
                 if let checkout = surface.workspaceCheckout, checkout.projectID == project.id {
                     WorkspaceToolMenu(model: model, project: project, tree: checkout.worktree)
                 }

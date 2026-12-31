@@ -55,11 +55,11 @@ final class WorkspaceDependencyBatch: Identifiable {
     var processing = false
     var failure: String?
 
-    init(dispatch: WorkspaceDispatch, opened: [UUID: Ghostty.SurfaceView]) {
+    init(dispatch: WorkspaceDispatch, opened: [UUID: Ghostty.SurfaceView], unsent: Set<UUID>? = nil) {
         tasks = dispatch.recipients.map {
             Task(id: $0.id, name: $0.name, directory: $0.root, surface: opened[$0.id])
         }
-        pending = dispatch.selecting { !$0.prerequisites.isEmpty }
+        pending = dispatch.selecting { unsent?.contains($0.id) ?? !$0.prerequisites.isEmpty }
     }
 
     /// Unrelated agents in the same batch must not keep orphaned prompts alive.

@@ -96,6 +96,7 @@ final class WorkspacePendingCenter: ObservableObject {
 
     static func protectsOutput(_ view: Ghostty.SurfaceView) -> Bool {
         guard !view.passwordInput, let handle = view.surface else { return true }
+        if view.workspacePersistent != nil, view.persistentTTY?.allowsPreview != true { return true }
         return !ghostty_surface_can_preview(handle)
     }
 

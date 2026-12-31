@@ -15,6 +15,7 @@ final class WorkspaceDependencyQueue: ObservableObject {
     private let decisions: WorkspaceAcceptanceStore
     private let open: Open
     private var starting = [UUID: WorkspaceDispatch]()
+    private let conductors = NSHashTable<WorkspaceConductor>.weakObjects()
     private var lifecycle: AnyCancellable?
 
     init(catalog: WorkspaceCatalog, decisions: WorkspaceAcceptanceStore, open: @escaping Open) {
@@ -25,7 +26,7 @@ final class WorkspaceDependencyQueue: ObservableObject {
 
     var pendingDirectories: Set<String> {
         var paths = Set<String>()
-        let pending = batches.map(\.pending) + starting.values
+        let pending = batches.map(\.pending) + starting.values + conductors.allObjects.compactMap { $0.pending?.pending }
         for task in pending.flatMap(\.recipients) {
             paths.insert(task.root.directory.path)
             if let tree = task.tree { paths.insert(tree.directory.path) }
@@ -110,10 +111,25 @@ final class WorkspaceDependencyQueue: ObservableObject {
         if batches.isEmpty { lifecycle = nil }
     }
 
+    func register(_ conductor: WorkspaceConductor) {
+        conductors.add(conductor)
+    }
+
+    func startConfirmed(from model: TerminalSidebarModel) {
+        for conductor in conductors.allObjects where conductor.confirmationSource === model {
+            conductor.confirmationSource = nil
+            Task { await conductor.advance(from: model, open: open) }
+        }
+    }
+
     /// Only a deliberate return from the overview releases work. Visiting a
     /// review, closing an unrelated sheet or switching to light mode cannot.
     func advance(from model: TerminalSidebarModel) async {
-        guard model.mode == .workspace, !batches.isEmpty else { return }
+        guard model.mode == .workspace else { return }
+        for conductor in conductors.allObjects where conductor.failure == nil {
+            await conductor.advance(from: model, open: open)
+        }
+        guard !batches.isEmpty else { return }
         let visible = model.dependencySessionIDs
         var source = model
         for batch in batches where batch.belongs(to: visible) && !batch.processing {
@@ -151,7 +167,7 @@ extension TerminalSidebarModel {
         Set(windowTabs.flatMap(\.agents).map(\.id))
     }
 
-    fileprivate var canOpenDependencies: Bool {
+    var canOpenDependencies: Bool {
         guard mode == .workspace, isVisible, !showsAgentOverview, toolRequest == nil,
               !isSessionSwitcherActive, gitPreview == nil, let window = current.window,
               window.isKeyWindow, window.attachedSheet == nil, window.contentView != nil else { return false }

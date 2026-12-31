@@ -11,6 +11,9 @@ struct WorkspaceServiceLogHandoff {
 final class WorkspaceAssignment {
     let root: WorkspaceFilesRoot
     private var prompt: String?
+    private(set) var delivered = false
+    private var cancelled = false
+    var canStart: (@MainActor () -> Bool)?
     private let servicePrivacyGeneration: UInt64?
 
     private(set) var base: Result<WorkspaceReviewBase, Error>?
@@ -30,12 +33,25 @@ final class WorkspaceAssignment {
     // A tab can be restored from a pending launch after the review sheet closed.
     // Discard a revoked prompt permanently, including from native redo.
     func takeForLaunch() throws -> String? {
+        guard !cancelled else { throw WorkspaceLaunchError.invalidConfiguration }
         let text = take()
+        defer { canStart = nil }
+        if text != nil, canStart?() == false { throw WorkspaceLaunchError.invalidConfiguration }
         if text != nil, let servicePrivacyGeneration,
            !WorkspaceServices.shared.outputAllowed(since: servicePrivacyGeneration) {
             throw WorkspaceServiceError.privateOutput
         }
+        if text != nil { delivered = true }
         return text
+    }
+
+    // The placeholder and every undo copy share this object. Invalidate
+    // them together before returning the task to a revised plan.
+    func cancelBeforeLaunch() {
+        guard !delivered else { return }
+        cancelled = true
+        canStart = nil
+        _ = take()
     }
 
     func take() -> String? {
@@ -49,7 +65,7 @@ final class WorkspaceAssignment {
 }
 
 struct WorkspaceTaskDraft: Identifiable {
-    let id = UUID()
+    var id = UUID()
     var tool: WorkspaceAgent = .codex
     var name = ""
     var instruction = ""
@@ -108,6 +124,7 @@ struct WorkspaceDispatch {
     let groupID: UUID?
     let servicePrivacyGeneration: UInt64?
     private let projectRoot: WorkspaceFilesRoot
+    var canStart: (@MainActor () -> Bool)?
     private(set) var recipients: [Recipient]
 
     private(set) var bases: [WorkspaceFilesRoot: Result<WorkspaceReviewBase, Error>] = [:]
@@ -194,6 +211,7 @@ struct WorkspaceDispatch {
     @MainActor
     func check(in catalog: WorkspaceCatalog) throws {
         try checkServicePrivacy()
+        guard canStart?() != false else { throw WorkspaceLaunchError.invalidConfiguration }
         guard projectRoot.isCurrent else { throw WorkspaceLaunchError.directoryChanged }
         guard let current = catalog.projects.first(where: { $0.id == project.id }),
               current.group(groupID)?.id == groupID else { throw WorkspaceGroupError.changed }
@@ -251,6 +269,9 @@ extension TerminalSidebarModel {
 
     func finishDispatch(fromOverview: Bool) {
         guard let dispatch = pendingDispatch else {
+            if !fromOverview, mode == .workspace {
+                WorkspaceDependencyQueue.shared.startConfirmed(from: self)
+            }
             if fromOverview && mode == .workspace && overviewTarget == nil {
                 Task { await WorkspaceDependencyQueue.shared.advance(from: self) }
             }
@@ -279,15 +300,19 @@ extension TerminalSidebarModel {
         _ task: WorkspaceDispatch.Recipient, prompt: String, dispatch: WorkspaceDispatch
     ) throws -> (model: TerminalSidebarModel, surface: Ghostty.SurfaceView) {
         guard mode == .workspace, current.window?.contentView != nil else { throw WorkspaceLaunchError.cannotCreateTab }
+        let assignment = WorkspaceAssignment(
+            prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation,
+            servicePrivacyGeneration: dispatch.servicePrivacyGeneration
+        )
+        assignment.canStart = dispatch.canStart
         let tab = try newSession(
             in: dispatch.project, agent: task.tool, name: task.name, directory: task.root.directory,
-            groupID: dispatch.groupID, worktree: task.tree,
-            assignment: WorkspaceAssignment(
-                prompt, root: task.root, base: dispatch.bases[task.root], isolation: task.isolation,
-                servicePrivacyGeneration: dispatch.servicePrivacyGeneration
-            )
+            groupID: dispatch.groupID, worktree: task.tree, assignment: assignment
         )
-        guard let tab, tab.window != nil, let surface = tab.surfaceTree.first else {
+        guard let tab else { throw WorkspaceLaunchError.cannotCreateTab }
+        guard tab.window != nil, let surface = tab.surfaceTree.first else {
+            // A controller can own a live PTY before AppKit provides its window.
+            if dispatch.canStart != nil { throw WorkspaceConductor.LaunchError.unknown }
             throw WorkspaceLaunchError.cannotCreateTab
         }
         return (tab.sidebar, surface)

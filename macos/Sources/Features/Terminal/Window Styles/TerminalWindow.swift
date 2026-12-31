@@ -230,7 +230,8 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if let surface = responder as? Ghostty.SurfaceView, let owner = terminalController {
             let sidebar = owner.sidebar
-            if sidebar.gitPreview != nil || sidebar.coversTerminal { return false }
+            if sidebar.gitPreview != nil || sidebar.showsServices { return false }
+            if let canvas = sidebar.canvas, canvas.inline?.surface !== surface { return false }
             if sidebar.canvasInput != nil, !owner.workspaceFocus.accepts(surface.id) { return false }
         }
         // SwiftUI can remove the focused field or diff when changing panes.
@@ -262,7 +263,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if consumeTerminalShortcut(event) { return true }
-        if consumeServicesClose(event) { return true }
+        if consumeServicesClose(event) || openCanvasSelection(event) { return true }
         if terminalController?.handlePreviewShortcut(event) == true {
             consumeShortcutPress(event)
             return true
@@ -272,7 +273,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if consumeDisplayOptionsEscape(event) || consumeTerminalShortcut(event) || consumeServicesClose(event) { return }
-        if handleTimelineKey(event) { return }
+        if openCanvasSelection(event) || handleTimelineKey(event) { return }
         if event.type == .keyDown, terminalController?.sidebar.showsServices == true, attachedSheet == nil,
            event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            event.keyCode == Ghostty.Input.Key.escape.keyCode, terminalController?.sidebar.showsDisplayOptions == false,
@@ -294,6 +295,27 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         }
 
         super.sendEvent(event)
+    }
+
+    // Native tabs have separate responder chains. Switching tabs while a
+    // shortcut is held must not deliver its repeats or release to another PTY.
+    func consumeCanvasShortcut(_ event: NSEvent) {
+        consumeShortcutPress(event)
+        for case let tab as TerminalWindow in tabGroup?.windows ?? [] where tab !== self {
+            tab.consumeShortcutPress(event)
+        }
+    }
+
+    private func openCanvasSelection(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 36, attachedSheet == nil,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .control],
+              let canvas = terminalController?.sidebar.canvas, let target = canvas.selected,
+              firstResponder === canvas.inputView || firstResponder === canvas.inline?.surface,
+              !target.hasMarkedText(), target.surfaceModel?.keyIsBinding(event.ghosttyKeyEvent(GHOSTTY_ACTION_PRESS)) == nil
+        else { return false }
+        consumeCanvasShortcut(event)
+        if !event.isARepeat { canvas.openFullTerminal() }
+        return true
     }
 
     private func consumeServicesClose(_ event: NSEvent) -> Bool {

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Testing
 @testable import Ghostty
 
@@ -36,6 +37,113 @@ struct WorkspaceCanvasLifecycleTests {
         let board = try #require(tab.sidebar.canvas)
         board.update(size: .init(width: 960, height: 600))
         return board
+    }
+
+    @Test func wheelPublishesOncePerNonzeroPan() throws {
+        func wheel(_ x: Int32, _ y: Int32) throws -> NSEvent {
+            let event = try #require(CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+            event.flags = []
+            return try #require(NSEvent(cgEvent: event))
+        }
+
+        let tab = try makeTab()
+        defer { tab.window?.close() }
+        let canvas = try open(tab)
+        let input = WorkspaceCanvasInput.InputView(canvas: canvas)
+        canvas.layout.scale = 0.5
+        let original = canvas.layout.center
+        var changes = 0
+        let board = canvas.viewport.objectWillChange.sink { changes += 1 }
+        defer { board.cancel() }
+
+        input.scrollWheel(with: try wheel(12, -9))
+        #expect(changes == 1)
+        #expect(canvas.layout.center == CGPoint(x: original.x - 24, y: original.y + 18))
+        input.scrollWheel(with: try wheel(0, 0))
+        #expect(changes == 1)
+        input.scrollWheel(with: try wheel(0, 1))
+        #expect(changes == 2)
+        input.scrollWheel(with: try wheel(1, 0))
+        #expect(changes == 3)
+        #expect(canvas.layout.center == CGPoint(x: original.x - 26, y: original.y + 16))
+    }
+
+    @Test func panTranslatesOnlyTheVisibleLayerUntilACardCrossesTheEdge() {
+        let size = CGSize(width: 400, height: 300)
+        let first = UUID()
+        let second = UUID()
+        let left = CGRect(x: -300, y: -20, width: 240, height: 140)
+        let right = CGRect(x: 430, y: -20, width: 240, height: 140)
+        var camera = WorkspaceCanvasLayout(frames: [first: left, second: right], scale: 0.5)
+        let original = camera.visibleTiles(in: size)
+        #expect(original.frames == [first: left])
+
+        camera.center = CGPoint(x: 24, y: -16)
+        #expect(camera.visibleTiles(in: size) == original)
+        let rect = original.screen(left, in: size)
+        let translated = rect.offsetBy(dx: -camera.center.x * camera.scale, dy: -camera.center.y * camera.scale)
+        #expect(translated == camera.screen(left, in: size))
+
+        camera.center.x = 32
+        #expect(camera.visibleTiles(in: size).frames == [first: left, second: right])
+        camera.center.x = 400
+        #expect(camera.visibleTiles(in: size).frames == [second: right])
+        camera.scale = 0.25
+        #expect(camera.visibleTiles(in: size).frames == [first: left, second: right])
+    }
+
+    @Test func panningPublishesTheViewportWithoutRebuildingTheToolbar() throws {
+        let tab = try makeTab()
+        defer { tab.window?.close() }
+        let canvas = try open(tab)
+        let original = canvas.layout
+        var boardChanges = 0
+        var toolbarChanges = 0
+        let board = canvas.viewport.objectWillChange.sink { boardChanges += 1 }
+        let toolbar = canvas.objectWillChange.sink { toolbarChanges += 1 }
+        defer { board.cancel(); toolbar.cancel() }
+
+        for _ in 0..<100 { canvas.layout.center.x += 1 }
+        #expect(boardChanges == 100)
+        #expect(toolbarChanges == 0)
+        #expect(canvas.layout.center.x == original.center.x + 100)
+        #expect(canvas.layout.frames == original.frames)
+        canvas.save()
+        #expect(tab.sidebar.savedCanvas == canvas.layout)
+
+        canvas.layout.zoom(by: 0.8, at: .zero, in: canvas.size)
+        #expect(boardChanges == 101)
+        #expect(toolbarChanges == 1)
+        canvas.selection = []
+        #expect(toolbarChanges == 2)
+    }
+
+    @Test func panningPreservesManualTerminalSizeAndRestoresTheLastViewport() throws {
+        let tab = try makeTab()
+        defer { tab.window?.close() }
+        let target = try #require(tab.surfaceTree.first)
+        let canvas = try open(tab)
+        canvas.layout.resized.insert(target.id)
+        canvas.applySize(target.id)
+        let size = try #require(target.canvasContentSize)
+        let original = canvas.layout
+        let selection = canvas.selection
+
+        for displacement in [-1024.25, -0.5, 0, 0.5, 1024.25] {
+            canvas.layout.center = CGPoint(x: displacement, y: -displacement)
+            #expect(canvas.layout.frames == original.frames)
+            #expect(canvas.layout.scale == original.scale)
+            #expect(target.canvasContentSize == size)
+            #expect(canvas.selection == selection)
+        }
+
+        let expected = canvas.layout
+        tab.sidebar.closeCanvas()
+        #expect(tab.sidebar.savedCanvas == expected)
+        let reopened = try open(tab)
+        #expect(reopened.layout == expected)
+        #expect(target.canvasContentSize == size)
     }
 
     @Test func enteringEarlierTabKeepsLatestArrangement() throws {

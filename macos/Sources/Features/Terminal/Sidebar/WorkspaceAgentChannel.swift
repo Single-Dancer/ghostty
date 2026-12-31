@@ -11,8 +11,57 @@ final class WorkspaceAgentChannel {
     }
 
     let token = UUID()
-    private let listener: DispatchSourceRead
+    private let endpoint: WorkspaceLocalSocket
     private static let limit = 8_192
+
+    init(receive: @escaping @MainActor (Message, Set<pid_t>) -> Bool) throws {
+        endpoint = try WorkspaceLocalSocket(path: Self.path(for: token)) { client, pid in
+            guard let message = Self.readMessage(client) else {
+                close(client)
+                return
+            }
+
+            // Hook subprocesses can have their own process group. Keep their
+            // foreground ancestors until the main thread verifies PTY ownership.
+            let groups = WorkspaceLocalSocket.processGroups(of: pid)
+            DispatchQueue.main.async {
+                defer { close(client) }
+                guard receive(message, groups) else { return }
+                // Keep the helper alive until the event is committed. In
+                // particular, Stop must not race native PTY teardown.
+                var ack: UInt8 = 1
+                _ = Darwin.send(client, &ack, 1, 0)
+            }
+        }
+    }
+
+    static func deliver(_ message: Message, to token: UUID) -> Bool {
+        guard let data = try? JSONEncoder().encode(message), data.count <= limit,
+              let socket = WorkspaceLocalSocket.connect(to: path(for: token)) else { return false }
+        defer { close(socket) }
+        let written = data.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, $0.count, 0) }
+        guard written == data.count, shutdown(socket, SHUT_WR) == 0 else { return false }
+        var ack: UInt8 = 0
+        return recv(socket, &ack, 1, 0) == 1 && ack == 1
+    }
+
+    private static func readMessage(_ client: Int32) -> Message? {
+        var bytes = [UInt8](repeating: 0, count: limit + 1)
+        let count = recv(client, &bytes, limit + 1, MSG_WAITALL)
+        guard count > 0, count <= limit else { return nil }
+        return try? JSONDecoder().decode(Message.self, from: Data(bytes.prefix(count)))
+    }
+
+    private static func path(for token: UUID) -> String {
+        // A fixed short prefix works across CLI-specific TMPDIRs and fits sun_path.
+        "/tmp/ghostty-\(token.uuidString).sock"
+    }
+}
+
+/// Event and batch endpoints share peer validation, never a message decoder or a listener.
+final class WorkspaceLocalSocket {
+    private let listener: DispatchSourceRead
+    private let path: String
     // Quitting the app does not necessarily deallocate open terminal tabs.
     // Only unlink sockets created by this process, never scan the temp folder.
     private static let paths: OSAllocatedUnfairLock<Set<String>> = {
@@ -28,8 +77,9 @@ final class WorkspaceAgentChannel {
         return paths
     }()
 
-    init(receive: @escaping @MainActor (Message, Set<pid_t>) -> Bool) throws {
-        let path = Self.path(for: token)
+    init(path: String, receive: @escaping (Int32, pid_t) -> Void) throws {
+        self.path = path
+        guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else { throw POSIXError(.ENAMETOOLONG) }
         let socket = try Self.makeSocket()
         guard Self.withAddress(path, { bind(socket, $0, $1) }) == 0 else {
             let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -51,55 +101,34 @@ final class WorkspaceAgentChannel {
         listener.setEventHandler {
             let client = accept(socket, nil, nil)
             guard client >= 0 else { return }
-            guard Self.configure(client), let pid = Self.peer(client),
-                  let message = Self.readMessage(client) else {
+            guard Self.configure(client), let pid = Self.peer(client) else {
                 close(client)
                 return
             }
-
-            // Hook subprocesses can have their own process group. Keep their
-            // foreground ancestors until the main thread verifies PTY ownership.
-            let groups = Self.processGroups(of: pid)
-            DispatchQueue.main.async {
-                defer { close(client) }
-                guard receive(message, groups) else { return }
-                // Keep the helper alive until the event is committed. In
-                // particular, Stop must not race native PTY teardown.
-                var ack: UInt8 = 1
-                _ = Darwin.send(client, &ack, 1, 0)
-            }
+            receive(client, pid)
         }
         listener.resume()
     }
 
     deinit {
-        let path = Self.path(for: token)
         _ = Self.paths.withLock { $0.remove(path) }
         unlink(path)
         listener.cancel()
     }
 
-    static func deliver(_ message: Message, to token: UUID) -> Bool {
-        guard let data = try? JSONEncoder().encode(message), data.count <= limit,
-              let socket = try? makeSocket() else { return false }
-        defer { close(socket) }
+    static func connect(to path: String) -> Int32? {
+        guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path),
+              let socket = try? makeSocket() else { return nil }
         guard configure(socket),
-              withAddress(path(for: token), { connect(socket, $0, $1) }) == 0,
-              peer(socket) != nil else { return false }
-        let written = data.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, $0.count, 0) }
-        guard written == data.count, shutdown(socket, SHUT_WR) == 0 else { return false }
-        var ack: UInt8 = 0
-        return recv(socket, &ack, 1, 0) == 1 && ack == 1
+              withAddress(path, { Darwin.connect(socket, $0, $1) }) == 0,
+              peer(socket) != nil else {
+            close(socket)
+            return nil
+        }
+        return socket
     }
 
-    private static func readMessage(_ client: Int32) -> Message? {
-        var bytes = [UInt8](repeating: 0, count: limit + 1)
-        let count = recv(client, &bytes, limit + 1, MSG_WAITALL)
-        guard count > 0, count <= limit else { return nil }
-        return try? JSONDecoder().decode(Message.self, from: Data(bytes.prefix(count)))
-    }
-
-    private static func peer(_ socket: Int32) -> pid_t? {
+    static func peer(_ socket: Int32) -> pid_t? {
         var user: uid_t = 0
         var group: gid_t = 0
         var pid: pid_t = 0
@@ -116,7 +145,7 @@ final class WorkspaceAgentChannel {
         return String(cString: buffer)
     }
 
-    private static func processGroups(of peer: pid_t) -> Set<pid_t> {
+    static func processGroups(of peer: pid_t) -> Set<pid_t> {
         var pid = peer
         var groups = Set<pid_t>()
         // login(1) runs with a different effective uid. Its full BSD info
@@ -130,11 +159,6 @@ final class WorkspaceAgentChannel {
             if pid == getpid() { return groups }
         }
         return []
-    }
-
-    private static func path(for token: UUID) -> String {
-        // A fixed short prefix works across CLI-specific TMPDIRs and fits sun_path.
-        "/tmp/ghostty-\(token.uuidString).sock"
     }
 
     private static func withAddress(

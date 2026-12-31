@@ -95,4 +95,72 @@ struct WorkspaceSnapshotSurfaceTests {
         #expect(try pane.configuration(resuming: false, in: [project]).command == nil)
         #expect(active.surface == nil)
     }
+
+    @Test func persistentTitlesSurviveRepeatedNativeRestoration() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        var config = Ghostty.SurfaceConfiguration()
+        config.workspacePersistent = .init(id: UUID(), user: geteuid(), server: 42, started: 7, number: 1, created: 8)
+        config.workspaceTitle = "Build"
+        let initial = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let saved = try encoder.encode(initial)
+        let first = try decoder.decode(Ghostty.SurfaceView.self, from: saved)
+        #expect(first.titleOverride == "Build")
+        let second = try decoder.decode(Ghostty.SurfaceView.self, from: encoder.encode(first))
+        #expect(second.titleOverride == "Build")
+        #expect(second.surface == nil)
+        second.titleOverride = nil
+        let cleared = try decoder.decode(Ghostty.SurfaceView.self, from: encoder.encode(second))
+        #expect(cleared.titleOverride == nil)
+        #expect(cleared.title.isEmpty)
+    }
+
+    @Test func aSecondSnapshotCannotLaunchWhileTheSamePersistentSessionIsConnecting() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let session = WorkspacePersistentSession(id: UUID(), user: geteuid(), server: 42, started: 7, number: 1, created: 8)
+        let pane = WorkspaceSnapshot.Pane(id: UUID(), title: nil, directory: directory, session: .init(),
+                                         checkout: nil, agent: nil, persistent: session)
+        let snapshot = WorkspaceSnapshot(
+            id: UUID(), name: "Restore", created: Date(), selectedTab: 0,
+            tabs: [.init(title: nil, color: .none, root: .pane(pane), focused: pane.id, zoomed: nil)],
+            projects: [], repositories: [:]
+        )
+        var config = try pane.configuration(resuming: false, in: [])
+        config.connectPersistent = false
+        let surface = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        let owner = TerminalController(app, withSurfaceTree: .init(view: surface))
+        let window = try #require(owner.window)
+        defer { window.close() }
+        owner.sidebar.setMode(.light)
+        surface.reconnectPersistent()
+        #expect(!surface.isCheckingWorkspace)
+        #expect(surface.workspaceCheckFailure == nil)
+        #expect(surface.surface == nil)
+        owner.sidebar.setMode(.workspace)
+        // An unconnected recovery view must not reserve the session. Once
+        // connecting, even a peer that passed preflight must not start a PTY.
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let initial = try snapshot.configurations(resuming: [], in: catalog)
+        #expect(initial[pane.id]?.workspacePersistent == session)
+        surface.reconnectPersistent()
+        try #require(surface.isCheckingWorkspace)
+        #expect(throws: WorkspacePersistentError.occupied) {
+            try snapshot.configurations(resuming: [], in: catalog)
+        }
+        let peer = Ghostty.SurfaceView(try #require(app.app), baseConfig: config)
+        let peerOwner = TerminalController(app, withSurfaceTree: .init(view: peer))
+        let peerWindow = try #require(peerOwner.window)
+        defer { peerWindow.close() }
+        peerOwner.sidebar.setMode(.workspace)
+        peer.reconnectPersistent()
+        #expect(!peer.isCheckingWorkspace)
+        #expect(peer.workspaceCheckFailure == WorkspacePersistentError.occupied.localizedDescription)
+        #expect(peer.surface == nil)
+        #expect(surface.surface == nil)
+    }
 }

@@ -2,6 +2,10 @@ import AppKit
 import Cocoa
 import GhosttyKit
 
+if CommandLine.arguments.dropFirst().first == "+workspace-batch" {
+    WorkspaceConductorCLI.run(CommandLine.arguments)
+}
+
 if WorkspaceAgentHook.handle(CommandLine.arguments) {
     exit(EXIT_SUCCESS)
 }
