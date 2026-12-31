@@ -443,6 +443,15 @@ pub fn queueMessage(
     msg: termio.Message,
     mutex: MutexState,
 ) void {
+    if (is_macos) {
+        const input = &self.terminal_stream.handler.tidy_input;
+        switch (msg) {
+            .write_small => |*write| input.queued(write.data[0..write.len]),
+            .write_stable => |bytes| input.queued(bytes),
+            .write_alloc => |write| input.queued(write.data),
+            else => {},
+        }
+    }
     self.mailbox.send(msg, switch (mutex) {
         .locked => self.renderer_state.mutex,
         .unlocked => null,

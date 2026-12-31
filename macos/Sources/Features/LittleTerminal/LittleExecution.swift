@@ -47,7 +47,7 @@ final class LittleExecution {
 
     static func localDirectory(_ view: Ghostty.SurfaceView) -> String? {
         guard let path = view.pwd, path.hasPrefix("/"), let pid = view.surfaceModel?.foregroundPID,
-              let leader = shellLeader(group: pid_t(pid)),
+              let leader = TerminalShell.leader(group: pid_t(pid)),
               let actual = WorkspaceServiceProbe.directory(of: leader.pid),
               let directory = try? WorkspaceCatalog.checkedDirectory(URL(fileURLWithPath: path)),
               directory.path == URL(fileURLWithPath: actual).resolvingSymlinksInPath().path else { return nil }
@@ -80,34 +80,12 @@ final class LittleExecution {
 
     private var shell: WorkspaceProcessID? {
         guard let group = view?.surfaceModel?.foregroundPID, group > 1 else { return nil }
-        return Self.shellLeader(group: pid_t(group))
+        return TerminalShell.leader(group: pid_t(group))
     }
 
-    /// macOS can start an interactive shell under /usr/bin/login. That
-    /// wrapper owns the session but its only child is the actual shell.
-    private static func shellLeader(group: pid_t) -> WorkspaceProcessID? {
-        let session = getsid(group)
-        var info = proc_bsdshortinfo()
-        let size = Int32(MemoryLayout.size(ofValue: info))
-        guard session > 1, proc_pidinfo(session, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size,
-              info.pbsi_ppid == getpid() else { return nil }
-        let name = withUnsafeBytes(of: info.pbsi_comm) { String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) }
-        guard name == "login" else { return WorkspaceProcessID.read(session) }
-        var children = [pid_t](repeating: 0, count: 2)
-        let length = Int32(children.count * MemoryLayout<pid_t>.size)
-        guard proc_listchildpids(session, &children, length) == 1, getsid(children[0]) == session else { return nil }
-        return WorkspaceProcessID.read(children[0])
-    }
-
-    /// Stopped jobs and background pipelines still have a child even after the
-    /// foreground group has reverted to the shell. An unreadable tree is unsafe.
     private var hasJobs: Bool? {
         guard let shell, view?.surfaceModel?.foregroundPID == Int(shell.pid) else { return nil }
-        var child: pid_t = 0
-        errno = 0
-        let count = proc_listchildpids(shell.pid, &child, Int32(MemoryLayout.size(ofValue: child)))
-        guard count >= 0, errno == 0, WorkspaceProcessID.read(shell.pid) == shell else { return nil }
-        return count > 0
+        return TerminalShell.hasJobs(shell)
     }
 
     var safeToRelease: Bool {

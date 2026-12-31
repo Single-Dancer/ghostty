@@ -1875,6 +1875,9 @@ extension TerminalController {
             item.state = sidebar.mode == mode ? .on : .off
             return sidebar.isAvailable
 
+        case #selector(tidyTerminals):
+            return canTidyTerminals
+
         case #selector(closeTabsOnTheRight):
             guard let window, let tabGroup = window.tabGroup else { return false }
             guard let currentIndex = tabGroup.windows.firstIndex(of: window) else { return false }

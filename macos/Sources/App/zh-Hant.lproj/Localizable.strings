@@ -601,6 +601,8 @@
 "This link will open in %@. Only continue if you recognize and trust the destination." = "此連結將在%@中開啟。請確認你認識並信任該目標後再繼續。";
 "This session was closed or moved out of this window" = "該工作階段已關閉或移出目前視窗";
 "This terminal is in read-only mode. You can still view, select, and scroll through the content, but no input events will be sent to the running application." = "此終端機處於唯讀模式。仍可檢視、選取和捲動內容，但不會向目前應用程式發送輸入事件。";
+"Tidy" = "整理終端";
+"Tidy terminals in %@" = "整理 %@ 中的終端";
 "Timed out reading Git information." = "讀取 Git 資訊逾時。";
 "Tip Release" = "開發版";
 "Toggle Full Screen" = "切換全螢幕";

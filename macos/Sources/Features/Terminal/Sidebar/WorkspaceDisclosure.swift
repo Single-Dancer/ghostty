@@ -14,18 +14,22 @@ struct WorkspaceScrollTarget: Equatable {
 /// across the row. Accessory buttons still track their own square labels.
 struct WorkspaceHeader<Primary: View, Actions: View>: View {
     let model: TerminalSidebarModel
+    var actionSpacing: CGFloat = 2
     @ViewBuilder let primary: () -> Primary
-    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let actions: (Bool) -> Actions
     @State private var hovered = false
+    @State private var headerHovered = false
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: actionSpacing) {
             HStack(spacing: 0, content: primary)
                 .buttonStyle(RowButtonStyle())
                 .onHover { hovered = $0 }
-            actions()
+            actions(headerHovered)
         }
         .padding(.trailing, model.usesGlass ? 2 : 0)
+        .contentShape(Rectangle())
+        .onHover { headerHovered = $0 }
         .overlayPreferenceValue(RowPressed.self) { pressed in
             ButtonFeedbackOverlay(
                 pressed: pressed, hovered: hovered,

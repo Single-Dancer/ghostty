@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Per-surface shell command lifecycle state driven by OSC 133 events.
 struct SurfaceCommandState: Equatable, Sendable {
+    private(set) var submissions: UInt64 = 0
     var isRunning = false
     var startedAt: Date?
     var lastExitCode: Int32?
@@ -15,6 +16,7 @@ struct SurfaceCommandState: Equatable, Sendable {
     }
 
     mutating func markStarted(at now: Date = Date()) {
+        submissions += 1
         isRunning = true
         startedAt = now
         // Keep badge history across a reset, but the new command has no result yet.

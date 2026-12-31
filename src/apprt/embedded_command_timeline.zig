@@ -63,6 +63,20 @@ export fn ghostty_surface_timeline_status(surface: *Surface, id: u64, result: *S
     return true;
 }
 
+// Keep the eligibility check under one screen lock. No command or output
+// strings cross the bridge, including for long or evicted executions.
+export fn ghostty_surface_can_tidy(surface: *Surface, submissions: u64) bool {
+    const core = &surface.core_surface;
+    if (!readable(surface) or core.readonly or core.child_exited or
+        core.command_timer != null or core.keyboard.sequence_queued.items.len != 0) return false;
+    const state = &core.renderer_state;
+    state.mutex.lockUncancelable(global.io());
+    defer state.mutex.unlock(global.io());
+    const screen = primaryLocked(surface) orelse return false;
+    return !core.io.terminal_stream.handler.tidy_input.pending() and
+        screen.timeline.canTidy(screen, submissions);
+}
+
 const Record = extern struct {
     id: u64,
     started_ms: i64,

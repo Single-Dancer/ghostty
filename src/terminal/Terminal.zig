@@ -2270,8 +2270,14 @@ pub fn semanticPrompt(
         },
     }
     const active = self.screens.active;
-    if (active.timeline.enabled)
+    if (active.timeline.enabled) {
         try active.timeline.update(active, cmd, self.getPwd(), self.flags.password_input);
+    } else if (self.screens.active_key == .alternate and cmd.action == .end_input_start_output) {
+        // The host counts C across both screens. Keep the sequence aligned
+        // without retaining any alternate-screen command or output.
+        const primary = self.screens.get(.primary).?;
+        if (primary.timeline.enabled) primary.timeline.submissions += 1;
+    }
 }
 
 // OSC 133;L
@@ -17595,6 +17601,90 @@ test "Terminal: lastCommandBlock omits secondary prompts and preserves hard and 
     defer block.deinit(alloc);
     try testing.expectEqualStrings("echo abc \\\n你好e\u{301}defghi", block.command);
     try testing.expectEqualStrings("result", block.output);
+}
+
+test "command timeline tidy rejects zsh parse errors without a command start" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 40, .rows = 16 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A;cl=line\x07$ \x1b]133;B\x07";
+    const parse_error = "echo )\r\nzsh: parse error near `)'\r\n\x1b]133;D\x07" ++ prompt;
+    const success = "true\r\n\x1b]133;C\x07\x1b]133;D;0\x07" ++ prompt;
+    stream.nextSlice(prompt ++ parse_error);
+    try testing.expect(screen.timeline.emptyPrompt(screen));
+    try testing.expect(!screen.timeline.canTidy(screen, 0));
+    stream.nextSlice(success);
+    try testing.expect(screen.timeline.canTidy(screen, 1));
+    stream.nextSlice(parse_error);
+    try testing.expect(!screen.timeline.canTidy(screen, 1));
+    stream.nextSlice(success);
+    try testing.expect(screen.timeline.canTidy(screen, 2));
+}
+
+test "command timeline tidy recovers after a submission on the alternate screen" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 32, .rows = 10 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    const success = "true\r\n\x1b]133;C\x07\x1b]133;D;0\x07" ++ prompt;
+    stream.nextSlice(prompt ++ success);
+    try testing.expect(screen.timeline.canTidy(screen, 1));
+    stream.nextSlice("\x1b[?1049h" ++ prompt ++ success ++ "\x1b[?1049l" ++ prompt);
+    try testing.expect(!screen.timeline.canTidy(screen, 2));
+    stream.nextSlice(success);
+    try testing.expect(screen.timeline.canTidy(screen, 3));
+    try testing.expectEqual(2, screen.timeline.entries.items.len);
+}
+
+test "command timeline tidy requires the latest submission and explicit completion" {
+    const alloc = testing.allocator;
+    var term = try init(testing.io, alloc, .{ .cols = 16, .rows = 16, .max_scrollback_bytes = 1024 });
+    defer term.deinit(alloc);
+    const screen = term.screens.active;
+    const timeline = &screen.timeline;
+    timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    const start = "\r\n\x1b]133;C\x07";
+    const ok = "\x1b]133;D;0\x07" ++ prompt;
+    stream.nextSlice("Welcome\r\n");
+    try testing.expect(!timeline.canTidy(screen, 0));
+    stream.nextSlice(prompt);
+    try testing.expect(timeline.canTidy(screen, 0));
+    stream.nextSlice("check" ++ start ++ "\x1b]133;D\x07" ++ prompt);
+    try testing.expect(!timeline.canTidy(screen, 1));
+    stream.nextSlice("check" ++ start ++ ok);
+    try testing.expect(!timeline.canTidy(screen, 1));
+    try testing.expect(timeline.canTidy(screen, 2));
+    // OSC C without a readable command must invalidate the previous success.
+    stream.nextSlice(start ++ ok);
+    try testing.expect(!timeline.canTidy(screen, 3));
+    stream.nextSlice("check" ++ start ++ ok);
+    try testing.expect(timeline.canTidy(screen, 4));
+    timeline.clearHistory(screen);
+    try testing.expect(!timeline.canTidy(screen, 4));
+    try testing.expect(!timeline.canTidy(screen, 0));
+    stream.nextSlice("\x1bc" ++ prompt);
+    try testing.expect(!timeline.canTidy(screen, 0));
+    try testing.expect(!timeline.canTidy(screen, 4));
+    stream.nextSlice("cancel" ++ start ++ "\x1b]133;D;130\x07" ++ prompt);
+    try testing.expect(!timeline.canTidy(screen, 5));
+    stream.nextSlice("build" ++ start);
+    for (0..4000) |_| stream.nextSlice("output\r\n");
+    stream.nextSlice(ok);
+    try testing.expect(timeline.canTidy(screen, 6));
+    stream.nextSlice("\x1b]133;A;aid=other\x07$ \x1b]133;B\x07");
+    try testing.expect(timeline.emptyPrompt(screen));
+    try testing.expect(!timeline.canTidy(screen, 6));
 }
 
 test "command timeline Little Terminal distinguishes a missing status from explicit success" {

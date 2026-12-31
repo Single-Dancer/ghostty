@@ -77,6 +77,7 @@ class AppDelegate: NSObject,
     @IBOutlet private var menuTerminalInspector: NSMenuItem?
     @IBOutlet private var menuCommandPalette: NSMenuItem?
     private weak var menuSessionSwitcher: NSMenuItem?
+    private weak var menuTidy: NSMenuItem?
     private weak var menuGitChanges: NSMenuItem?
     private var workspaceModeObservation: AnyCancellable?
     private var languageObservation: AnyCancellable?
@@ -312,14 +313,21 @@ class AppDelegate: NSObject,
         menuSessionSwitcher = TerminalController.installSidebarMenuItem(in: menuCommandPalette?.menu)
         InterfaceLanguageMenu.shared.install(after: menuSessionSwitcher)
         TerminalThemeStore.shared.installMenu(after: menuSessionSwitcher)
+        if let closeTab = menuCloseTab, let menu = closeTab.menu {
+            menuTidy = menu.insertItem(
+                withTitle: "Tidy", action: #selector(TerminalController.tidyTerminals(_:)),
+                keyEquivalent: "", at: menu.index(of: closeTab) + 1
+            )
+            if let menuTidy { InterfaceLanguageMenu.shared.register(menuTidy) }
+        }
         if let menu = menuSessionSwitcher?.menu, let switcher = menuSessionSwitcher {
             menuGitChanges = menu.insertItem(
                 withTitle: "View Git Changes and History", action: #selector(TerminalController.showGitChanges(_:)),
                 keyEquivalent: "", at: menu.index(of: switcher) + 1
             )
             if let menuGitChanges { InterfaceLanguageMenu.shared.register(menuGitChanges) }
-            syncGitChangesMenu(NSApp.keyWindow)
         }
+        syncWorkspaceMenus(NSApp.keyWindow)
         setupMenuImages()
 
         // Setup signal handlers
@@ -678,15 +686,22 @@ class AppDelegate: NSObject,
         let window = notification.object as? NSWindow
         LittleTasks.shared.didFocus(window)
         syncFloatOnTopMenu(window)
-        syncGitChangesMenu(window)
+        syncWorkspaceMenus(window)
     }
 
-    @MainActor private func syncGitChangesMenu(_ window: NSWindow?) {
+    @MainActor private func syncWorkspaceMenus(_ window: NSWindow?) {
         let sidebar = (window?.windowController as? TerminalController)?.sidebar
+        menuTidy?.isHidden = sidebar == nil
         menuGitChanges?.isHidden = sidebar == nil
-        workspaceModeObservation = sidebar?.$mode.sink { [weak self] mode in
-            self?.menuGitChanges?.isHidden = mode != .workspace
-        }
+        // The last window can resign key without a replacement to refresh the menus.
+        workspaceModeObservation = sidebar?.$mode
+            .map { $0 == .workspace }
+            .prefix(untilOutputFrom: NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: window))
+            .append(false)
+            .sink { [weak self] visible in
+                self?.menuTidy?.isHidden = !visible
+                self?.menuGitChanges?.isHidden = !visible
+            }
     }
 
     @MainActor @objc private func littleTerminalDidChangeVisibility(_ notification: Notification) {

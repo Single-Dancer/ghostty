@@ -95,6 +95,8 @@ pub const StreamHandler = struct {
 
     command_state: CommandState = .{},
 
+    tidy_input: TidyInput = .{},
+
     pub const Stream = terminal.Stream(StreamHandler);
 
     /// True if we have tmux control mode built in.
@@ -1485,6 +1487,9 @@ pub const StreamHandler = struct {
         // We do this last so failures are still processed correctly
         // above.
         try self.terminal.semanticPrompt(cmd);
+        if (builtin.os.tag == .macos and self.terminal.screens.active_key == .primary) {
+            self.tidy_input.observe(cmd);
+        }
     }
 
     fn reportPwd(self: *StreamHandler, url: []const u8) !void {
@@ -1928,6 +1933,30 @@ pub const StreamHandler = struct {
     }
 };
 
+/// A prompt can be drawn before the shell reads typeahead. Only a command
+/// start can acknowledge a Return, and never text queued after that Return.
+const TidyInput = struct {
+    const State = enum(u8) { idle, editing, submitted };
+    state: std.atomic.Value(State) = .init(.idle),
+
+    pub fn queued(self: *TidyInput, bytes: []const u8) void {
+        if (bytes.len == 0) return;
+        self.state.store(switch (bytes[bytes.len - 1]) {
+            '\r', '\n' => .submitted,
+            else => .editing,
+        }, .monotonic);
+    }
+
+    fn observe(self: *TidyInput, cmd: StreamHandler.Stream.Action.SemanticPrompt) void {
+        if (cmd.action == .end_input_start_output)
+            _ = self.state.cmpxchgStrong(.submitted, .idle, .monotonic, .monotonic);
+    }
+
+    pub fn pending(self: *const TidyInput) bool {
+        return self.state.load(.monotonic) != .idle;
+    }
+};
+
 /// Track the one command timed by Surface. Bash and Elvish put the aid
 /// on A and omit it on C. Keep the next prompt separate so a nested
 /// prompt can't replace the identity of a still-running command.
@@ -1993,6 +2022,43 @@ fn expectCommandMessages(steps: []const struct { []const u8, ?apprt.surface.Mess
         const cmd = parser.end(null).?.semantic_prompt;
         try std.testing.expectEqualDeep(step[1], try state.update(std.testing.allocator, cmd));
     }
+}
+
+test "OSC 133 tidy preserves typeahead when the prompt arrives before its echo" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const testing = std.testing;
+    var term = try terminal.Terminal.init(testing.io, testing.allocator, .{ .cols = 40, .rows = 10 });
+    defer term.deinit(testing.allocator);
+    const screen = term.screens.active;
+    screen.timeline.enabled = true;
+    var stream = term.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07sleep 1\r\n\x1b]133;C\x07");
+    var io: termio.Termio = undefined;
+    io.mailbox = try .initSPSC(testing.allocator);
+    defer io.mailbox.deinit(testing.allocator);
+    const input = &io.terminal_stream.handler.tidy_input;
+    input.* = .{};
+    io.queueMessage(.{ .write_stable = "draft" }, .unlocked);
+    stream.nextSlice("\x1b]133;D;0\x07");
+    stream.nextSlice("\x1b]133;A\x07$ \x1b]133;B\x07");
+    input.observe(.init(.fresh_line_new_prompt));
+    try testing.expect(screen.timeline.emptyPrompt(screen));
+    try testing.expect(input.pending());
+    io.queueMessage(try termio.Message.writeReq(testing.allocator, @as([]const u8, "\r")), .unlocked);
+    input.observe(.init(.end_input_start_output));
+    try testing.expect(!input.pending());
+}
+
+test "OSC 133 tidy preserves a draft queued before the previous C" {
+    var input: TidyInput = .{};
+    input.queued("true\r");
+    input.queued("draft");
+    input.observe(.init(.end_input_start_output));
+    try std.testing.expect(input.pending());
+    input.queued("true\ndraft");
+    input.observe(.init(.end_input_start_output));
+    try std.testing.expect(input.pending());
 }
 
 test "OSC 133 command state: explicit completion keeps the exit status" {

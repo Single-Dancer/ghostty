@@ -1294,6 +1294,8 @@ typedef struct {
 } ghostty_timeline_chunk_s;
 
 GHOSTTY_API bool ghostty_surface_timeline_status(ghostty_surface_t, uint64_t, ghostty_timeline_status_s*);
+// Check an idle prompt against this surface's observed command start count.
+GHOSTTY_API bool ghostty_surface_can_tidy(ghostty_surface_t, uint64_t);
 // Start with before=0. ID zero is EOF. Free command/cwd with ghostty_string_free.
 GHOSTTY_API bool ghostty_surface_timeline_previous(ghostty_surface_t, uint64_t, ghostty_timeline_record_s*);
 // Zero-initialize the cursor, optionally set command, then read until done.

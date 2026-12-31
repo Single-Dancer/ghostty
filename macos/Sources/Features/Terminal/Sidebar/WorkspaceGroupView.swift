@@ -39,7 +39,7 @@ struct WorkspaceGroupHeader: View {
                 .contentShape(Rectangle())
             }
             .accessibilityHint(group.isCollapsed ? localized("Expand Task Group") : localized("Collapse Task Group"))
-        } actions: {
+        } actions: { _ in
             Button(action: newSession) {
                 Image(systemName: "plus")
                     .font(.system(size: metrics.labelSize - 1, weight: .medium))

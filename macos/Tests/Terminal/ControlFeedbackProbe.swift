@@ -64,6 +64,12 @@ struct ControlFeedbackProbe {
         }
     }
 
+    /// Continue a single pointer visit across controls inside the same host.
+    func move(x: CGFloat, y: CGFloat) throws {
+        host.mouseMoved(with: try mouseEvent(.mouseMoved, x: x, y: y))
+        host.layoutSubtreeIfNeeded()
+    }
+
     private func mouseEvent(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat?) throws -> NSEvent {
         let window = try #require(host.window)
         let point = host.convert(CGPoint(x: x, y: y ?? host.bounds.midY), to: nil)

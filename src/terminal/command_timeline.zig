@@ -12,6 +12,9 @@ enabled: bool = false,
 integrated: bool = false,
 revision: u64 = 0,
 next_id: u64 = 1,
+// Count OSC C even when the command text is unavailable and no ID is allocated.
+submissions: u64 = 0,
+unmatched_completion: bool = false,
 entries: std.ArrayList(Entry) = .empty,
 prompt: ?*Pin = null,
 input: ?*Pin = null,
@@ -26,6 +29,7 @@ pub const Page = text.Page;
 
 pub const Entry = struct {
     id: u64,
+    submission: u64,
     prompt: *Pin,
     output: *Pin,
     output_wrap: bool,
@@ -114,7 +118,13 @@ pub fn reset(self: *Timeline, screen: *Screen) void {
     self.clearHistory(screen);
     self.aid.deinit(screen.alloc);
     // RIS must never let an outstanding request resolve to a new command.
-    self.* = .{ .enabled = self.enabled, .next_id = self.next_id, .revision = self.revision };
+    self.* = .{
+        .enabled = self.enabled,
+        .next_id = self.next_id,
+        .submissions = self.submissions,
+        .unmatched_completion = self.unmatched_completion,
+        .revision = self.revision,
+    };
 }
 
 pub fn prune(self: *Timeline, screen: *Screen) void {
@@ -192,6 +202,17 @@ pub fn getFor(self: *Timeline, id: u64, consumer: Consumer) ?*Entry {
     return if (entry.visibleTo(consumer)) entry else null;
 }
 
+/// Match the host lifecycle against the exact latest execution. Never walk
+/// backwards past erased history, or infer success from a bare OSC 133 D.
+pub fn canTidy(self: *Timeline, screen: *Screen, submissions: u64) bool {
+    if (!self.integrated or self.unmatched_completion or submissions != self.submissions or
+        !self.emptyPrompt(screen)) return false;
+    if (submissions == 0) return self.next_id == 1;
+    const entry = self.getFor(self.next_id - 1, .little) orelse return false;
+    return entry.submission == submissions and !entry.running and entry.exit_code == 0 and
+        std.mem.eql(u8, entry.aid, self.aid.items);
+}
+
 /// A cursor at the left edge is not enough: Ctrl-A can leave a draft
 /// to its right or in continuation rows.
 pub fn emptyPrompt(self: *const Timeline, screen: *Screen) bool {
@@ -259,6 +280,7 @@ fn submit(self: *Timeline, screen: *Screen, cwd: ?[:0]const u8, aid: []const u8)
     if (self.entries.items.len == capacity) self.entries.orderedRemove(0).deinit(screen);
     try self.entries.append(alloc, .{
         .id = self.next_id,
+        .submission = self.submissions,
         .prompt = prompt,
         .output = output,
         .output_wrap = boundary.wrap,
@@ -275,6 +297,13 @@ fn submit(self: *Timeline, screen: *Screen, cwd: ?[:0]const u8, aid: []const u8)
 }
 
 pub fn update(self: *Timeline, screen: *Screen, cmd: osc.Command.SemanticPrompt, cwd: ?[:0]const u8, protected: bool) !void {
+    if (cmd.action == .end_input_start_output) {
+        self.submissions += 1;
+        self.unmatched_completion = false;
+    }
+    // A zsh parse error closes an open input region with D and no C.
+    // Ignore startup markers and fish's extra D after an actual completion.
+    if (cmd.action == .end_command and self.input != null) self.unmatched_completion = true;
     self.prune(screen);
     if (protected) {
         self.clearPrompt(screen);

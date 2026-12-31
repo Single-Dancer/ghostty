@@ -334,6 +334,7 @@ struct ControlFeedbackTests {
         let project = try catalog.add(FileManager.default.temporaryDirectory)
         catalog.rename(project.id, to: "Build")
         let model = TerminalSidebarModel()
+        model.resize(to: 236 + 2 * TerminalSidebarModel.inset)
         let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
             .interfaceLanguage()
             .environment(\.sidebarRowSize, .medium)
@@ -369,6 +370,24 @@ struct ControlFeedbackTests {
         }
         #expect(model.newSessionRequest == nil)
         #expect(catalog.projects.first?.isCollapsed == false)
+        // The project action appears on row entry and stays reachable across the gap.
+        let tidy = CGPoint(x: add.x - 60, y: add.y)
+        let region = CGRect(origin: tidy, size: .zero).insetBy(dx: -11, dy: -11)
+        let hidden = try probe.snapshot(in: region)
+        try probe.hover(true, x: 55, y: tidy.y)
+        try probe.wait("Expected the Tidy icon over the project") {
+            try !probe.changedBounds(from: hidden, to: probe.snapshot(in: region)).isNull
+        }
+        // Move through the two-point gap, then off the row without exiting the host.
+        for column in [tidy.x - 17, tidy.x - 15, tidy.x - 13, tidy.x] {
+            try probe.move(x: column, y: tidy.y)
+            let shown = try probe.snapshot(in: region)
+            #expect(try !probe.changedBounds(from: hidden, to: shown).isNull)
+        }
+        try probe.move(x: tidy.x, y: tidy.y + 40)
+        try probe.wait("Expected Tidy to disappear when leaving the project") {
+            try probe.changedBounds(from: hidden, to: probe.snapshot(in: region)).isNull
+        }
         try checkProjectMenu(in: probe, center: CGPoint(x: add.x - 30, y: add.y))
         #expect(model.toolRequest == nil)
         #expect(model.newSessionRequest == nil)
@@ -377,7 +396,68 @@ struct ControlFeedbackTests {
         #expect(model.newSessionRequest?.project.id == project.id)
     }
 
-    private func checkProjectMenu(in probe: ControlFeedbackProbe, center: CGPoint) throws {
+    @Test func tidyMenuHidesWhenWorkspaceLosesKeyWithoutReplacement() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let controller = TerminalController(app, withSurfaceTree: .init())
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
+            $0.action == #selector(TerminalController.tidyTerminals(_:))
+        })
+        controller.sidebar.setMode(.workspace)
+        let center = NotificationCenter.default
+        // A headless host cannot make the test window key.
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        try #require(!menu.isHidden)
+        center.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(menu.isHidden)
+        controller.sidebar.setMode(.light)
+        controller.sidebar.setMode(.workspace)
+        #expect(menu.isHidden)
+        if let key = NSApp.keyWindow { center.post(name: NSWindow.didBecomeKeyNotification, object: key) }
+    }
+
+    @Test func narrowProjectKeepsRecentConversationsInTools() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let name = "Build the project"
+        catalog.rename(project.id, to: name)
+        catalog.recordConversation(UUID(), tool: .codex, title: "Build", projectID: project.id, directory: project.directory)
+        let model = TerminalSidebarModel()
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
+            .interfaceLanguage()
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.sidebarRowSize, .medium)
+            .frame(width: model.contentWidth, height: 400)
+            .background(Color.white)
+            .environment(\.colorScheme, .light))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+        let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 45, y: 91), to: nil))
+        let title = try #require(host.accessibilityHitTest(point) as AnyObject?)
+        try #require(title.accessibilityLabel?() == name)
+        let actions = title.accessibilityCustomActions?() ?? []
+        #expect(actions.contains { $0.name == localized("Tidy terminals in \(name)") })
+
+        // The folder and title must not jump when Tidy appears beside them.
+        let titleRegion = CGRect(x: 29, y: 80, width: 29, height: 22)
+        let idle = try probe.snapshot(in: titleRegion)
+        let tidyRegion = CGRect(x: model.contentWidth - 92, y: 80, width: 22, height: 22)
+        let hidden = try probe.snapshot(in: tidyRegion)
+        try probe.hover(true, x: 45, y: 91)
+        try probe.wait("Expected Tidy on the narrow project") {
+            try !probe.changedBounds(from: hidden, to: probe.snapshot(in: tidyRegion)).isNull
+        }
+        #expect(try probe.changedBounds(from: idle, to: probe.snapshot(in: titleRegion)).isNull)
+        try probe.hover(false, x: 45, y: 91)
+        try checkProjectMenu(in: probe, center: CGPoint(x: model.contentWidth - 51, y: 91), includesHistory: true)
+    }
+
+    private func checkProjectMenu(in probe: ControlFeedbackProbe, center: CGPoint, includesHistory: Bool = false) throws {
         let region = CGRect(origin: center, size: .zero).insetBy(dx: -16, dy: -16)
         let idle = try probe.snapshot(in: region)
         var tracking: Result<NSBitmapImageRep, Error>?
@@ -394,6 +474,7 @@ struct ControlFeedbackTests {
                     MainActor.assumeIsolated {
                         defer { menu.cancelTracking() }
                         #expect(menu.item(withTitle: localized("Browse Files…")) != nil)
+                        #expect((menu.item(withTitle: localized("Recent Conversations")) != nil) == includesHistory)
                         capture()
                     }
                 }

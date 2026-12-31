@@ -601,6 +601,8 @@
 "This link will open in %@. Only continue if you recognize and trust the destination." = "此链接将在%@中打开。请确认你认识并信任该目标后再继续。";
 "This session was closed or moved out of this window" = "该会话已关闭或移出当前窗口";
 "This terminal is in read-only mode. You can still view, select, and scroll through the content, but no input events will be sent to the running application." = "此终端处于只读模式。仍可查看、选择和滚动内容，但不会向当前应用发送输入事件。";
+"Tidy" = "整理终端";
+"Tidy terminals in %@" = "整理 %@ 中的终端";
 "Timed out reading Git information." = "读取 Git 信息超时。";
 "Tip Release" = "开发版";
 "Toggle Full Screen" = "切换全屏幕";

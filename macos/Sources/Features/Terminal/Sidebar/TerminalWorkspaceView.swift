@@ -231,7 +231,20 @@ struct TerminalWorkspaceView: View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
         let selectedHeader = project.isCollapsed && selected
         let height = metrics.rowHeight
-        return WorkspaceHeader(model: model) {
+        let hasHistory = project.conversations?.isEmpty == false
+        // Reserve space for all four actions before hover so the menu and plus never move.
+        let rowWidth = model.contentWidth - 2 * model.workspaceRowInset
+        let labelWidth = 20 + 2 + 3 * metrics.labelSize
+        let actionWidth = WorkspaceMetrics.buttonSide + 2
+        let compactHistory = hasHistory && rowWidth < labelWidth + 4 * actionWidth
+        let spacing: CGFloat = rowWidth < labelWidth + 3 * actionWidth ? 0 : 2
+        let tidyLabel = localized("Tidy terminals in \(project.name)")
+        func tidy() {
+            guard let controller = model.current.window?.terminalController else { return }
+            WorkspaceTidy(controller, projectID: project.id, catalog: catalog)?.perform()
+        }
+
+        return WorkspaceHeader(model: model, actionSpacing: spacing) {
             Button(action: toggle) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: metrics.labelSize - 4, weight: .semibold))
@@ -251,13 +264,16 @@ struct TerminalWorkspaceView: View {
                     model.openSession(in: project)
                 }
             } label: {
-                HStack(spacing: model.usesGlass ? 11 : 7) {
-                    Image(systemName: model.usesGlass && selectedHeader ? "folder.fill" : "folder")
-                        .frame(width: model.usesGlass ? 18 : nil)
-                        .foregroundStyle(folderColor(selected: selected))
-                    Text(verbatim: project.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                let name = Text(verbatim: project.name).lineLimit(1).truncationMode(.middle)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: model.usesGlass ? 11 : 7) {
+                        Image(systemName: model.usesGlass && selectedHeader ? "folder.fill" : "folder")
+                            .frame(width: model.usesGlass ? 18 : nil)
+                            .foregroundStyle(folderColor(selected: selected))
+                        // Give the name priority over the folder when actions leave little space.
+                        name.frame(idealWidth: metrics.labelSize * 3, alignment: .leading)
+                    }
+                    name.minimumScaleFactor(0.85)
                 }
                 .font(.system(size: metrics.labelSize, weight: .semibold))
                 .padding(.leading, 2)
@@ -265,10 +281,28 @@ struct TerminalWorkspaceView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(Text(verbatim: project.name))
+            .accessibilityAction(named: Text(verbatim: tidyLabel), tidy)
             .accessibilityAddTraits(selectedHeader ? .isSelected : [])
             .help(project.directory.path)
-        } actions: {
+        } actions: { hovered in
+            // Keep the title's width stable when the pointer enters the row.
+            Button(action: tidy) {
+                WorkspaceBroom()
+                    .stroke(style: StrokeStyle(lineWidth: metrics.labelSize / 10, lineCap: .round, lineJoin: .round))
+                    .frame(width: metrics.labelSize + 2, height: metrics.labelSize + 2)
+                    .workspaceIconFrame()
+            }
+            .help(tidyLabel)
+            .accessibilityLabel(tidyLabel)
+            .accessibilityHidden(!hovered)
+            .opacity(hovered ? 1 : 0)
+            .disabled(!hovered)
+            .allowsHitTesting(hovered)
             Menu {
+                if compactHistory {
+                    Button("Recent Conversations") { model.historyProject = project }
+                    Divider()
+                }
                 WorkspaceToolMenu(model: model, project: project)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: metrics.labelSize)).workspaceIconFrame()
@@ -276,7 +310,7 @@ struct TerminalWorkspaceView: View {
             .menuStyle(.button).menuIndicator(.hidden).fixedSize()
             .help("Project Tools")
             .accessibilityLabel(localized("Tools for \(project.name)"))
-            if project.conversations?.isEmpty == false {
+            if hasHistory && !compactHistory {
                 Button { model.historyProject = project } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: metrics.labelSize))
@@ -315,5 +349,25 @@ struct TerminalWorkspaceView: View {
             Divider()
             Button("Remove Project…") { model.removeProject(project) }
         }
+    }
+}
+
+private struct WorkspaceBroom: Shape {
+    func path(in rect: CGRect) -> Path {
+        var broom = Path()
+        broom.move(to: CGPoint(x: 21.5, y: 2))
+        broom.addLine(to: CGPoint(x: 13.5, y: 10))
+        broom.move(to: CGPoint(x: 8, y: 11))
+        broom.addCurve(to: CGPoint(x: 15, y: 16),
+                       control1: CGPoint(x: 11, y: 6), control2: CGPoint(x: 18, y: 11))
+        broom.addLine(to: CGPoint(x: 11.5, y: 22))
+        broom.addQuadCurve(to: CGPoint(x: 2, y: 16), control: CGPoint(x: 5, y: 21))
+        broom.addQuadCurve(to: CGPoint(x: 8, y: 11), control: CGPoint(x: 6, y: 16))
+        broom.closeSubpath()
+        broom.move(to: CGPoint(x: 8, y: 11))
+        broom.addLine(to: CGPoint(x: 15, y: 16))
+        broom.move(to: CGPoint(x: 7, y: 20.5))
+        broom.addLine(to: CGPoint(x: 10, y: 17))
+        return broom.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
     }
 }
