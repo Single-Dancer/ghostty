@@ -24,12 +24,14 @@ struct WorkspaceHeader<Primary: View, Actions: View>: View {
         HStack(spacing: actionSpacing) {
             HStack(spacing: 0, content: primary)
                 .buttonStyle(RowButtonStyle())
-                .onHover { hovered = $0 }
+                // Hover responders can outlive a project update. Capturing the
+                // header also retains its row builders and their terminals.
+                .onHover { [hovered = $hovered] in hovered.wrappedValue = $0 }
             actions(headerHovered)
         }
         .padding(.trailing, model.usesGlass ? 2 : 0)
         .contentShape(Rectangle())
-        .onHover { headerHovered = $0 }
+        .onHover { [headerHovered = $headerHovered] in headerHovered.wrappedValue = $0 }
         .overlayPreferenceValue(RowPressed.self) { pressed in
             ButtonFeedbackOverlay(
                 pressed: pressed, hovered: hovered,

@@ -296,6 +296,152 @@ struct WorkspaceTaskGroupTests {
         #expect(unique.accessibilityLabel == ["另一任务", "Shell"].joined(separator: localized(", ")))
     }
 
+    @Test func updatingProjectHeaderReleasesPreviousContent() async throws {
+        let model = TerminalSidebarModel()
+        // A project header's builder can hold an entire section, including
+        // terminals that have just been removed from the tab group.
+        func header(_ content: NSString) -> some View {
+            WorkspaceHeader(model: model) {
+                Text(verbatim: content as String)
+            } actions: { _ in
+                EmptyView()
+            }
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 236, height: 40),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        weak var previous: NSString?
+        let host = autoreleasepool {
+            let content = NSMutableString(string: "Initial project")
+            previous = content
+            return NSHostingView(rootView: header(content))
+        }
+        window.contentView = host
+        await layout([window])
+        host.displayIfNeeded()
+        _ = host.hitTest(NSPoint(x: host.bounds.midX, y: host.bounds.midY))
+        host.updateTrackingAreas()
+        try #require(previous != nil)
+        host.rootView = header("Changed project")
+        await layout([window])
+        await layout([window])
+        #expect(previous == nil)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func lazySessionRowsRevealTheLastTabAndTrackOffscreenShellLabels() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let handle = try #require(app.app)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("workspace", forKey: "TerminalSidebarMode")
+        let language = InterfaceLanguageStore(defaults: defaults, systemLanguages: ["en"])
+        language.select(.english)
+        let store = TerminalThemeStore(defaults: defaults, supportsLiquidGlass: true)
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        let project = try catalog.add(FileManager.default.temporaryDirectory)
+        let tabs = try (0..<12).map { index in
+            var config = Ghostty.SurfaceConfiguration()
+            config.workspaceSession = WorkspaceSession(projectID: project.id, order: index)
+            config.workingDirectory = "/dev/null" // Keep every surface pending without launching a shell.
+            config.workspaceTitle = "Session \(index)"
+            let surface = Ghostty.SurfaceView(handle, baseConfig: config)
+            try #require(surface.surface == nil)
+            surface.pwd = "/tmp/demo"
+            let tab = TerminalController(app, withSurfaceTree: .init())
+            let window = TerminalWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 320),
+                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.tabbingIdentifier = suite
+            tab.window = window
+            tab.sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+            tab.surfaceTree = .init(view: surface)
+            return tab
+        }
+        defer { tabs.forEach { $0.window?.close() } }
+        let active = try #require(tabs.last)
+        let parent = try #require(active.window)
+        for tab in tabs.dropLast() {
+            let child = try #require(tab.window)
+            try #require(parent.addTabbedWindowSafely(child, ordered: .below))
+        }
+        parent.tabGroup?.selectedWindow = parent
+        active.focusedSurface = active.surfaceTree.first
+        active.sidebar.refresh()
+        try #require(active.sidebar.tabs.count == tabs.count)
+        weak var background = tabs[0].surfaceTree.first
+        // Clearing an override restores the empty title via the coalescing timer.
+        background?.titleOverride = nil
+        active.focusedSurface?.titleOverride = nil
+        for _ in 0..<100 {
+            if background?.title == "", active.focusedSurface?.title == "" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 236, height: 320),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var duplicates = Set<WorkspaceShellLabel>()
+        let workspace = TerminalWorkspaceView(language: language, model: active.sidebar, catalog: catalog)
+            .onPreferenceChange(WorkspaceShellLabelCounts.self) {
+                duplicates = WorkspaceShellLabelCounts.duplicates(in: $0)
+            }
+        window.contentView = NSHostingView(rootView: workspace)
+        await layout([window])
+        await layout([window])
+        let scroll = try #require(window.contentView.flatMap(scrollView(in:)))
+        let document = try #require(scroll.documentView)
+        try #require(scroll.documentVisibleRect.minY > 42)
+        #expect(scroll.documentVisibleRect.maxY >= document.bounds.height - 6)
+        #expect(duplicates == [WorkspaceShellLabel(projectID: project.id, title: "Terminal", directory: "demo")])
+
+        language.select(.simplifiedChinese)
+        await layout([window])
+        let label = WorkspaceShellLabel(projectID: project.id, title: "终端", directory: "demo")
+        #expect(duplicates == [label])
+        background?.titleOverride = "另一任务"
+        await layout([window])
+        #expect(duplicates.isEmpty)
+        background?.titleOverride = "终端"
+        await layout([window])
+        #expect(duplicates == [label])
+        background?.pwd = "/tmp/other"
+        await layout([window])
+        #expect(duplicates.isEmpty)
+
+        // Simulate closing without undo. The mounted list must not retain a
+        // removed terminal through its reader's identity or a cached row.
+        tabs[0].surfaceTree = .init()
+        for _ in 0..<10 where background != nil { await layout([window]) }
+        #expect(background == nil)
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func cachedSessionRowReleasesOtherTerminalsInItsGroup() throws {
+        let project = WorkspaceProject(id: UUID(), directory: URL(fileURLWithPath: "/dev/null"), name: "Project")
+        weak var sibling: Ghostty.SurfaceView?
+        let row = try autoreleasepool {
+            let entries = try makeEntries(project)
+            sibling = entries[1].surface
+            return WorkspaceSessionRow(
+                model: TerminalSidebarModel(), entry: entries[0],
+                section: WorkspaceSection(project: project, entries: entries),
+                projects: [project], selected: true, status: nil, duplicateShellLabels: [], terminalTitle: "Terminal"
+            )
+        }
+        withExtendedLifetime(row) { #expect(sibling == nil) }
+    }
+
     private func makeEntries(_ project: WorkspaceProject) throws -> [WorkspaceSection.Entry] {
         let app = try #require((NSApp?.delegate as? AppDelegate)?.ghostty.app)
         var config = Ghostty.SurfaceConfiguration()

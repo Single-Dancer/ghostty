@@ -51,6 +51,31 @@ struct TerminalSidebarTests {
     }
 
     @MainActor
+    @Test func newWorkspaceTabWaitsForSelectionBeforeBuildingItsList() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = TerminalWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        sidebar.attach(
+            to: window, config: Ghostty.Config(config: nil), themeStore: TerminalThemeStore(defaults: defaults),
+            defaults: defaults, joiningTabGroup: true
+        )
+        #expect(sidebar.isPresented)
+        #expect(sidebar.tabs.isEmpty)
+        // AppKit can leave the new window on its own if tabbing fails.
+        sidebar.refresh()
+        #expect(sidebar.tabs.count == 1)
+        #expect(sidebar.tabs.first === sidebar.current)
+    }
+
+    @MainActor
     @Test func sidebarEdgeResizesAndDoubleClickRestoresTheDefault() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

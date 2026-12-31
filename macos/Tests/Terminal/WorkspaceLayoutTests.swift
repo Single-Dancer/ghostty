@@ -122,6 +122,41 @@ struct WorkspaceLayoutTests {
         return position
     }
 
+    // Model AppKit leaving the incoming window ungrouped without throwing
+    // an Objective-C exception across a Swift test frame.
+    private final class StandaloneParent: TerminalWindow {
+        weak var attemptedChild: NSWindow?
+        override var tabGroup: NSWindowTabGroup? { nil }
+
+        override func addTabbedWindow(_ window: NSWindow, ordered: NSWindow.OrderingMode) {
+            attemptedChild = window
+        }
+    }
+
+    @Test func newWorkspaceTabPopulatesItsOwnListIfAppKitLeavesItUngrouped() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let parent = StandaloneParent(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        parent.isReleasedWhenClosed = false
+        let current = TerminalController(app, withSurfaceTree: .init())
+        current.window = parent
+        defer { current.window?.close() }
+        current.sidebar.applyLayout(mode: .workspace, visible: true, lightTabPosition: nil)
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = "/dev/null"
+        let child = try #require(TerminalController.newTab(app, from: parent, withBaseConfig: config))
+        defer { child.window?.close() }
+
+        let window = try #require(child.window)
+        try #require(parent.attemptedChild === window)
+        #expect(child.sidebar.mode == .workspace && child.sidebar.isPresented)
+        #expect(child.sidebar.tabs.count == 1)
+        #expect(child.sidebar.tabs.first === child.sidebar.current)
+        #expect(child.sidebar.current.window === window)
+    }
+
     @Test func newProjectTabDoesNotReplayWorkspaceEntrance() throws {
         let current = try makeTab()
         defer { current.window?.close() }

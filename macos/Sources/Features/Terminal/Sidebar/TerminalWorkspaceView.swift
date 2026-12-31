@@ -1,8 +1,14 @@
 import SwiftUI
 
+private extension WorkspaceSection.Entry {
+    // The UUID is the scroll target of the real row. SwiftUI can cache the
+    // reader's identity after removal, so the key must not own the terminal.
+    var shellLabelID: ObjectIdentifier { ObjectIdentifier(surface) }
+}
+
 struct TerminalWorkspaceView: View {
     @Environment(\.workspaceMetrics) private var metrics
-    @ObservedObject private var language = InterfaceLanguageStore.shared
+    @ObservedObject var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     var catalog = WorkspaceCatalog.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -212,12 +218,26 @@ struct TerminalWorkspaceView: View {
 
     @ViewBuilder private func rows(_ section: WorkspaceSection, selection: UUID?) -> some View {
         if !section.entries.isEmpty {
+            // An untitled shell's display name and duplicate key must change
+            // together even when the shell is outside the lazy stack's viewport.
+            let terminalTitle = String(localized: "Terminal", bundle: language.resources)
             WorkspaceSessionList(section.entries, model: model, selection: selection) { entry, selected in
                 WorkspaceSessionRow(
                     model: model, entry: entry, section: section,
                     projects: catalog.projects, selected: selected,
-                    status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels
+                    status: entry.surface.workspaceAgent?.status, duplicateShellLabels: duplicateShellLabels,
+                    terminalTitle: terminalTitle
                 )
+            }
+            .background {
+                if model.usesGlass {
+                    ForEach(section.entries, id: \.shellLabelID) { entry in
+                        if entry.location.split == nil, entry.surface.workspaceAgent == nil {
+                            WorkspaceShellLabelReader(surface: entry.surface, projectID: section.id, terminalTitle: terminalTitle)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
             }
         }
     }

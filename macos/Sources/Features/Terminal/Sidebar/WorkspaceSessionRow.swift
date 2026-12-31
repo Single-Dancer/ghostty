@@ -5,6 +5,11 @@ struct WorkspaceShellLabel: Hashable {
     let title: String
     let directory: String
 
+    static func forShell(projectID: UUID?, title: String, directory: String?, terminalTitle: String) -> Self? {
+        guard let directory, directory != title else { return nil }
+        return Self(projectID: projectID, title: title.isEmpty ? terminalTitle : title, directory: directory)
+    }
+
     func detail(at location: WorkspaceLocation, project: String?, duplicates: Set<Self>) -> String {
         guard duplicates.contains(self) else { return directory }
         return location.detail(directory: directory, project: project, title: title)
@@ -26,16 +31,53 @@ struct WorkspaceShellLabelCounts: PreferenceKey {
     }
 }
 
+/// Keep the labels of offscreen shells in the count even when SwiftUI
+/// has not built their buttons, menus and drag previews.
+struct WorkspaceShellLabelReader: View {
+    let surface: Ghostty.SurfaceView
+    let projectID: UUID?
+    let terminalTitle: String
+    @State private var title: String
+    @State private var directory: String?
+
+    init(surface: Ghostty.SurfaceView, projectID: UUID?, terminalTitle: String) {
+        self.surface = surface
+        self.projectID = projectID
+        self.terminalTitle = terminalTitle
+        _title = State(initialValue: surface.title)
+        _directory = State(initialValue: TerminalSidebarTab.directoryName(surface.pwd))
+    }
+
+    var body: some View {
+        Color.clear
+            .preference(key: WorkspaceShellLabelCounts.self, value: count)
+            .onReceive(surface.$title) { title = $0 }
+            .onReceive(surface.$pwd) { directory = TerminalSidebarTab.directoryName($0) }
+    }
+
+    private var count: WorkspaceShellLabelCounts.Value {
+        guard let label = WorkspaceShellLabel.forShell(
+            projectID: projectID, title: title, directory: directory, terminalTitle: terminalTitle
+        ) else { return [:] }
+        return [label: 1]
+    }
+}
+
 struct WorkspaceSessionRow: View {
     @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let entry: WorkspaceSection.Entry
-    let section: WorkspaceSection
+    // A cached hover or menu can outlive the row. Retaining a whole
+    // section here would keep every closed terminal in the group alive.
+    private let project: WorkspaceProject?
+    private let isFirst: Bool
+    private let isLast: Bool
     let projects: [WorkspaceProject]
     let selected: Bool
     let status: WorkspaceAgentStatus?
     let duplicateShellLabels: Set<WorkspaceShellLabel>
+    let terminalTitle: String
     @State private var hovered = false
     @State private var title: String
     @State private var directory: String?
@@ -48,15 +90,19 @@ struct WorkspaceSessionRow: View {
         projects: [WorkspaceProject],
         selected: Bool,
         status: WorkspaceAgentStatus?,
-        duplicateShellLabels: Set<WorkspaceShellLabel>
+        duplicateShellLabels: Set<WorkspaceShellLabel>,
+        terminalTitle: String
     ) {
         self.model = model
         self.entry = entry
-        self.section = section
+        project = section.project
+        isFirst = entry.id == section.entries.first?.id
+        isLast = entry.id == section.entries.last?.id
         self.projects = projects
         self.selected = selected
         self.status = status
         self.duplicateShellLabels = duplicateShellLabels
+        self.terminalTitle = terminalTitle
         // Start at the values the subscriptions will deliver on attachment.
         // Placeholder labels force a second layout of every newly mounted row.
         _title = State(initialValue: entry.surface.title)
@@ -65,10 +111,10 @@ struct WorkspaceSessionRow: View {
     }
 
     private var surface: Ghostty.SurfaceView { entry.surface }
-    private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
+    private var displayTitle: String { title.isEmpty ? terminalTitle : title }
 
     var body: some View {
-        let isProjectSession = section.project != nil
+        let isProjectSession = project != nil
         Button { model.selectSession(surface) } label: {
             HStack(spacing: model.usesGlass ? 11 : 9) {
                 sessionIcon
@@ -120,7 +166,8 @@ struct WorkspaceSessionRow: View {
                 .padding(8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
         }
-        .onHover { hovered = $0 }
+        // AppKit can retain hover responders after removing a row.
+        .onHover { [hovered = $hovered] in hovered.wrappedValue = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(helpText)
         // Avoid invalidating the sidebar for unrelated surface changes such as mouse movement.
@@ -151,7 +198,7 @@ struct WorkspaceSessionRow: View {
                     Button("Move to Separate Tab") { layout.apply(.detach(entry.id), in: model) }
                 }
             }
-            if let project = section.project {
+            if let project {
                 if let checkout = surface.workspaceCheckout, checkout.projectID == project.id {
                     WorkspaceToolMenu(model: model, project: project, tree: checkout.worktree)
                 }
@@ -171,25 +218,33 @@ struct WorkspaceSessionRow: View {
             Menu("Move to Project") {
                 ForEach(projects) { project in
                     Button(project.name) { model.assign(surface, to: project.id) }
-                        .disabled(project.id == section.id)
+                        .disabled(project.id == self.project?.id)
                 }
                 Button("Ungrouped") { model.assign(surface, to: nil) }
-                    .disabled(section.project == nil)
+                    .disabled(project == nil)
             }
             if surface.pwd?.hasPrefix("/") == true {
                 Button("Add Enclosing Directory as Project") { model.addDirectory(of: surface) }
             }
             Divider()
-            Button("Move Session Up") { model.moveSession(surface, in: section, by: -1) }
-                .disabled(entry.id == section.entries.first?.id)
-            Button("Move Session Down") { model.moveSession(surface, in: section, by: 1) }
-                .disabled(entry.id == section.entries.last?.id)
+            Button("Move Session Up") { move(by: -1) }
+                .disabled(isFirst)
+            Button("Move Session Down") { move(by: 1) }
+                .disabled(isLast)
             Divider()
             Button("Close Session") {
                 model.selectSession(surface)
                 surface.closeSurface(nil)
             }
         }
+    }
+
+    private func move(by offset: Int) {
+        let sections = model.workspaceSections(in: .shared, tabs: model.windowTabs)
+        guard let section = sections.first(where: { $0.id == project?.id }) else { return }
+        let groupID = section.project?.group(surface.workspaceSession.groupID)?.id
+        guard let entries = section.groupedEntries()[groupID] else { return }
+        model.moveSession(surface, in: WorkspaceSection(project: section.project, entries: entries), by: offset)
     }
 
     private var helpText: String {
@@ -248,12 +303,13 @@ struct WorkspaceSessionRow: View {
             } else {
                 Text(verbatim: label)
             }
-        } else if model.usesGlass, entry.location.split == nil, let directory, directory != title {
-            let label = WorkspaceShellLabel(projectID: section.id, title: displayTitle, directory: directory)
-            Text(verbatim: label.detail(at: entry.location, project: section.project?.name, duplicates: duplicateShellLabels))
-                .preference(key: WorkspaceShellLabelCounts.self, value: [label: 1])
+        } else if model.usesGlass, entry.location.split == nil,
+                  let label = WorkspaceShellLabel.forShell(
+                      projectID: project?.id, title: title, directory: directory, terminalTitle: terminalTitle
+                  ) {
+            Text(verbatim: label.detail(at: entry.location, project: project?.name, duplicates: duplicateShellLabels))
         } else {
-            Text(verbatim: entry.location.detail(directory: directory, project: section.project?.name, title: title))
+            Text(verbatim: entry.location.detail(directory: directory, project: project?.name, title: title))
         }
     }
 }

@@ -94,6 +94,10 @@ struct WorkspaceCanvasView: View {
     private func grid(_ size: CGSize) -> some View {
         let layout = canvas.layout
         let origin = layout.screen(.zero, in: size).origin
+        // The renderer can outlive the board. Only retain its drawing
+        // data, never the view's list of live terminals.
+        let marquee = canvas.marquee
+        let guides = canvas.guides
         return Canvas { context, _ in
             let step = max(18, min(48, 28 * layout.scale))
             var dots = Path()
@@ -103,11 +107,11 @@ struct WorkspaceCanvasView: View {
                 }
             }
             context.fill(dots, with: .color(.primary.opacity(0.16)))
-            if let box = canvas.marquee {
+            if let box = marquee {
                 context.fill(Path(box), with: .color(.accentColor.opacity(0.16)))
                 context.stroke(Path(box), with: .color(.accentColor))
             }
-            for guide in canvas.guides {
+            for guide in guides {
                 let line: CGRect
                 switch guide {
                 case .vertical(let x):

@@ -49,6 +49,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private var surfaceAppearanceCancellables: Set<AnyCancellable> = []
 
     let sidebar = TerminalSidebarModel()
+    private let startsAsNewTab: Bool
 
     // Until the first responder is confirmed, closing this tab returns the
     // surface to its Little Terminal. Undo must not retain a second owner.
@@ -64,6 +65,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Setting the initial surface tree in super.init can load the window
         // and mount the sidebar before this initializer returns.
+        startsAsNewTab = parent != nil && tree == nil
         if let parentController = parent?.windowController as? TerminalController {
             sidebar.inheritLayout(from: parentController.sidebar)
         }
@@ -493,6 +495,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // We don't need to dispatch this because `tabbingMode = .disallowed`
         // for HiddenTitlebarTerminalWindow.
         controller.showWindowSafely(self)
+        // AppKit can fall back to a standalone window without selecting a tab.
+        if controller.sidebar.isAvailable, controller.sidebar.mode == .workspace {
+            controller.sidebar.refresh()
+        }
 
         // Windows with `macos-titlebar-style = hidden` create new windows when the
         // new tab binding is pressed, we should cascade those windows as well.
@@ -1153,7 +1159,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         if let terminalWindow = window as? TerminalWindow {
-            sidebar.attach(to: terminalWindow, config: config)
+            sidebar.attach(to: terminalWindow, config: config, joiningTabGroup: startsAsNewTab)
             if sidebar.isAvailable {
                 terminalWindow.installWorkspaceContext(sidebar)
             }

@@ -326,7 +326,8 @@ final class TerminalSidebarModel: ObservableObject {
         to window: TerminalWindow,
         config: Ghostty.Config,
         themeStore: TerminalThemeStore? = nil,
-        defaults: UserDefaults = .ghostty
+        defaults: UserDefaults = .ghostty,
+        joiningTabGroup: Bool = false
     ) {
         current.window = window
         current.title = window.title
@@ -340,7 +341,9 @@ final class TerminalSidebarModel: ObservableObject {
             WorkspacePendingCenter.shared.scheduleRefresh()
             WorkspaceServices.shared.attach(self)
         }
-        tabs = [current]
+        // A new workspace tab gets its real list at selection. Building a
+        // temporary one-session workspace here forces a second SwiftUI layout.
+        tabs = joiningTabGroup && isAvailable && mode == .workspace ? [] : [current]
         guard isAvailable else { return }
         updateWindowWidth(window.frame.width)
         let store = themeStore ?? .shared
@@ -511,7 +514,14 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func showWindowTabs() {
-        if current.window?.isSelectingTab == true { prepareCanvasForTabSelection() }
+        if let window = current.window, window.isSelectingTab {
+            prepareCanvasForTabSelection()
+            // The original tab can join a group without becoming key. Bind
+            // its membership observer once AppKit finishes selecting it.
+            if observedGroup !== window.tabGroup {
+                DispatchQueue.main.async { [weak self] in self?.refresh() }
+            }
+        }
         syncVisibility()
         guard isVisible else { return }
         if Self.previousWorkspace === self {

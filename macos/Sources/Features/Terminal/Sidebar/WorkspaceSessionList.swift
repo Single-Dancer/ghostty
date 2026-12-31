@@ -57,7 +57,7 @@ struct WorkspaceSessionList<Entry: Identifiable, Row: View>: View where Entry.ID
         let spring = reduceMotion || order.reactivation == nil ? nil : WorkspaceMotion.spring(extent: height)
         let swappedRows = order == previous ? lastSwap : order.swappedRows(from: previous)
         let selectedIndex = selection.flatMap { order.ids.firstIndex(of: $0) }.map { CGFloat($0) }
-        VStack(spacing: spacing) {
+        LazyVStack(spacing: spacing) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 row(entry, entry.id == selection)
                     .transaction { $0.animation = nil }
