@@ -70,7 +70,7 @@ struct TerminalWindowBackgroundTests {
     }
 
     @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
-    func littleTerminalSelectsItsOwnImageWhenTheViewAttaches() throws {
+    func standaloneSurfaceDefaultsToItsOwnImageWhenTheViewAttaches() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         var config = Ghostty.SurfaceConfiguration()
         config.workspaceSession.projectID = UUID()
@@ -79,8 +79,7 @@ struct TerminalWindowBackgroundTests {
         #expect(!ghostty_surface_config_new().defer_background_image)
         #expect(config.withCValue(view: view) { $0.defer_background_image })
         #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_HIDDEN)
-        // Little Terminal has no window wallpaper modifier. Its first update
-        // must switch away from the deferred mode even with animation enabled.
+        // A standalone surface has no window wallpaper to replace its own image.
         let size = CGSize(width: 800, height: 400)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -91,6 +90,85 @@ struct TerminalWindowBackgroundTests {
         window.contentView = NSHostingView(rootView: Ghostty.SurfaceRepresentable(view: view, size: size))
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(view.backgroundImageMode == GHOSTTY_BACKGROUND_IMAGE_SURFACE)
+    }
+
+    // The native app must outlive any surfaces retained by AppKit after the windows close.
+    private static let moonlitApp = Result {
+        let config = try TemporaryConfig("""
+        background-image-animation = moonlit-pipa
+        background-image-fit = cover
+        background-opacity = 1
+        background-blur = false
+        """)
+        return Ghostty.App(configPath: config.temporaryFile.path)
+    }
+
+    private func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(condition(), "Timed out waiting for \(step)")
+    }
+
+    @Test(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+    func littleTerminalUsesTheSameWallpaperAsAnOrdinaryWindow() async throws {
+        let app = try Self.moonlitApp.get()
+        try #require(app.app != nil && app.config.errors.isEmpty)
+        try #require(app.config.backgroundImage?.hasMoonlitWind == true)
+        var config = Ghostty.SurfaceConfiguration()
+        config.command = "/bin/sleep 60"
+        config.workingDirectory = "/private/tmp"
+        let ordinary = TerminalController(app, withBaseConfig: config)
+        config.command = "/bin/sh"
+        let little = LittleTerminalController(app, baseConfig: config, sizes: .init())
+        defer {
+            little.window?.close()
+            ordinary.window?.close()
+        }
+        let reference = try #require(ordinary.window)
+        ordinary.sidebar.applyLayout(mode: .light, visible: false, lightTabPosition: nil)
+        reference.orderBack(nil)
+        little.animateIn()
+        let panel = try #require(little.window)
+        let ordinaryView = try #require(ordinary.surfaceTree.first)
+        let littleView = try #require(little.surfaceTree.first)
+        for width in [800, 320, 800] {
+            let size = NSSize(width: width, height: 500)
+            for window in [reference, panel] {
+                window.setContentSize(size)
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            let mode = width == 320 ? GHOSTTY_BACKGROUND_IMAGE_HIDDEN : GHOSTTY_BACKGROUND_IMAGE_WINDOW
+            try await waitFor("wallpaper mode \(mode) at width \(width)") {
+                ordinaryView.backgroundImageMode == mode && littleView.backgroundImageMode == mode
+            }
+            #expect(ordinary.surfaceTree.first === ordinaryView)
+            #expect(little.surfaceTree.first === littleView)
+        }
+        try await checkBackgroundColorChanges(in: panel, view: littleView)
+    }
+
+    private func checkBackgroundColorChanges(in panel: NSWindow, view: Ghostty.SurfaceView) async throws {
+        let surface = try #require(view.surfaceModel)
+        func applyBackground(_ hex: String) async throws {
+            let config = try TemporaryConfig("background = \(hex)\nbackground-opacity = 1\nbackground-blur = false")
+            try #require(config.errors.isEmpty)
+            ghostty_surface_update_config(surface.unsafeCValue, try #require(config.config))
+            try await waitFor("configured background \(hex)") {
+                view.backgroundColor == nil && view.derivedConfig.backgroundColor == config.backgroundColor &&
+                    panel.isOpaque && panel.backgroundColor == NSColor(config.backgroundColor).withAlphaComponent(1)
+            }
+        }
+
+        try await applyBackground("132435")
+        surface.sendText(#"printf '\033]11;#195AC8\007'"#)
+        surface.sendKeyEvent(.init(key: .enter))
+        let override = Color(red: 0x19 / 255.0, green: 0x5A / 255.0, blue: 0xC8 / 255.0)
+        try await waitFor("OSC 11 background") {
+            view.backgroundColor == override && panel.backgroundColor == NSColor(override).withAlphaComponent(1)
+        }
+        try await applyBackground("364758")
     }
 
     @Test func emptyConfigUsesBundledMoonlitScene() throws {

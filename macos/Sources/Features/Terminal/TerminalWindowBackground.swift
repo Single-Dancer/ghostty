@@ -4,8 +4,23 @@ import SwiftUI
 /// Keep the split tree mounted when showing or hiding the sidebar. Only the
 /// background's owner changes, so resizing the sidebar never moves the image.
 struct TerminalWindowBackground: ViewModifier {
-    @ObservedObject var ghostty: Ghostty.App
+    let ghostty: Ghostty.App
     @ObservedObject var sidebar: TerminalSidebarModel
+
+    func body(content: Content) -> some View {
+        content.modifier(TerminalWallpaper(
+            ghostty: ghostty,
+            sidebarVisible: sidebar.isAvailable && sidebar.isPresented,
+            glassWidth: sidebar.glassColumnWidth
+        ))
+    }
+}
+
+/// Window-level artwork also works in panels without a sidebar or workspace.
+struct TerminalWallpaper: ViewModifier {
+    @ObservedObject var ghostty: Ghostty.App
+    var sidebarVisible = false
+    var glassWidth: CGFloat = 0
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hidesImage = false
@@ -44,12 +59,11 @@ struct TerminalWindowBackground: ViewModifier {
         guard let background else { return GHOSTTY_BACKGROUND_IMAGE_SURFACE }
         if hidesImage { return GHOSTTY_BACKGROUND_IMAGE_HIDDEN }
         if background.movie != nil || background.hasMoonlitWind { return GHOSTTY_BACKGROUND_IMAGE_WINDOW }
-        return sidebar.isAvailable && sidebar.isPresented ? GHOSTTY_BACKGROUND_IMAGE_WINDOW : GHOSTTY_BACKGROUND_IMAGE_SURFACE
+        return sidebarVisible ? GHOSTTY_BACKGROUND_IMAGE_WINDOW : GHOSTTY_BACKGROUND_IMAGE_SURFACE
     }
 
     @ViewBuilder
     private func wallpaper(_ background: Ghostty.BackgroundImage, config: Ghostty.Config) -> some View {
-        let glassWidth = sidebar.glassColumnWidth
         let scale = displayScale
         let opacity = config.backgroundOpacity
         // Values above 1 can boost the image, but uncovered margins should

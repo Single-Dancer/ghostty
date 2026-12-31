@@ -88,11 +88,18 @@ final class LittleTasks: ObservableObject {
         }
     }
 
-    func create(_ app: Ghostty.App, directory: String? = nil) -> LittleTerminalController {
-        let source = (NSApp.keyWindow?.windowController as? BaseTerminalController)?.focusedSurface
+    func create(
+        _ app: Ghostty.App,
+        directory: String? = nil,
+        from parent: BaseTerminalController? = nil
+    ) -> LittleTerminalController {
+        let source = parent ?? NSApp.keyWindow?.windowController as? BaseTerminalController
         var config = Ghostty.SurfaceConfiguration()
-        config.workingDirectory = directory ?? source.flatMap(LittleExecution.localDirectory)
+        config.workingDirectory = directory ?? source?.focusedSurface.flatMap(LittleExecution.localDirectory)
         let controller = LittleTerminalController(app, baseConfig: config, sizes: sizes)
+        if let source {
+            controller.isBackgroundOpaque = source.isBackgroundOpaque
+        }
         windows.insert(controller, at: 0)
         return controller
     }

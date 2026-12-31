@@ -364,4 +364,31 @@ extension LittleTerminalTests {
             #expect(result?.replayable == false)
         }
     }
+
+    @Test func newLittleTerminalInheritsForcedOpacityFromItsParent() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let config = try TemporaryConfig("background-opacity = 0.8")
+        let source = TerminalController(app)
+        let window = try #require(source.window)
+        defer { window.close() }
+        source.isBackgroundOpaque = true
+
+        let little = LittleTasks.shared.create(app, from: source)
+        defer { little.window?.close() }
+        #expect(little.isBackgroundOpaque)
+        little.animateIn()
+        let panel = try #require(little.window)
+        let surface = try #require(little.surfaceTree.first)
+        NotificationCenter.default.post(
+            name: .ghosttyConfigDidChange,
+            object: surface,
+            userInfo: [SwiftUI.Notification.Name.GhosttyConfigChangeKey: config]
+        )
+        try await waitFor("transparent surface config") {
+            surface.derivedConfig.backgroundOpacity == config.backgroundOpacity
+        }
+        little.syncAppearance()
+        #expect(panel.isOpaque)
+        #expect(panel.backgroundColor.alphaComponent == 1)
+    }
 }

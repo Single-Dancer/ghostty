@@ -13,6 +13,7 @@ final class LittleTerminalController: BaseTerminalController {
     private let sizes: LittleTerminalScreenStateCache
     private var previousApp: NSRunningApplication?
     private var titleObserver: AnyCancellable?
+    private var appearanceObserver: AnyCancellable?
     private let transferButton = NSButton()
     private let directoryTitle = NSTextField(labelWithString: "")
     private(set) var visible = false
@@ -66,6 +67,7 @@ final class LittleTerminalController: BaseTerminalController {
         window.initialFrame = window.frame
         window.contentView = TerminalViewContainer {
             TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+                .modifier(TerminalWallpaper(ghostty: ghostty))
         }
         window.initialFrame = nil
         let accessory = NSTitlebarAccessoryViewController()
@@ -144,6 +146,10 @@ final class LittleTerminalController: BaseTerminalController {
             surfaceTree = .init(view: view)
             bindFocusedSurface(view)
             titleObserver = view.$pwd.sink { [weak self] path in self?.setDirectoryTitle(path) }
+            appearanceObserver = view.$derivedConfig.combineLatest(view.$backgroundColor)
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.syncAppearance() }
             execution.start()
         }
         visible = true
@@ -209,6 +215,7 @@ final class LittleTerminalController: BaseTerminalController {
     override func windowWillClose(_ notification: Notification) {
         visible = false
         titleObserver = nil
+        appearanceObserver = nil
         execution.finish(transferred: transferring)
         LittleTasks.shared.remove(self)
         super.windowWillClose(notification)
@@ -253,12 +260,17 @@ final class LittleTerminalController: BaseTerminalController {
         transferButton.title = [localized("Move to Workspace"), shortcut].filter { !$0.isEmpty }.joined(separator: "  ")
         transferButton.sizeToFit()
         setDirectoryTitle(surfaceTree.first?.pwd)
-        window.isOpaque = isBackgroundOpaque || (config.backgroundOpacity >= 1 && !config.backgroundBlur.isGlassStyle)
-        window.backgroundColor = window.isOpaque ? .windowBackgroundColor : .white.withAlphaComponent(0.001)
-        if !window.isOpaque && !config.backgroundBlur.isGlassStyle {
+        let surface = surfaceTree.first
+        let style = surface?.derivedConfig ?? Ghostty.SurfaceView.DerivedConfig(config)
+        let color = NSColor(surface?.backgroundColor ?? style.backgroundColor)
+        let preferred = color.withAlphaComponent(style.backgroundOpacity.clamped(to: 0.001...1))
+        window.appearance = style.windowAppearance
+        window.isOpaque = isBackgroundOpaque || (style.backgroundOpacity >= 1 && !style.backgroundBlur.isGlassStyle)
+        window.backgroundColor = window.isOpaque ? color.withAlphaComponent(1) : .white.withAlphaComponent(0.001)
+        if !window.isOpaque && !style.backgroundBlur.isGlassStyle {
             ghostty_set_window_background_blur(ghostty.app, Unmanaged.passUnretained(window).toOpaque())
         }
-        terminalViewContainer?.ghosttyConfigDidChange(config, preferredBackgroundColor: nil)
+        terminalViewContainer?.ghosttyConfigDidChange(config, preferredBackgroundColor: preferred)
         updateColorSchemeForSurfaceTree()
     }
 }
