@@ -17,9 +17,11 @@ scripts = Path(__file__).resolve().parent
 scenes = ("dark-1100", "dark-768", "dark-390", "light-768")
 states = ("idle", "hover", "pressed", "cancel")
 frames = [f"{scene}-{state}.png" for scene in scenes for state in states]
+fullscreen_frames = ("fullscreen-idle.png", "restored-1100-idle.png")
 usage = argparse.ArgumentParser(description=__doc__)
 usage.add_argument("action", choices=("preflight", "before", "after", "compare"))
 usage.add_argument("directories", nargs="*", type=Path, help="Optional BEFORE_DIR AFTER_DIR for compare")
+usage.add_argument("--fullscreen", action="store_true", help="Include a native fullscreen round trip")
 
 
 def preflight():
@@ -44,10 +46,13 @@ if !problems.isEmpty {
     print("Visual verification incomplete:", problems.joined(separator: " "))
     exit(1)
 }
-print("Desktop unlocked, screen capture available, no competing Ghostty Debug instance.")
-'''])
+print(Int(NSScreen.screens.first?.frame.width ?? 0))
+'''], stdout=subprocess.PIPE, text=True)
     if result.returncode:
+        print(result.stdout, end="")
         raise SystemExit(result.returncode)
+    print("Desktop unlocked, screen capture available, no competing Ghostty Debug instance.")
+    return int(result.stdout.strip())
 
 
 def dimensions(path):
@@ -74,7 +79,7 @@ def compare(before, after, output):
     print(output)
 
 
-def serve(process, staging, app):
+def serve(process, staging, app, screen_width):
     # Run screencapture from the invoking terminal's permission context.
     pid = None
     done = set()
@@ -97,8 +102,9 @@ def serve(process, staging, app):
             continue
         if name not in frames or not re.fullmatch(r"\d+,\d+,\d+,64", region):
             raise SystemExit("Invalid capture request")
-        expected_width = int(name.split("-")[1]) - 36
-        if int(region.split(",")[2]) != expected_width:
+        # Native fullscreen uses the display's actual width, not the initial 1100 pt.
+        width = screen_width if name == "fullscreen-idle.png" else int(name.split("-")[1])
+        if int(region.split(",")[2]) != width - 36:
             raise SystemExit("Invalid capture request")
         subprocess.run(["screencapture", "-x", "-R" + region, str(staging / name)], check=True, timeout=4)
         done.add(name)
@@ -107,7 +113,22 @@ def serve(process, staging, app):
         raise SystemExit("Visual verification incomplete. Inspect macos-build test logs in RUN/evidence.")
 
 
-def capture(run, stage):
+def verify_fullscreen(records):
+    initial = records["dark-1100-idle.png"]
+    if not initial.get("positions"):
+        raise SystemExit("Missing initial titlebar positions. Inspect windows.jsonl")
+    for name in fullscreen_frames:
+        record = records[name]
+        if (record["pid"], record["window"], record["scale"]) != (initial["pid"], initial["window"], initial["scale"]):
+            raise SystemExit(f"Test window or scale changed: {name}")
+        for control, expected in initial["positions"].items():
+            actual = record.get("positions", {}).get(control)
+            if actual != expected:
+                raise SystemExit(f"{name}: {control} moved from {expected} to {actual}. Inspect windows.jsonl")
+    print("Native fullscreen and restored titlebar positions match the initial window.")
+
+
+def capture(run, stage, fullscreen):
     root, work = Path.cwd().resolve(), run / "work"
     tests = (root / "macos/Tests/Terminal").resolve()
     if (root != work / "repo" or not tests.is_relative_to(root) or work.is_symlink()
@@ -117,12 +138,14 @@ def capture(run, stage):
     output = run / "evidence" / ("capture-" + stage)
     if output.exists():
         raise SystemExit(f"Preserving previous evidence: {output}. Start a fresh session.")
-    preflight()
+    screen_width = preflight()
     subprocess.run([scripts / "cli-smoke", "doctor"], check=True)
     fixture = tests / "CaptureTitlebarTests.swift"
     wallpaper = root / "macos/Sources/Features/Terminal/Moonlit/moonlit-pipa.png"
     with tempfile.TemporaryDirectory(dir=work, prefix="capture-") as tmp:
         staging = Path(tmp)
+        if fullscreen:
+            (staging / "fullscreen").touch()
         shutil.copyfile(wallpaper, staging / "wallpaper.png")
         template = (scripts / fixture.name).read_text()
         with ExitStack() as cleanup:
@@ -136,19 +159,23 @@ def capture(run, stage):
                     cleanup.callback(probe.unlink)
                     source.write((scripts.parents[3] / probe.relative_to(root)).read_text())
             with subprocess.Popen([scripts / "macos-build", "test", fixture.stem]) as process:
-                serve(process, staging, app)
+                serve(process, staging, app, screen_width)
+        records = {}
         for name in frames:
             record = json.loads((staging / Path(name).with_suffix(".json")).read_text())
             scale = record["scale"]
-            if dimensions(staging / name) != ((int(name.split("-")[1]) - 36) * scale, 64 * scale):
+            if dimensions(staging / name) != (int(record["region"].split(",")[2]) * scale, 64 * scale):
                 raise SystemExit(f"Viewport changed during capture: {name}")
+            records[name] = record
         output.mkdir()
         with (output / "windows.jsonl").open("w") as log:
-            for name in frames:
-                print((staging / Path(name).with_suffix(".json")).read_text(), file=log)
+            for record in records.values():
+                print(json.dumps(record), file=log)
         for name in frames:
             (staging / name).rename(output / name)
         print(f"Captured {len(frames)} images in {output}. Check the rendered states before sign-off.")
+        if fullscreen and stage == "after":
+            verify_fullscreen(records)
 
 
 def main():
@@ -158,6 +185,8 @@ def main():
     if args.action == "preflight":
         preflight()
         return
+    if args.fullscreen:
+        frames.extend(fullscreen_frames)
     if not os.getenv("RUN"):
         usage.error("Set RUN using session start")
     run = Path(os.environ["RUN"]).resolve(strict=True)
@@ -166,7 +195,7 @@ def main():
         before, after = args.directories or [evidence / "capture-before", evidence / "capture-after"]
         compare(before, after, evidence / "compare.html")
     else:
-        capture(run, args.action)
+        capture(run, args.action, args.fullscreen)
 
 
 if __name__ == "__main__":

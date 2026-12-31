@@ -8,6 +8,28 @@ import Testing
 struct CaptureTitlebarTests {
     private let directory = URL(fileURLWithPath: "CAPTURE_DIR")
 
+    // Skip the nib and shared workspace preferences. toggleFullscreen initializes
+    // the native style and routes the actual AppKit notifications to this controller.
+    private final class CaptureController: TerminalController {
+        override var windowNibName: NSNib.Name? { nil }
+        private(set) var completedFullscreen: Bool?
+
+        override func fullscreenDidChange() {
+            super.fullscreenDidChange()
+            completedFullscreen = fullscreenStyle?.isFullscreen
+        }
+
+        func transition(to fullscreen: Bool) async throws {
+            completedFullscreen = nil
+            toggleFullscreen(mode: .native)
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            while completedFullscreen == nil && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            try #require(completedFullscreen == fullscreen, "Native fullscreen transition did not complete")
+        }
+    }
+
     @Test func capture() async throws {
         try #require(TerminalInterfaceTheme.supportsLiquidGlass)
         guard #available(macOS 27, *) else { return }
@@ -26,10 +48,20 @@ struct CaptureTitlebarTests {
         let frame = CGRect(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 400,
                            width: width, height: 360)
         try #require(screen.visibleFrame.contains(frame), "The requested window needs more visible screen space")
-        let window = TerminalWindow(
-            contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
+        let fullscreen = width == 1100 && FileManager.default.fileExists(atPath: directory.appendingPathComponent("fullscreen").path)
+        let mask: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
+        let window: TerminalWindow
+        let controller: CaptureController?
+        if fullscreen {
+            window = TransparentTitlebarTerminalWindow(contentRect: frame, styleMask: mask, backing: .buffered, defer: false)
+            window.collectionBehavior = [.fullScreenPrimary]
+            let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+            controller = CaptureController(app, withSurfaceTree: .init())
+            controller?.window = window
+        } else {
+            window = TerminalWindow(contentRect: frame, styleMask: mask, backing: .buffered, defer: false)
+            controller = nil
+        }
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -37,7 +69,7 @@ struct CaptureTitlebarTests {
             : NSColor(srgbRed: 0.84, green: 0.86, blue: 0.92, alpha: 1)
         let store = TerminalThemeStore(defaults: defaults)
         store.select(.liquidGlass)
-        let model = TerminalSidebarModel()
+        let model = controller?.sidebar ?? TerminalSidebarModel()
         model.setMode(.workspace)
         model.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
         window.setFrame(frame, display: true)
@@ -78,6 +110,15 @@ struct CaptureTitlebarTests {
         try probe.cancelPress()
         try probe.hover(false, x: center)
         try await save(window, name: prefix + "-cancel")
+        guard let controller else { return }
+        window.level = .normal
+        try await controller.transition(to: true)
+        try #require(window.styleMask.contains(.fullScreen))
+        try await save(window, name: "fullscreen-idle")
+        try await controller.transition(to: false)
+        window.level = .statusBar
+        try #require(!window.styleMask.contains(.fullScreen) && window.frame == frame)
+        try await save(window, name: "restored-1100-idle")
     }
 
     private func waitForSearch(in window: NSWindow, frame: CGRect) async throws -> NSView {
@@ -112,14 +153,43 @@ struct CaptureTitlebarTests {
         return try #require(search, "Timed out waiting for the active key window and visible search button")
     }
 
-    private func verifiedFrame(_ window: NSWindow) throws -> CGRect {
+    // Fullscreen can move the titlebar into a separate window. Measure both
+    // groups from the main window's sides and the actual titlebar's top.
+    private func geometry(_ window: TerminalWindow) throws -> [String: [CGFloat]] {
+        let controls = try #require(window.displayOptionsView)
+        let host = try #require(controls.window)
+        try #require(host.isVisible && host.frame.minX == window.frame.minX)
+        try #require(host === window || (window.styleMask.contains(.fullScreen) && host.parent === window))
+        let accessories = window.titlebarAccessoryViewControllers
+        let leading = try #require(accessories.first { $0.layoutAttribute == .left }?.view as? NSStackView)
+        let trailing = try #require(accessories.first { $0.layoutAttribute == .right && $0.view is NSStackView }?.view as? NSStackView)
+        let clock = try #require(accessories.first {
+            $0.layoutAttribute == .right && $0.view !== controls && $0.view !== trailing
+        }?.view)
+        try #require(leading.arrangedSubviews.count == 3)
+        let search = leading.arrangedSubviews[1]
+        let title = leading.arrangedSubviews[2]
+        let actions = try #require(trailing.arrangedSubviews.last)
+        func position(_ view: NSView, fromRight: Bool = false) throws -> [CGFloat] {
+            try #require(view.window === host && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty)
+            let rect = host.convertToScreen(view.convert(view.bounds, to: nil))
+            let offset = fromRight ? window.frame.maxX - rect.maxX : rect.minX - window.frame.minX
+            return [offset, host.frame.maxY - rect.maxY, rect.width, rect.height]
+        }
+        return try ["search": position(search), "title": position(title), "actions": position(actions, fromRight: true),
+                    "clock": position(clock, fromRight: true), "display": position(controls, fromRight: true)]
+    }
+
+    private func verifiedFrame(_ window: TerminalWindow) throws -> CGRect {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         try #require(session?[kCGSessionOnConsoleKey] as? Bool == true)
         try #require(session?["CGSSessionScreenIsLocked"] as? Bool != true)
         try #require(NSApp.isActive && window.isKeyWindow && window.isVisible, "Test window lost focus")
         try #require(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
         let screen = try #require(NSScreen.screens.first)
-        try #require(window.screen == screen && screen.visibleFrame.contains(window.frame))
+        let fullscreen = window.styleMask.contains(.fullScreen)
+        let available = fullscreen ? screen.frame : screen.visibleFrame
+        try #require(window.screen == screen && available.contains(window.frame))
         let windows = try #require(CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]])
         let index = try #require(windows.firstIndex { $0[kCGWindowNumber as String] as? Int == window.windowNumber })
         try #require(windows[index][kCGWindowOwnerPID as String] as? Int32 == ProcessInfo.processInfo.processIdentifier)
@@ -128,20 +198,34 @@ struct CaptureTitlebarTests {
             return CGRect(x: try #require(bounds["X"]), y: try #require(bounds["Y"]),
                           width: try #require(bounds["Width"]), height: try #require(bounds["Height"]))
         }
-        let frame = try rect(windows[index])
+        var frame = try rect(windows[index])
         try #require(frame.size == window.frame.size && frame == frame.integral)
+        // Showing the system menu moves the whole fullscreen toolbar down.
+        // Exclude the menu itself from both the screenshot and occlusion check.
+        if fullscreen, let host = window.displayOptionsView?.window, host.parent === window {
+            let offset = window.frame.maxY - host.frame.maxY
+            let menuHeight = NSApp.mainMenu?.menuBarHeight ?? 0
+            try #require(offset == 0 || (NSMenu.menuBarVisible() && offset > 0 && offset <= menuHeight))
+            frame.origin.y += offset
+            frame.size.height -= offset
+            try #require(frame == frame.integral && frame.height >= 64)
+        }
         for entry in windows.prefix(index) {
             // WindowServer's cursor layers are omitted by screencapture without -C.
             if entry[kCGWindowLayer as String] as? Int32 == CGWindowLevelForKey(.cursorWindow) { continue }
+            if fullscreen, let host = window.displayOptionsView?.window, host.parent === window,
+               entry[kCGWindowNumber as String] as? Int == host.windowNumber,
+               entry[kCGWindowOwnerPID as String] as? Int32 == ProcessInfo.processInfo.processIdentifier { continue }
             try #require(!rect(entry).intersects(frame), "Another window obscured the test window")
         }
         return frame
     }
 
-    private func save(_ window: NSWindow, name: String) async throws {
+    private func save(_ window: TerminalWindow, name: String) async throws {
         // SwiftUI feedback animations and WindowServer glass compositing finish after AppKit layout.
         try await Task.sleep(nanoseconds: 250_000_000)
         let frame = try verifiedFrame(window)
+        let positions = window.terminalController is CaptureController && name.hasSuffix("-idle") ? try geometry(window) : nil
         // Keep the rounded corners and everything outside the test window out of the evidence.
         let region = [frame.minX + 18, frame.minY, frame.width - 36, 64].map { String(Int($0)) }.joined(separator: ",")
         let request = "\(name).png \(region)"
@@ -153,8 +237,12 @@ struct CaptureTitlebarTests {
         }
         try #require(FileManager.default.fileExists(atPath: ready.path), "Timed out waiting for the screen capture")
         try #require(verifiedFrame(window) == frame)
-        let record: [String: Any] = ["name": name, "pid": ProcessInfo.processInfo.processIdentifier, "window": window.windowNumber,
+        var record: [String: Any] = ["name": name, "pid": ProcessInfo.processInfo.processIdentifier, "window": window.windowNumber,
                                      "region": region, "scale": window.backingScaleFactor, "active": true, "key": true, "covered": false]
+        if let positions {
+            try #require(geometry(window) == positions, "Titlebar moved during capture")
+            record["positions"] = positions
+        }
         let line = try JSONSerialization.data(withJSONObject: record)
         try line.write(to: directory.appendingPathComponent(name + ".json"))
     }
