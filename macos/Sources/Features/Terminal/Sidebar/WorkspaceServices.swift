@@ -16,7 +16,14 @@ final class WorkspaceServices: ObservableObject {
     private var subscriptions = Set<AnyCancellable>()
     private var snapshot: WorkspaceServiceSnapshot?
     private var generation = 0
-    private var commands: WorkspaceCommandsStore { .shared }
+    // Compact terminals observe privacy without loading workspace preferences.
+    private lazy var commands = WorkspaceCommandsStore.shared
+    private lazy var littleTasks = LittleTasks.shared
+
+    init(commands: WorkspaceCommandsStore? = nil, littleTasks: LittleTasks? = nil) {
+        if let commands { self.commands = commands }
+        if let littleTasks { self.littleTasks = littleTasks }
+    }
 
     var hidden: Bool { protected || UserDefaults.standard.bool(forKey: WorkspaceOverview.hideOutputKey) }
 
@@ -32,6 +39,25 @@ final class WorkspaceServices: ObservableObject {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.updateCover($0) }.store(in: &subscriptions)
+            NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
+                .sink { [weak self] notification in
+                    guard let self, self.refreshTask == nil, let window = notification.object as? TerminalWindow,
+                          window.occlusionState.contains(.visible),
+                          self.owners.allObjects.contains(where: { $0.current.window === window }) else { return }
+                    self.refresh()
+                }.store(in: &subscriptions)
+            // A retained Little Terminal can start a new command without any
+            // visibility change. Output and port updates must not restart scans.
+            littleTasks.$current
+                .map(Self.hasRunningLittleCommand)
+                .removeDuplicates()
+                .dropFirst()
+                .filter { $0 }
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, self.refreshTask == nil else { return }
+                    self.refresh()
+                }.store(in: &subscriptions)
             // The focused terminal's termios timer stops when an overlay takes
             // focus. Check live PTY flags independently of slow listener scans.
             Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
@@ -43,7 +69,13 @@ final class WorkspaceServices: ObservableObject {
                 }.store(in: &subscriptions)
         }
         updateProtection()
-        refresh()
+        // Attaching another tab changes which sessions can own a listener,
+        // but the shared scan already covers the whole machine.
+        if refreshTask == nil {
+            refresh()
+        } else {
+            rebuild()
+        }
     }
 
     func detach(_ model: TerminalSidebarModel) {
@@ -98,14 +130,33 @@ final class WorkspaceServices: ObservableObject {
         return !hidden && (generation == nil || generation == privacyGeneration)
     }
 
+    private nonisolated static func hasRunningLittleCommand(_ tasks: [UUID: LittleTask]) -> Bool {
+        // Only a running timeline record can receive LittleExecution's ports.
+        tasks.values.contains { $0.commandID != nil && $0.state == .running }
+    }
+
+    private var needsListenerScan: Bool {
+        owners.allObjects.contains { $0.current.window?.occlusionState.contains(.visible) == true } ||
+            Self.hasRunningLittleCommand(littleTasks.current) ||
+            commands.runs.contains { $0.command.kind == .start && $0.state.active }
+    }
+
     func refresh() {
         guard !owners.allObjects.isEmpty else { return }
         generation += 1
         let request = generation
         refreshTask?.cancel()
+        guard needsListenerScan else {
+            refreshTask = nil
+            return
+        }
         rebuild()
         refreshTask = Task {
             while !Task.isCancelled, !owners.allObjects.isEmpty {
+                guard needsListenerScan else {
+                    refreshTask = nil
+                    return
+                }
                 do {
                     let result = try await commands.serviceSnapshot()
                     guard generation == request else { return }
@@ -127,7 +178,7 @@ final class WorkspaceServices: ObservableObject {
     }
 
     private func rebuild() {
-        for window in LittleTasks.shared.windows {
+        for window in littleTasks.windows {
             window.execution.updateListeners(snapshot)
         }
         rows = collect(snapshot)

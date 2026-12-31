@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Darwin
 import Foundation
@@ -103,12 +104,28 @@ final class TerminalResourceMonitor: ObservableObject {
     }
 
     private init() {
-        Timer.publish(every: 2, tolerance: 0.3, on: .main, in: .common)
-            .autoconnect()
-            .prepend(Date())
-            .receive(on: DispatchQueue(label: "ghostty.sidebar.resources", qos: .utility))
-            .scan(TerminalResources()) { previous, _ in TerminalResources.read(after: previous) }
+        let queue = DispatchQueue(label: "ghostty.sidebar.resources", qos: .utility)
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
+            .filter { $0.object is TerminalWindow }
+            .map { _ in () }
+            .prepend(())
+            // Let AppKit finish swapping the outgoing and incoming native tabs.
             .receive(on: DispatchQueue.main)
+            .map { NSApp.windows.contains { $0 is TerminalWindow && $0.occlusionState.contains(.visible) } }
+            .removeDuplicates()
+            .map { visible -> AnyPublisher<TerminalResources, Never> in
+                guard visible else { return Empty().eraseToAnyPublisher() }
+                // Start a fresh CPU interval after being hidden. Disk capacity
+                // queries also involve the system's purgeable space service.
+                return Timer.publish(every: 2, tolerance: 0.3, on: .main, in: .common)
+                    .autoconnect()
+                    .prepend(Date())
+                    .receive(on: queue)
+                    .scan(TerminalResources()) { previous, _ in TerminalResources.read(after: previous) }
+                    .receive(on: DispatchQueue.main)
+                    .eraseToAnyPublisher()
+            }
+            .switchToLatest()
             .assign(to: &$sample)
     }
 }
