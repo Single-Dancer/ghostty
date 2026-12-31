@@ -74,6 +74,7 @@ private final class WorkspaceCompactToolbar: NSToolbar {
 final class WorkspaceGlassToolbar {
     private let leading = NSTitlebarAccessoryViewController()
     private let trailing = NSTitlebarAccessoryViewController()
+    private let searchInset: NSHostingView<WorkspaceSearchInset>
     private let originalVisibility: NSWindow.TitleVisibility
     private let originalIconHidden: Bool
     private var positionObservers: Set<AnyCancellable> = []
@@ -85,13 +86,13 @@ final class WorkspaceGlassToolbar {
     init(model: TerminalSidebarModel, window: TerminalWindow) {
         originalVisibility = window.titleVisibility
         originalIconHidden = window.standardWindowButton(.documentIconButton)?.isHidden ?? false
+        searchInset = NSHostingView(rootView: WorkspaceSearchInset(model: model))
 #if compiler(>=6.2)
         leading.layoutAttribute = .left
-        let inset = NSHostingView(rootView: WorkspaceSearchInset(model: model))
-        inset.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        searchInset.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let search = NonDraggableHostingView(rootView: WorkspaceSearchButton(model: model).interfaceLanguage())
         leading.view = Self.group([
-            inset, search,
+            searchInset, search,
             NSHostingView(rootView: WorkspaceToolbarTitle(model: model, tab: model.current, size: model.windowSize, context: false).interfaceLanguage()),
         ])
         trailing.layoutAttribute = .right
@@ -129,6 +130,12 @@ final class WorkspaceGlassToolbar {
     private func updateAvailableWidth() {
         guard let window = leading.view.window, trailing.view.window === window,
               let group = trailing.view as? NSStackView else { return }
+        // AppKit reclaims the traffic lights' space in native fullscreen.
+        // Measure from the current titlebar window, including when it is detached.
+        let origin = leading.view.convert(leading.view.bounds, to: nil).minX
+        if searchInset.rootView.leadingOrigin != origin {
+            searchInset.rootView.leadingOrigin = origin
+        }
         let frame = group.convert(group.bounds, to: leading.view)
         let width = max(0, frame.minX - 2)
         if availableWidth.constant != width || !availableWidth.isActive {
@@ -187,16 +194,17 @@ final class WorkspaceGlassToolbar {
     }
 }
 
-#if compiler(>=6.2)
 private struct WorkspaceSearchInset: View {
     @ObservedObject var model: TerminalSidebarModel
+    var leadingOrigin: CGFloat = 0
 
     var body: some View {
-        let inset = max(0, model.glassColumnWidth - 92 - WorkspaceMetrics.buttonSide)
+        let inset = max(0, model.glassColumnWidth - 11 - WorkspaceMetrics.buttonSide - leadingOrigin)
         Color.clear.frame(minWidth: 0, idealWidth: inset, maxWidth: inset).frame(height: TerminalDisplayOptions.glassTitleHeight)
     }
 }
 
+#if compiler(>=6.2)
 @available(macOS 27.0, *)
 private struct WorkspaceSearchButton: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared

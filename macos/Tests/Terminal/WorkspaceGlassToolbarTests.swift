@@ -198,6 +198,46 @@ struct WorkspaceGlassToolbarTests {
         #expect(window.titlebarAppearsTransparent == transparent)
     }
 
+    @Test func searchStaysAlignedWhenWindowControlsMove() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = makeWindow()
+        defer { window.close() }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(.liquidGlass)
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let leading = try #require(window.titlebarAccessoryViewControllers.first {
+            $0.layoutAttribute == .left
+        }?.view as? NSStackView)
+        let search = try #require(leading.arrangedSubviews.dropFirst().first)
+        let title = try #require(leading.arrangedSubviews.dropFirst(2).first)
+        let searchEdge = sidebar.glassColumnWidth - 11
+        let expectedSearch = CGRect(x: searchEdge - 28, y: 6, width: 28, height: 28)
+
+        func checkAlignment() throws -> CGFloat {
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            let titlebar = try #require(window.titlebarContainer)
+            let searchFrame = search.convert(search.bounds, to: titlebar)
+            let titleFrame = title.convert(title.bounds, to: titlebar)
+            #expect(searchFrame == expectedSearch)
+            #expect(!titleFrame.isEmpty && !title.isHiddenOrHasHiddenAncestor)
+            #expect(titleFrame.minX == searchEdge)
+            #expect(titleFrame.midY == titlebar.bounds.midY)
+            return leading.convert(leading.bounds, to: titlebar).minX
+        }
+
+        // Change the space reserved for traffic lights without switching Spaces during tests.
+        let original = try checkAlignment()
+        let style = window.styleMask
+        window.styleMask.remove([.closable, .miniaturizable, .resizable])
+        #expect(try checkAlignment() < original)
+        window.styleMask = style
+        #expect(try checkAlignment() == original)
+    }
+
     @Test(arguments: [CGFloat(315), 320, 350, 352])
     func narrowWindowKeepsSearchClearOfToolbarActions(width: CGFloat) async throws {
         let suite = UUID().uuidString
@@ -349,7 +389,7 @@ struct WorkspaceGlassToolbarTests {
             return hit.mouseDownCanMoveWindow
         }
 
-        let searchEdge = sidebar.layoutWidth - 92
+        let searchEdge = sidebar.glassColumnWidth - 11 - leading.convert(leading.bounds, to: nil).minX
         #expect(try canDrag(leading, at: 20))
         #expect(try !canDrag(leading, at: searchEdge - 17))
         #expect(try canDrag(leading, at: searchEdge + 60))
