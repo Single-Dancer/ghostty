@@ -27,6 +27,7 @@ struct WorkspaceShellLabelCounts: PreferenceKey {
 }
 
 struct WorkspaceSessionRow: View {
+    @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let entry: WorkspaceSection.Entry
@@ -66,8 +67,6 @@ struct WorkspaceSessionRow: View {
     private var surface: Ghostty.SurfaceView { entry.surface }
     private var displayTitle: String { title.isEmpty ? localized("Terminal") : title }
 
-    static func height(usesGlass: Bool) -> CGFloat { usesGlass ? 42 : 41 }
-
     var body: some View {
         let isProjectSession = section.project != nil
         Button { model.selectSession(surface) } label: {
@@ -75,9 +74,9 @@ struct WorkspaceSessionRow: View {
                 sessionIcon
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: displayTitle)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: metrics.labelSize - 1, weight: .medium))
                     detail
-                        .font(.system(size: 11))
+                        .font(.system(size: metrics.labelSize - 3))
                         .foregroundStyle(model.foreground.opacity(model.usesGlass ? 0.83 : 0.65))
                         .truncationMode(.head)
                 }
@@ -96,7 +95,7 @@ struct WorkspaceSessionRow: View {
             }
             .padding(.horizontal, model.usesGlass ? 9 : 12)
             .padding(.leading, isProjectSession && model.usesGlass ? 15 : 0)
-            .frame(maxWidth: .infinity, minHeight: Self.height(usesGlass: model.usesGlass), alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: metrics.sessionHeight, alignment: .leading)
             .contentShape(Rectangle())
             .anchorPreference(key: WorkspaceSessionSelection.self, value: .bounds) { selected ? $0 : nil }
             .background {
@@ -213,16 +212,18 @@ struct WorkspaceSessionRow: View {
         if model.usesGlass {
             Group {
                 if surface.workspaceAgent == nil {
-                    Text(verbatim: ">_").font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    Text(verbatim: ">_").font(.system(size: metrics.labelSize, weight: .semibold, design: .monospaced))
                 } else {
-                    Image(systemName: icon).font(.system(size: 14))
+                    Image(systemName: icon).font(.system(size: metrics.labelSize))
                 }
             }
-            .frame(width: 18)
+            // The two-character prompt needs more than 18 points at the large size.
+            .fixedSize()
+            .frame(minWidth: 18)
             .accessibilityHidden(true)
         } else {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.system(size: metrics.labelSize))
                 .foregroundStyle(model.foreground.opacity(selected ? 1 : 0.7))
         }
     }

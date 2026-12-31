@@ -77,7 +77,7 @@ struct WorkspaceSessionMotionTests {
         let model = TerminalSidebarModel()
         let first = Session()
         let second = Session()
-        let height = WorkspaceSessionRow.height(usesGlass: false)
+        let height = WorkspaceMetrics(size: .medium).sessionHeight
         var hits = [UUID]()
         func list(_ entries: [Session]) -> some View {
             WorkspaceSessionList(entries, model: model, selection: second.id) { entry, selected in
@@ -90,7 +90,7 @@ struct WorkspaceSessionMotionTests {
                 .focusable(false)
             }
         }
-        let host = NSHostingView(rootView: list([first, second]))
+        let host = NSHostingView(rootView: list([first, second]).environment(\.sidebarRowSize, .medium))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: host.intrinsicContentSize),
             styleMask: .borderless, backing: .buffered, defer: false
@@ -100,7 +100,7 @@ struct WorkspaceSessionMotionTests {
         window.contentView = host
         window.orderBack(nil)
         for entries in [[first, second], [second, first], [first, second]] {
-            host.rootView = list(entries)
+            host.rootView = list(entries).environment(\.sidebarRowSize, .medium)
             host.layoutSubtreeIfNeeded()
             let point = host.convert(CGPoint(x: 50, y: height / 2), to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

@@ -9,6 +9,7 @@ extension TerminalWindow {
         guard styleMask.contains(.titled) else { return false }
 #if compiler(>=6.2)
         guard #available(macOS 27.0, *) else { return false }
+        if model.theme == .liquidGlass { syncCompactToolbar(enabled: true) }
         // Changing material makes AppKit detach and reattach the native tab
         // strip. Use the same material even for tabs created while collapsed.
         let needsTransparency = model.usesGlass || (
@@ -29,6 +30,7 @@ extension TerminalWindow {
             controls.remove(from: self)
             workspaceControls = nil
         }
+        if model.theme != .liquidGlass { syncCompactToolbar(enabled: false) }
         if needsTransparency {
             if !titlebarAppearsTransparent { titlebarAppearsTransparent = true }
         } else if let originalTransparency {
@@ -39,10 +41,35 @@ extension TerminalWindow {
 #endif
         return workspaceControls != nil
     }
+
+    // Let AppKit center the traffic lights in the compact bar. Keep it installed
+    // across sidebar toggles and leave windows with native titlebar tabs alone.
+    private func syncCompactToolbar(enabled: Bool) {
+        let originalFrame = frame
+        if enabled, toolbar == nil {
+            let compact = WorkspaceCompactToolbar(identifier: "WorkspaceCompactToolbar")
+            compact.previousStyle = toolbarStyle
+            compact.previousIconHidden = standardWindowButton(.documentIconButton)?.isHidden ?? false
+            toolbarStyle = .unifiedCompact
+            toolbar = compact
+        } else if !enabled, let compact = toolbar as? WorkspaceCompactToolbar {
+            toolbar = nil
+            toolbarStyle = compact.previousStyle
+            standardWindowButton(.documentIconButton)?.isHidden = compact.previousIconHidden
+        } else {
+            return
+        }
+        // Installing a toolbar can grow the entire tab group once per tab.
+        if frame != originalFrame { setFrame(originalFrame, display: false) }
+    }
 }
 
-/// Use titlebar accessories so AppKit keeps the native window controls and doesn't
-/// resize the entire tab group once for every tab that changes its toolbar.
+private final class WorkspaceCompactToolbar: NSToolbar {
+    var previousStyle: NSWindow.ToolbarStyle = .automatic
+    var previousIconHidden = false
+}
+
+/// Titlebar accessories align the controls with the two workspace columns.
 @MainActor
 final class WorkspaceGlassToolbar {
     private let leading = NSTitlebarAccessoryViewController()
@@ -139,7 +166,7 @@ final class WorkspaceGlassToolbar {
         let stack = NSStackView(views: views)
         stack.spacing = 0
         stack.alignment = .centerY
-        stack.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        stack.heightAnchor.constraint(equalToConstant: TerminalDisplayOptions.glassTitleHeight).isActive = true
         return stack
     }
 
@@ -165,8 +192,8 @@ private struct WorkspaceSearchInset: View {
     @ObservedObject var model: TerminalSidebarModel
 
     var body: some View {
-        let inset = max(0, model.glassColumnWidth - 92 - 34)
-        Color.clear.frame(minWidth: 0, idealWidth: inset, maxWidth: inset).frame(height: 32)
+        let inset = max(0, model.glassColumnWidth - 92 - WorkspaceMetrics.buttonSide)
+        Color.clear.frame(minWidth: 0, idealWidth: inset, maxWidth: inset).frame(height: TerminalDisplayOptions.glassTitleHeight)
     }
 }
 
@@ -177,7 +204,7 @@ private struct WorkspaceSearchButton: View {
 
     var body: some View {
         Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
-            Image(systemName: "magnifyingglass").frame(width: 30, height: 25).contentShape(Rectangle())
+            Image(systemName: "magnifyingglass").workspaceIconFrame()
         }
         .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
         .accessibilityLabel("Quick Switch Session")
@@ -193,10 +220,10 @@ private struct WorkspaceToolbarActions: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            WorkspaceLayoutButton(model: model, buttonSize: TerminalDisplayOptions.buttonSize)
+            WorkspaceLayoutButton(model: model)
             Divider().frame(height: 14)
             Button { model.current.window?.terminalController?.newTab(nil) } label: {
-                Image(systemName: "plus").frame(width: 30, height: 25).contentShape(Rectangle())
+                Image(systemName: "plus").workspaceIconFrame()
             }
             .accessibilityLabel("New Tab")
             .help("New Tab")
@@ -210,7 +237,7 @@ private struct WorkspaceToolbarActions: View {
 @available(macOS 27.0, *)
 private extension View {
     func workspaceControlGroup() -> some View {
-        self.terminalToolbarControl(glass: true, horizontalInset: 2)
+        self.terminalToolbarControl(glass: true)
             .focusable(false)
             .font(.system(size: 14, weight: .medium))
     }

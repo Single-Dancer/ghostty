@@ -76,12 +76,15 @@ struct TerminalInterfaceThemeTests {
         first.representedURL = FileManager.default.temporaryDirectory
         let iconHidden = first.standardWindowButton(.documentIconButton)?.isHidden
         let frame = first.frame
+        let style = first.toolbarStyle
         let count = first.titlebarAccessoryViewControllers.count
         let visibility = first.titleVisibility
         let transparent = first.titlebarAppearsTransparent
         let width = workspace.layoutWidth
         store.select(.liquidGlass)
         #expect(workspace.usesGlass && light.usesGlass)
+        let compact = try #require(first.toolbar)
+        #expect(first.toolbarStyle == .unifiedCompact)
         #expect(first.frame == frame)
         #expect(group.selectedWindow === first)
         #expect(first.titleVisibility == .hidden)
@@ -89,6 +92,7 @@ struct TerminalInterfaceThemeTests {
         workspace.updateWindowWidth(390)
         #expect(workspace.layoutWidth == light.layoutWidth)
         workspace.setVisible(false)
+        #expect(first.toolbar === compact)
         #expect(!workspace.usesGlass && workspace.layoutWidth == 0)
         #expect(first.titleVisibility == visibility)
         workspace.setVisible(true)
@@ -97,6 +101,7 @@ struct TerminalInterfaceThemeTests {
         first.representedURL = FileManager.default.temporaryDirectory
         store.select(.classic)
         #expect(!workspace.usesGlass && !light.usesGlass)
+        #expect(first.toolbar == nil && first.toolbarStyle == style)
         #expect(first.titlebarAccessoryViewControllers.count == count)
         #expect(first.titlebarAppearsTransparent == transparent)
         #expect(first.titleVisibility == visibility)

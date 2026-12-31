@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TerminalWorkspaceView: View {
+    @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var model: TerminalSidebarModel
     var catalog = WorkspaceCatalog.shared
@@ -51,19 +52,20 @@ struct TerminalWorkspaceView: View {
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
             WorkspaceServiceLink(model: model, page: model.servicePage)
-            HStack {
+            HStack(spacing: 4) {
                 Text("Projects")
-                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .font(.system(size: metrics.labelSize - 2, weight: .semibold))
                     .foregroundStyle(model.foreground.opacity(0.7))
-                Spacer()
+                Spacer(minLength: 0)
                 Button { model.toolRequest = .init(page: .snapshots()) } label: {
-                    Image(systemName: "square.stack.3d.up").frame(width: 24, height: 24)
+                    Image(systemName: "square.stack.3d.up").workspaceIconFrame()
                 }
                 .help("Workspace Snapshots")
                 .accessibilityLabel("Workspace Snapshots")
                 if !model.showsGlassToolbar {
                     Button { model.current.window?.terminalController?.showSessionSwitcher(nil) } label: {
-                        Image(systemName: "magnifyingglass").frame(width: 24, height: 24)
+                        Image(systemName: "magnifyingglass").workspaceIconFrame()
                     }
                     .help(model.sessionSwitcherShortcut.map { localized("Quick Switch Session (\($0))") } ?? localized("Quick Switch Session"))
                     .accessibilityLabel("Quick Switch Session")
@@ -71,16 +73,17 @@ struct TerminalWorkspaceView: View {
                 }
                 if model.usesGlass {
                     Button { model.chooseDirectory() } label: {
-                        Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle())
+                        Image(systemName: "plus").workspaceIconFrame()
                     }
                     .help("Add Project")
                     .accessibilityLabel("Add Project")
                     .disabled(catalog.storageError != nil)
                 }
             }
+            .font(.system(size: metrics.labelSize))
             .padding(.leading, model.usesGlass ? 15 : 14)
             .padding(.trailing, model.usesGlass ? model.workspaceRowInset + 2 : 8)
-            .padding(.vertical, model.usesGlass ? 4 : 6)
+            .padding(.vertical, model.usesGlass ? 2 : 4)
 
             if let error = catalog.storageError {
                 Text(verbatim: error).font(.caption).padding(10)
@@ -128,14 +131,14 @@ struct TerminalWorkspaceView: View {
             WorkspacePendingLink(model: model)
                 .padding(.horizontal, model.workspaceRowInset)
             Button { model.chooseDirectory() } label: {
-                Label("Add Project", systemImage: "folder.badge.plus")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: model.usesGlass ? 48 : 36, alignment: .leading)
-                    .padding(.horizontal, (model.usesGlass ? 20 : 14) - model.workspaceRowInset)
-                    .contentShape(Rectangle())
+                WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "folder.badge.plus")) {
+                    Text("Add Project").lineLimit(1)
+                }
             }
             .disabled(catalog.storageError != nil)
             .padding(.horizontal, model.workspaceRowInset)
+            // Keep footer spacing outside the button so only the row highlights.
+            .frame(minHeight: model.usesGlass ? 48 : 36)
         }
         .buttonStyle(FeedbackButtonStyle(color: model.foreground))
         .focusable(false)
@@ -169,7 +172,7 @@ struct TerminalWorkspaceView: View {
                 }
             } else {
                 Text("Ungrouped")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: metrics.labelSize - 2, weight: .medium))
                     .foregroundStyle(model.foreground.opacity(0.65))
                     .padding(.horizontal, model.usesGlass ? 0 : 7)
                     .padding(.vertical, 5)
@@ -219,11 +222,11 @@ struct TerminalWorkspaceView: View {
     private func projectHeader(_ project: WorkspaceProject, section: WorkspaceSection, toggle: @escaping () -> Void) -> some View {
         let selected = section.entries.contains { $0.surface === model.focusedSession }
         let selectedHeader = project.isCollapsed && selected
-        let height: CGFloat = model.usesGlass ? 31 : 28
+        let height = metrics.rowHeight
         return WorkspaceHeader(model: model) {
             Button(action: toggle) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: metrics.labelSize - 4, weight: .semibold))
                     .rotationEffect(.degrees(project.isCollapsed ? 0 : 90))
                     .frame(width: 20, height: height)
                     .contentShape(Rectangle())
@@ -245,7 +248,7 @@ struct TerminalWorkspaceView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .font(.system(size: model.usesGlass ? 14 : 13, weight: .semibold))
+                .font(.system(size: metrics.labelSize, weight: .semibold))
                 .padding(.leading, 2)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
                 .contentShape(Rectangle())
@@ -257,7 +260,7 @@ struct TerminalWorkspaceView: View {
             Menu {
                 WorkspaceToolMenu(model: model, project: project)
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
+                Image(systemName: "ellipsis.circle").font(.system(size: metrics.labelSize)).workspaceIconFrame()
             }
             .menuStyle(.button).menuIndicator(.hidden).fixedSize()
             .help("Project Tools")
@@ -265,18 +268,16 @@ struct TerminalWorkspaceView: View {
             if project.conversations?.isEmpty == false {
                 Button { model.historyProject = project } label: {
                     Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 13))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+                        .font(.system(size: metrics.labelSize))
+                        .workspaceIconFrame()
                 }
                 .help("Recent Conversations")
                 .accessibilityLabel(localized("Recent conversations in \(project.name)"))
             }
             Button { model.newSessionRequest = .init(project: project) } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: model.usesGlass ? 13 : 12, weight: .medium))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                    .font(.system(size: metrics.labelSize, weight: .medium))
+                    .workspaceIconFrame()
             }
             .accessibilityLabel(localized("New session in \(project.name)"))
             .help("Start a Codex, Claude Code, or shell session")

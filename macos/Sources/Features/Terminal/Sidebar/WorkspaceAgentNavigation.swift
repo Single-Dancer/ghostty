@@ -66,6 +66,7 @@ struct WorkspacePendingLink: View {
 }
 
 struct WorkspaceAgentLink: View {
+    @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     let model: TerminalSidebarModel
     let sessions: [Ghostty.SurfaceView]
@@ -99,17 +100,16 @@ struct WorkspaceAgentLink: View {
             if compact {
                 Image(systemName: "questionmark.circle.fill")
                     .foregroundStyle(.orange)
-                    .frame(width: 24, height: 28)
-                    .contentShape(Rectangle())
+                    .workspaceIconFrame()
             } else {
-                HStack(spacing: model.usesGlass ? 12 : 9) {
-                    Image(systemName: all ? "square.grid.2x2" : "bell")
-                        .foregroundStyle(tint)
-                        .frame(width: 16)
+                WorkspaceRowLabel(
+                    glass: model.usesGlass,
+                    icon: Image(systemName: all ? "square.grid.2x2" : "bell").foregroundStyle(tint)
+                ) {
                     if all {
                         Text(localized("All Agents"))
-                            .lineLimit(model.usesGlass ? 1 : nil)
-                            .minimumScaleFactor(model.usesGlass ? 0.85 : 1)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     } else {
                         ViewThatFits(in: .horizontal) {
                             Text(pendingPanelText("Pending Across Windows")).fixedSize()
@@ -118,16 +118,12 @@ struct WorkspaceAgentLink: View {
                     }
                     Spacer(minLength: 0)
                     Text("\(count)")
-                        .font(.system(size: model.usesGlass ? 13 : 11, weight: .semibold))
+                        .font(.system(size: metrics.labelSize - 1, weight: .semibold))
                         .monospacedDigit()
                         .frame(minWidth: 18, minHeight: 18)
                         .foregroundStyle(tint)
                         .background(tint.opacity(model.usesGlass ? 0 : 0.12), in: Capsule())
                 }
-                .font(.system(size: model.usesGlass ? 14 : 13, weight: .medium))
-                .padding(.horizontal, model.usesGlass ? 7 : 8)
-                .frame(minHeight: model.usesGlass ? 30 : 28)
-                .contentShape(Rectangle())
                 .background {
                     if model.usesGlass { GlassSidebarSelection(selected: false, hovered: hovered) }
                 }

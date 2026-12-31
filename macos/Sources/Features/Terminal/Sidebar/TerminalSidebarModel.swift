@@ -341,9 +341,15 @@ final class TerminalSidebarModel: ObservableObject {
         window.installDisplayOptions(self, store: store)
         window.installTimelineClock(self)
         themeObservation = store.$selection.sink { [weak self] selection in
-            guard let self, self.theme != selection else { return }
-            self.theme = selection
-            self.syncInterfaceTheme()
+            guard let self else { return }
+            if self.theme != selection {
+                self.theme = selection
+                self.syncInterfaceTheme()
+            } else if selection == .liquidGlass {
+                // A reattached model can retain its theme, but the new window
+                // still needs its own compact toolbar before positioning popovers.
+                self.syncWorkspaceToolbar()
+            }
         }
     }
 

@@ -27,6 +27,7 @@ struct WorkspaceSessionSelection: PreferenceKey {
 }
 
 struct WorkspaceSessionList<Entry: Identifiable, Row: View>: View where Entry.ID == UUID {
+    @Environment(\.workspaceMetrics) private var metrics
     private let entries: [Entry]
     private let selection: UUID?
     private let usesGlass: Bool
@@ -52,7 +53,7 @@ struct WorkspaceSessionList<Entry: Identifiable, Row: View>: View where Entry.ID
 
     var body: some View {
         let spacing: CGFloat = usesGlass ? 0 : 2
-        let height = WorkspaceSessionRow.height(usesGlass: usesGlass)
+        let height = metrics.sessionHeight
         let spring = reduceMotion || order.reactivation == nil ? nil : WorkspaceMotion.spring(extent: height)
         let swappedRows = order == previous ? lastSwap : order.swappedRows(from: previous)
         let selectedIndex = selection.flatMap { order.ids.firstIndex(of: $0) }.map { CGFloat($0) }

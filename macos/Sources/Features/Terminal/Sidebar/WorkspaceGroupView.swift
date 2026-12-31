@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkspaceGroupHeader: View {
+    @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject private var center = WorkspacePendingCenter.shared
     let model: TerminalSidebarModel
@@ -17,7 +18,7 @@ struct WorkspaceGroupHeader: View {
             Button(action: toggle) {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: metrics.labelSize - 4, weight: .semibold))
                         .rotationEffect(.degrees(group.isCollapsed ? 0 : 90))
                         .frame(width: 14)
                     Image(systemName: "square.stack")
@@ -32,17 +33,17 @@ struct WorkspaceGroupHeader: View {
                         Text("\(section.entries.count)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: metrics.labelSize - 1, weight: .medium))
                 .padding(.leading, 3)
-                .frame(minHeight: 26)
+                .frame(minHeight: metrics.rowHeight)
                 .contentShape(Rectangle())
             }
             .accessibilityHint(group.isCollapsed ? localized("Expand Task Group") : localized("Collapse Task Group"))
         } actions: {
             Button(action: newSession) {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 24, height: 24).contentShape(Rectangle())
+                    .font(.system(size: metrics.labelSize - 1, weight: .medium))
+                    .workspaceIconFrame()
             }
             .accessibilityLabel(localized("New session in \(group.name)"))
             .help("New Session in Task Group")

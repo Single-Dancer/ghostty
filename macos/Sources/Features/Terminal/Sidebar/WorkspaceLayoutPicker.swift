@@ -2,7 +2,6 @@ import SwiftUI
 
 struct WorkspaceLayoutButton: View {
     @ObservedObject var model: TerminalSidebarModel
-    var buttonSize = CGSize(width: 24, height: 24)
     @State private var layout: WorkspaceLayout?
     @State private var selection: (WorkspaceLayout, WorkspaceLayout.Action)?
 
@@ -12,7 +11,7 @@ struct WorkspaceLayoutButton: View {
                 layout = WorkspaceLayout(id: target.id)
             }
         } label: {
-            Image(systemName: "rectangle.split.2x1").frame(width: buttonSize.width, height: buttonSize.height)
+            Image(systemName: "rectangle.split.2x1").workspaceIconFrame()
         }
         .disabled(model.focusedSession == nil)
         .help("Show Sessions in Splits")

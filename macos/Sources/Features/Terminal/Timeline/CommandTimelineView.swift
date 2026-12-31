@@ -35,7 +35,7 @@ struct TimelineClock: View {
         .accessibilityLabel(timelineText("Command Timeline"))
         .accessibilityIdentifier("CommandTimelineClock")
         .disabled(model.showsServices || model.gitPreview != nil || model.showsAgentOverview)
-        .frame(width: Self.width, height: TerminalDisplayOptions.titleHeight, alignment: .leading)
+        .frame(width: Self.width, height: TerminalDisplayOptions.titleHeight(for: model.theme), alignment: .leading)
     }
 }
 

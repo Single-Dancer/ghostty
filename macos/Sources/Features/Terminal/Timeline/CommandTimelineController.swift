@@ -23,7 +23,7 @@ extension TerminalWindow {
         guard styleMask.contains(.titled), !(self is HiddenTitlebarTerminalWindow) else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        accessory.view = NonDraggableHostingView(rootView: TimelineClock(model: model, size: model.windowSize).interfaceLanguage())
+        accessory.view = TitlebarButtonsHostingView(rootView: TimelineClock(model: model, size: model.windowSize).interfaceLanguage())
         addTitlebarAccessoryViewController(accessory)
         accessory.view.translatesAutoresizingMaskIntoConstraints = false
     }

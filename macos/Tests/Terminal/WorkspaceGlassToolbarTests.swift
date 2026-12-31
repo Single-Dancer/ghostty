@@ -147,28 +147,32 @@ struct WorkspaceGlassToolbarTests {
         let original = window.titlebarAccessoryViewControllers
         let visibility = window.titleVisibility
         let transparent = window.titlebarAppearsTransparent
+        window.title = "Workspace"
+        window.representedURL = FileManager.default.temporaryDirectory
+        let iconHidden = try #require(window.standardWindowButton(.documentIconButton)).isHidden
+        let originalStyle = window.toolbarStyle
+        let originalFrame = window.frame
 
-        // Exercise AppKit's real titlebar teardown and the restore order in
-        // NonNativeFullscreen without hiding the user's menu bar and Dock.
-        func fullscreen(_ changes: () -> Void) {
-            let saved = window.titlebarAccessoryViewControllers
-            window.styleMask.remove(.titled)
+        // Use the same restoration path as a real exit, without hiding the menu bar or Dock.
+        func fullscreen(_ changes: () -> Void) throws {
+            let saved = try #require(NonNativeFullscreen.SavedState(window))
+            window.styleMask.remove([.titled, .resizable])
             controller.fullscreenDidChange()
             #expect(!sidebar.showsGlassToolbar)
             changes()
             #expect(!sidebar.showsGlassToolbar)
-            window.styleMask.insert(.titled)
-            for accessory in saved where !window.titlebarAccessoryViewControllers.contains(accessory) {
-                window.addTitlebarAccessoryViewController(accessory)
-            }
+            saved.restoreWindow(window)
             controller.fullscreenDidChange()
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            #expect(window.frame == originalFrame)
         }
 
-        fullscreen { store.select(.liquidGlass) }
+        try fullscreen { store.select(.liquidGlass) }
         #expect(sidebar.showsGlassToolbar)
         #expect(window.titlebarAccessoryViewControllers.count == original.count + 2)
         let controls = try #require(window.workspaceControls)
-        fullscreen {
+        let compact = try #require(window.toolbar)
+        try fullscreen {
             sidebar.setVisible(false)
             store.select(.classic)
             sidebar.setVisible(true)
@@ -176,16 +180,19 @@ struct WorkspaceGlassToolbarTests {
         }
         #expect(sidebar.showsGlassToolbar)
         #expect(window.workspaceControls === controls)
+        #expect(window.toolbar === compact)
         #expect(window.titlebarAccessoryViewControllers.count == original.count + 2)
         #expect(window.titleVisibility == .hidden)
-        fullscreen { sidebar.setVisible(false) }
+        try fullscreen { sidebar.setVisible(false) }
         #expect(!sidebar.showsGlassToolbar)
         #expect(window.titlebarAccessoryViewControllers == original)
-        fullscreen { sidebar.setVisible(true) }
+        try fullscreen { sidebar.setVisible(true) }
         #expect(sidebar.showsGlassToolbar)
-        fullscreen { store.select(.classic) }
+        try fullscreen { store.select(.classic) }
         #expect(!sidebar.showsGlassToolbar)
         #expect(window.workspaceControls == nil)
+        #expect(window.toolbar == nil && window.toolbarStyle == originalStyle)
+        #expect(window.standardWindowButton(.documentIconButton)?.isHidden == iconHidden)
         #expect(window.titlebarAccessoryViewControllers == original)
         #expect(window.titleVisibility == visibility)
         #expect(window.titlebarAppearsTransparent == transparent)
@@ -264,6 +271,54 @@ struct WorkspaceGlassToolbarTests {
         #expect(try checkSearch() == normalEdge)
         #expect(trailing.edgeInsets.right == normalPadding)
         #expect(zoom.frame.width == 0)
+    }
+
+    @Test(arguments: TerminalInterfaceTheme.allCases)
+    func rightAccessoriesAllowDraggingOutsideButtonTargets(theme: TerminalInterfaceTheme) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(theme)
+        let window = makeWindow()
+        defer { window.close() }
+        let sidebar = TerminalSidebarModel()
+        sidebar.setMode(.workspace)
+        sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+        let titlebar = try #require(window.titlebarContainer)
+        let controls = try #require(window.displayOptionsView)
+        let clock = try #require(window.titlebarAccessoryViewControllers.first {
+            $0.layoutAttribute == .right && $0.view !== controls && !($0.view is NSStackView)
+        }?.view)
+        try ControlFeedbackProbe(host: controls).wait("Waiting for both titlebar accessories to lay out") {
+            titlebar.superview?.layoutSubtreeIfNeeded()
+            return controls.bounds.width == TerminalDisplayOptions.accessoryWidth && clock.bounds.width == TimelineClock.width
+        }
+
+        func check(_ host: NSView, centers: [CGFloat], gaps: [CGFloat]) throws {
+            func canDrag(_ x: CGFloat, offset: CGFloat = 0) throws -> Bool {
+                let position = host.userInterfaceLayoutDirection == .rightToLeft ? host.bounds.maxX - x : x
+                let point = NSPoint(x: position, y: host.bounds.midY + offset)
+                try #require(host.bounds.contains(point))
+                let hit = try #require(titlebar.hitTest(host.convert(point, to: titlebar.superview)))
+                return hit.mouseDownCanMoveWindow
+            }
+            for center in centers {
+                for offset: CGFloat in [-15, 15] {
+                    #expect(try canDrag(center, offset: offset))
+                }
+                for offset: CGFloat in [-13, 0, 13] {
+                    #expect(try !canDrag(center, offset: offset))
+                    #expect(try !canDrag(center + offset))
+                }
+            }
+            for gap in gaps {
+                #expect(try canDrag(gap))
+            }
+        }
+
+        try check(clock, centers: [14], gaps: [31])
+        try check(controls, centers: [14, 48], gaps: [31, 65, 75])
     }
 
     @Test func onlyToolbarButtonsBlockDragging() throws {

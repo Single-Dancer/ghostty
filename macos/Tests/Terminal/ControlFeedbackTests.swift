@@ -15,16 +15,17 @@ struct ControlFeedbackTests {
                 .contentShape(Capsule())
                 .feedbackButton(cornerRadius: 12) { actions.append("keys") }
         }.buttonStyle(.feedback))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
         let size = host.intrinsicContentSize
 
         func click(_ x: CGFloat, _ y: CGFloat, expecting expected: [String]) throws {
             actions.removeAll()
-            try send(.leftMouseDown, in: host, x: x, y: y)
+            try probe.send(.leftMouseDown, x: x, y: y)
             #expect(actions.isEmpty)
             #expect(host.intrinsicContentSize == size)
-            try send(.leftMouseUp, in: host, x: x, y: y)
+            try probe.send(.leftMouseUp, x: x, y: y)
             #expect(actions == expected, "Unexpected action at (\(x), \(y))")
         }
 
@@ -41,12 +42,13 @@ struct ControlFeedbackTests {
         model.isSurfaceZoomed = true
         var resets = 0
         let host = NSHostingView(rootView: TerminalWindow.ResetZoomAccessoryView(viewModel: model) { resets += 1 })
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
         for column in [CGFloat(1), 19, 24] {
             resets = 0
-            try send(.leftMouseDown, in: host, x: column, y: 14)
-            try send(.leftMouseUp, in: host, x: column, y: 14)
+            try probe.send(.leftMouseDown, x: column, y: 14)
+            try probe.send(.leftMouseUp, x: column, y: 14)
             #expect(resets == (column < 20 ? 1 : 0))
         }
     }
@@ -63,25 +65,44 @@ struct ControlFeedbackTests {
             .disabled(disabled)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
         let size = host.intrinsicContentSize
+        #expect(TerminalDisplayOptions.buttonSize == CGSize(width: 28, height: 28))
         let stride = TerminalDisplayOptions.buttonSize.width + TerminalDisplayOptions.buttonSpacing
         // Sample inside each button but outside its glyph. Dimming only the
         // symbol leaves the rest of the hit area indistinguishable.
         let columns = [CGFloat(4), stride + 4]
-        let idle = try sample(host, at: columns)
+        let idle = try probe.sample(at: columns)
         for index in columns.indices {
             let column = CGFloat(index) * stride + 3
-            let movement = try mouseEvent(.mouseMoved, in: host, x: column)
-            // Drive the hosting view's tracking area without moving the user's pointer.
-            host.mouseEntered(with: movement)
-            host.mouseMoved(with: movement)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
-            let hover = try sample(host, at: columns)
+            try probe.hover(true, x: column)
+            let hover: [CGFloat]
+            if disabled {
+                // Negative assertions must span the entire hover animation.
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+                try probe.wait("Disabled hover observation timed out") {
+                    let pixels = try probe.sample(at: columns)
+                    try #require(pixels == idle)
+                    return ProcessInfo.processInfo.systemUptime >= deadline
+                }
+                hover = try probe.sample(at: columns)
+            } else {
+                hover = try probe.waitForStablePixels(
+                    "Missing titlebar hover at x=\(column)",
+                    read: { try probe.sample(at: columns) },
+                    when: { $0[index] < idle[index] }
+                )
+            }
             #expect(host.intrinsicContentSize == size)
-            try send(.leftMouseDown, in: host, x: column)
-            let pressed = try sample(host, at: columns)
+            try probe.send(.leftMouseDown, x: column)
+            if !disabled {
+                try probe.wait("Missing titlebar press at x=\(column)") {
+                    try idle[index] - probe.sample(at: columns)[index] > 0.1
+                }
+            }
+            let pressed = try probe.sample(at: columns)
             #expect(host.intrinsicContentSize == size)
             if disabled {
                 #expect(hover == idle)
@@ -92,11 +113,9 @@ struct ControlFeedbackTests {
                 #expect(idle[index] - pressed[index] > 0.1)
                 #expect(pressed[1 - index] == idle[1 - index])
             }
-            try send(.leftMouseDragged, in: host, x: size.width + 50)
-            try send(.leftMouseUp, in: host, x: size.width + 50)
-            host.mouseExited(with: movement)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-            #expect(try sample(host, at: columns) == idle)
+            try probe.cancelPress()
+            try probe.hover(false, x: column)
+            try probe.waitForIdle(idle, at: columns)
             #expect(!model.showsDisplayOptions)
         }
     }
@@ -122,39 +141,43 @@ struct ControlFeedbackTests {
         let leading = window.titlebarAccessoryViewControllers.first { $0.layoutAttribute == .left && $0.view is NSStackView }
         let stack = try #require(leading?.view as? NSStackView)
         let search = try #require(stack.arrangedSubviews.dropFirst().first)
+        let probe = ControlFeedbackProbe(host: search)
         let size = search.bounds.size
-        #expect(size == CGSize(width: 34, height: 25))
+        #expect(size == CGSize(width: 28, height: 28))
+        let titlebar = try #require(window.titlebarContainer)
+        #expect(titlebar.bounds.height == 40)
+        #expect(search.convert(search.bounds, to: titlebar).midY == titlebar.bounds.midY)
 
-        // Check the strip between the glass edge and the magnifier, including the old inset stroke.
+        // The outer two points remain clickable but must not paint outside the glass.
         func shading() throws -> [CGFloat] {
-            let bitmap = try snapshot(search, in: search.bounds)
+            let bitmap = try probe.snapshot(in: search.bounds)
             let scale = CGFloat(bitmap.pixelsWide) / size.width
-            return try (1...7).map { column in
-                let color = try #require(bitmap.colorAt(x: Int(CGFloat(column) * scale), y: bitmap.pixelsHigh / 2))
+            let points: [(CGFloat, CGFloat)] = [(3, 14), (4, 14), (5, 14), (14, 3), (14, 25),
+                                                 (1, 14), (27, 14), (14, 1), (14, 27)]
+            return try points.map { x, y in
+                let color = try #require(bitmap.colorAt(x: Int(x * scale), y: Int(y * scale)))
                 return color.alphaComponent * (1 - color.redComponent)
             }
         }
 
         let idle = try shading()
-        let movement = try mouseEvent(.mouseMoved, in: search, x: size.width / 2)
-        search.mouseEntered(with: movement)
-        search.mouseMoved(with: movement)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
-        let hover = try shading()
-        #expect(hover[0] > idle[0])
-        search.mouseExited(with: movement)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        try probe.hover(true, x: size.width / 2)
+        let hover = try probe.waitForStablePixels("Search did not darken on hover", read: shading) {
+            $0[0] > idle[0]
+        }
+        try probe.hover(false, x: size.width / 2)
+        try probe.wait("Search retained hover feedback") { try shading() == idle }
 
-        for column in [1, size.width / 2, size.width - 1] {
-            try send(.leftMouseDown, in: search, x: column)
+        let edges: [(CGFloat, CGFloat)] = [(1, 14), (14, 14), (27, 14), (14, 1), (14, 27)]
+        for (column, row) in edges {
+            try probe.send(.leftMouseDown, x: column, y: row)
             let pressed = try shading()
-            #expect(pressed[0] > hover[0], "Missed search at x=\(column)")
-            #expect(pressed.allSatisfy { abs($0 - pressed[0]) < 0.01 })
+            #expect(pressed[0] > hover[0], "Missed search at (\(column), \(row))")
+            #expect(pressed.prefix(5).allSatisfy { abs($0 - pressed[0]) < 0.01 })
+            #expect(pressed.suffix(4) == idle.suffix(4))
             #expect(search.bounds.size == size)
-            try send(.leftMouseDragged, in: search, x: 95)
-            try send(.leftMouseUp, in: search, x: 95)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-            #expect(try shading() == idle)
+            try probe.cancelPress()
+            try probe.wait("Search stayed pressed after dragging out") { try shading() == idle }
         }
     }
 
@@ -162,29 +185,16 @@ struct ControlFeedbackTests {
     func glassSegmentsIncludeTheirMarginsButNotTheDivider() throws {
         var hits: [Int] = []
         let host = NSHostingView(rootView: HStack(spacing: 0) {
-            Button { hits.append(0) } label: { Image(systemName: "rectangle.split.2x1").frame(width: 30, height: 25) }
+            Button { hits.append(0) } label: { Image(systemName: "rectangle.split.2x1").workspaceIconFrame() }
             Divider().frame(height: 14)
-            Button { hits.append(1) } label: { Image(systemName: "plus").frame(width: 30, height: 25) }
+            Button { hits.append(1) } label: { Image(systemName: "plus").workspaceIconFrame() }
         }
-        .terminalToolbarControl(glass: true, horizontalInset: 2)
+        .terminalToolbarControl(glass: true)
         .background(Color.white))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
-        let width = host.bounds.width
-        let columns: [CGFloat] = [1, 33, width - 33, width - 1]
-        let idle = try sample(host, at: columns)
-        for column in columns + [width / 2] {
-            hits.removeAll()
-            let target: [Int] = column == width / 2 ? [] : [column < width / 2 ? 0 : 1]
-            try send(.leftMouseDown, in: host, x: column)
-            let pressed = try sample(host, at: columns)
-            for index in columns.indices {
-                #expect((idle[index] - pressed[index] > 0.1) == target.contains(index / 2))
-            }
-            try send(.leftMouseUp, in: host, x: column)
-            #expect(hits == target, "Unexpected segment at x=\(column)")
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
-        }
+        try probe.checkSegmentEdges(segmentWidth: 28) { hits }
     }
 
     @Test(arguments: TerminalInterfaceTheme.supportsLiquidGlass ? TerminalInterfaceTheme.allCases : [.classic])
@@ -207,22 +217,55 @@ struct ControlFeedbackTests {
         _ = try catalog.add(FileManager.default.temporaryDirectory)
         let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
             .interfaceLanguage()
+            .environment(\.sidebarRowSize, .medium)
             .frame(height: 400)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
 
         // Keep the same hosting view alive while crossing the glass breakpoint in both directions.
         let widths: [CGFloat] = model.usesGlass ? [172, 199, 200, 199, 236] : [172, 236]
-        let rows: [CGFloat] = model.usesGlass ? [20, 88, 337, 376] : [20, 91, 350, 382]
+        let rows: [CGFloat] = model.usesGlass ? [20, 88] : [20, 91]
+        let footerRows: [CGFloat] = model.usesGlass ? [337, 376] : [349, 382]
         for width in widths {
             model.resize(to: width)
-            window.setContentSize(CGSize(width: model.contentWidth, height: 400))
-            host.layoutSubtreeIfNeeded()
-            try #require(host.bounds.width == model.contentWidth)
+            try probe.resize(to: model.contentWidth)
             let inset: CGFloat = theme == .liquidGlass && width >= 200 ? 14 : 7
-            try checkWorkspaceRows(in: host, rows: rows, inset: inset)
+            for row in rows { try probe.checkRow(y: row, inset: inset, hoverX: 65) }
+            // Pending and Add Project share a single-line highlight, including at narrow widths.
+            for row in footerRows {
+                try probe.checkRow(y: row, inset: inset, hoverX: 65, height: 30)
+            }
+        }
+    }
+
+    @Test(arguments: [SidebarRowSize.small, .medium, .large])
+    func workspaceRowsFollowSystemSize(_ size: SidebarRowSize) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = TerminalSidebarModel()
+        let catalog = WorkspaceCatalog(defaults: defaults)
+        _ = try catalog.add(FileManager.default.temporaryDirectory)
+        let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
+            .interfaceLanguage()
+            .frame(width: 236, height: 400)
+            .background(Color.white)
+            .environment(\.sidebarRowSize, size)
+            .environment(\.colorScheme, .light))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+        let height: CGFloat = size == .small ? 28 : size == .large ? 34 : 30
+        // Local tasks have five points of space on each side. The project
+        // header follows a one-pixel divider and a 36-point section heading.
+        let divider = 1 / window.backingScaleFactor
+        let project = height + 10 + divider + 36 + height / 2
+        let pending = 400 - 36 - height / 2
+        for y in [5 + height / 2, project, pending, 382] {
+            try probe.checkRow(y: y, inset: 7, hoverX: 65, height: height)
         }
     }
 
@@ -264,48 +307,22 @@ struct ControlFeedbackTests {
         try #require(model.returnTarget === surface && model.current.agents.first === surface)
         let host = NSHostingView(rootView: TerminalSidebarView(model: model)
             .interfaceLanguage()
+            .environment(\.sidebarRowSize, .medium)
             .frame(height: 400)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
         for width in [CGFloat(199), 200, 199] {
             model.resize(to: width)
-            window.setContentSize(CGSize(width: width, height: 400))
-            host.layoutSubtreeIfNeeded()
-            try #require(host.bounds.width == width)
+            try probe.resize(to: width)
             // The return row precedes the Agent shortcut below the 6 pt top inset.
-            try checkWorkspaceRows(in: host, rows: [22, 61], inset: width == 200 ? 14 : 7)
+            for row in [CGFloat(22), 61] {
+                try probe.checkRow(y: row, inset: width == 200 ? 14 : 7, hoverX: 65)
+            }
             #expect(model.previousSession === surface)
             #expect(!model.showsAgentOverview)
-        }
-    }
-
-    private func checkWorkspaceRows(in host: NSView, rows: [CGFloat], inset: CGFloat) throws {
-        // AppKit updates tracking areas on the next pass after a window resize.
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        let end = host.bounds.width - inset
-        // Include a point beyond the one-point press inset on each side.
-        let columns = [inset - 0.5, inset + 0.5, inset + 3, end - 3, end - 0.5, end + 0.5]
-        for row in rows {
-            let idle = try sample(host, at: columns, y: row)
-            let movement = try mouseEvent(.mouseMoved, in: host, x: 65, y: row)
-            host.mouseEntered(with: movement)
-            host.mouseMoved(with: movement)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
-            let hover = try sample(host, at: columns, y: row)
-            let changed = columns.indices.map { abs(idle[$0] - hover[$0]) > 0.04 }
-            #expect(changed == [false, true, true, true, true, false], "Hover at y=\(row), width=\(host.bounds.width)")
-            host.mouseExited(with: movement)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-            // Fail before mouse-up if a regression would open a picker or a panel.
-            for column in [inset - 0.5, end + 0.5] {
-                try send(.leftMouseDown, in: host, x: column, y: row)
-                let pressed = try sample(host, at: columns, y: row)
-                try #require(pressed == idle, "Unexpected press at (\(column), \(row))")
-                try send(.leftMouseUp, in: host, x: column, y: row)
-            }
         }
     }
 
@@ -319,21 +336,23 @@ struct ControlFeedbackTests {
         let model = TerminalSidebarModel()
         let host = NSHostingView(rootView: TerminalWorkspaceView(model: model, catalog: catalog)
             .interfaceLanguage()
+            .environment(\.sidebarRowSize, .medium)
             .frame(width: 236, height: 400)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
 
         // Probe blank pixels inside the chevron, title and add regions.
         let columns: [CGFloat] = [14, 125, 210]
-        let idle = try sample(host, at: columns, y: 85)
-        let add = CGPoint(x: 217, y: 91)
+        let idle = try probe.sample(at: columns, y: 85)
+        let add = CGPoint(x: 215, y: 91)
         let addRegion = CGRect(origin: add, size: .zero).insetBy(dx: -16, dy: -16)
-        let idleAdd = try snapshot(host, in: addRegion)
+        let idleAdd = try probe.snapshot(in: addRegion)
         for column in [CGFloat(17), 80, add.x] {
-            try send(.leftMouseDown, in: host, x: column, y: add.y)
-            let pressed = try sample(host, at: columns, y: 85)
+            try probe.send(.leftMouseDown, x: column, y: add.y)
+            let pressed = try probe.sample(at: columns, y: 85)
             let adding = column == add.x
             for index in columns.indices {
                 let highlighted = idle[index] - pressed[index] > 0.1
@@ -342,32 +361,28 @@ struct ControlFeedbackTests {
             if adding {
                 // Reduce Motion removes the press inset. Compare the actual
                 // pixel extents so either appearance must still be square.
-                let pressedAdd = try snapshot(host, in: addRegion)
-                let highlight = try changedBounds(from: idleAdd, to: pressedAdd)
-                #expect(!highlight.isNull)
-                #expect(highlight.width == highlight.height)
+                let pressedAdd = try probe.snapshot(in: addRegion)
+                try probe.expectSquare(from: idleAdd, to: pressedAdd)
             }
-            try send(.leftMouseDragged, in: host, x: 280, y: add.y)
-            try send(.leftMouseUp, in: host, x: 280, y: add.y)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-            #expect(try sample(host, at: columns, y: 85) == idle)
+            try probe.cancelPress(y: add.y)
+            try probe.waitForIdle(idle, at: columns, y: 85)
         }
         #expect(model.newSessionRequest == nil)
         #expect(catalog.projects.first?.isCollapsed == false)
-        try checkProjectMenu(in: host, center: CGPoint(x: add.x - 26, y: add.y))
+        try checkProjectMenu(in: probe, center: CGPoint(x: add.x - 30, y: add.y))
         #expect(model.toolRequest == nil)
         #expect(model.newSessionRequest == nil)
-        try send(.leftMouseDown, in: host, x: add.x, y: add.y)
-        try send(.leftMouseUp, in: host, x: add.x, y: add.y)
+        try probe.send(.leftMouseDown, x: add.x, y: add.y)
+        try probe.send(.leftMouseUp, x: add.x, y: add.y)
         #expect(model.newSessionRequest?.project.id == project.id)
     }
 
-    private func checkProjectMenu(in host: NSView, center: CGPoint) throws {
+    private func checkProjectMenu(in probe: ControlFeedbackProbe, center: CGPoint) throws {
         let region = CGRect(origin: center, size: .zero).insetBy(dx: -16, dy: -16)
-        let idle = try snapshot(host, in: region)
+        let idle = try probe.snapshot(in: region)
         var tracking: Result<NSBitmapImageRep, Error>?
         let capture: @MainActor () -> Void = {
-            tracking = Result { try snapshot(host, in: region) }
+            tracking = Result { try probe.snapshot(in: region) }
         }
         let notifications = NotificationCenter.default
         let observer = notifications.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
@@ -387,17 +402,12 @@ struct ControlFeedbackTests {
         }
         defer { notifications.removeObserver(observer) }
         // Inside the square's corner, outside the native symbol's bounds.
-        try send(.leftMouseDown, in: host, x: center.x + 10, y: center.y - 10)
+        try probe.send(.leftMouseDown, x: center.x + 10, y: center.y - 10)
         // SwiftUI can defer presenting the menu until the next event loop turn.
-        let deadline = Date(timeIntervalSinceNow: 1)
-        while tracking == nil && Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
-        try send(.leftMouseUp, in: host, x: center.x + 10, y: center.y - 10)
+        try probe.wait("Project menu did not begin tracking") { tracking != nil }
+        try probe.send(.leftMouseUp, x: center.x + 10, y: center.y - 10)
         let pressed = try #require(tracking).get()
-        let highlight = try changedBounds(from: idle, to: pressed)
-        #expect(!highlight.isNull)
-        #expect(highlight.width == highlight.height)
+        try probe.expectSquare(from: idle, to: pressed)
     }
 
     @Test func selectedTabStillRespondsWithoutMovingItsEdge() throws {
@@ -408,20 +418,23 @@ struct ControlFeedbackTests {
             .frame(width: model.layoutWidth, height: 200)
             .background(Color.white)
             .environment(\.colorScheme, .light))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.22))
-        let centerY = TerminalSidebarModel.inset + 8 + 24
+        let centerY = TerminalSidebarModel.inset + 8 + 21
         let edge = TerminalSidebarModel.inset + 8
         let columns = [edge - 2, edge + 100]
-        let idle = try sample(host, at: columns, y: centerY)
-        try send(.leftMouseDown, in: host, x: edge + 1, y: centerY)
-        let pressed = try sample(host, at: columns, y: centerY)
+        let idle = try probe.waitForStablePixels(
+            "Selected tab did not settle at the sidebar edge",
+            read: { try probe.sample(at: columns, y: centerY) },
+            when: { $0[0] - $0[1] > 0.08 }
+        )
+        try probe.send(.leftMouseDown, x: edge + 1, y: centerY)
+        let pressed = try probe.sample(at: columns, y: centerY)
         #expect(pressed[0] == idle[0])
         #expect(abs(pressed[1] - idle[1]) > 0.08)
-        try send(.leftMouseUp, in: host, x: edge + 1, y: centerY)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-        #expect(try sample(host, at: columns, y: centerY) == idle)
+        try probe.send(.leftMouseUp, x: edge + 1, y: centerY)
+        try probe.waitForIdle(idle, at: columns, y: centerY)
     }
 
     @Test func switchingTitlesPreservesControlWidth() {
@@ -447,71 +460,16 @@ struct ControlFeedbackTests {
         let host = NSHostingView(rootView: WorkspaceServiceTableRow(
             model: model, row: row, width: width, protected: false, selected: false
         ).frame(width: width))
-        let window = show(host)
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
         defer { window.close() }
 
         for column in [2, 15, 60, width / 2, width - 135, width - 85, width - 45] {
             model.servicePage.selected = nil
-            try send(.leftMouseDown, in: host, x: column)
+            try probe.send(.leftMouseDown, x: column)
             #expect(model.servicePage.selected == nil)
-            try send(.leftMouseUp, in: host, x: column)
+            try probe.send(.leftMouseUp, x: column)
             #expect(model.servicePage.selected == row.id, "Missed column \(column)")
-        }
-    }
-
-    private func show<Content>(_ host: NSHostingView<Content>) -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(origin: CGPoint(x: -3000, y: -3000), size: host.intrinsicContentSize),
-            styleMask: .borderless, backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderBack(nil)
-        host.layoutSubtreeIfNeeded()
-        return window
-    }
-
-    private func send(_ type: NSEvent.EventType, in host: NSView, x: CGFloat, y: CGFloat? = nil) throws {
-        let event = try mouseEvent(type, in: host, x: x, y: y)
-        host.window?.sendEvent(event)
-    }
-
-    private func mouseEvent(_ type: NSEvent.EventType, in host: NSView, x: CGFloat, y: CGFloat? = nil) throws -> NSEvent {
-        let window = try #require(host.window)
-        let point = host.convert(CGPoint(x: x, y: y ?? host.bounds.midY), to: nil)
-        return try #require(NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
-        ))
-    }
-
-    private func snapshot(_ host: NSView, in rect: CGRect) throws -> NSBitmapImageRep {
-        host.layoutSubtreeIfNeeded()
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: rect))
-        host.cacheDisplay(in: rect, to: bitmap)
-        return bitmap
-    }
-
-    private func changedBounds(from idle: NSBitmapImageRep, to pressed: NSBitmapImageRep) throws -> CGRect {
-        try #require(idle.pixelsWide == pressed.pixelsWide && idle.pixelsHigh == pressed.pixelsHigh)
-        var bounds = CGRect.null
-        for y in 0..<idle.pixelsHigh {
-            for x in 0..<idle.pixelsWide {
-                let before = try #require(idle.colorAt(x: x, y: y))
-                let after = try #require(pressed.colorAt(x: x, y: y))
-                guard abs(before.redComponent - after.redComponent) > 0.1 else { continue }
-                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
-            }
-        }
-        return bounds
-    }
-
-    private func sample(_ host: NSView, at columns: [CGFloat], y: CGFloat? = nil) throws -> [CGFloat] {
-        let bitmap = try snapshot(host, in: host.bounds)
-        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
-        return try columns.map { column in
-            let color = try #require(bitmap.colorAt(x: Int(column * scale), y: Int((y ?? host.bounds.midY) * scale)))
-            return color.redComponent
         }
     }
 }

@@ -3,8 +3,9 @@ import SwiftUI
 import Testing
 @testable import Ghostty
 
+// A click in another display-controls test can dismiss the popover being measured.
 @MainActor
-@Suite(.enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
+@Suite(.serialized, .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
 struct TerminalDisplayOptionsTests {
     private func makeWindow() throws -> (TerminalController, TerminalWindow) {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
@@ -119,6 +120,12 @@ struct TerminalDisplayOptionsTests {
         let displayFrame = controls.convert(controls.bounds, to: bar)
         let clockFrame = clock.convert(clock.bounds, to: bar)
         try #require(displayFrame.height > 0 && clockFrame.height > 0)
+        if #available(macOS 26.0, *) {
+            #expect(displayFrame.height == 32)
+        } else {
+            #expect(displayFrame.height == 28)
+        }
+        #expect(displayFrame.midY == bar.bounds.midY)
         #expect(clockFrame.midY == displayFrame.midY)
         #expect(clockFrame.height == displayFrame.height)
         #expect(clockFrame.maxX == displayFrame.minX)
@@ -152,7 +159,7 @@ struct TerminalDisplayOptionsTests {
         }
 
         for visible in [false, true] {
-            try clickButton(at: 15)
+            try clickButton(at: 14)
             await Task.yield()
             #expect(sidebar.isVisible == visible)
         }
@@ -181,10 +188,10 @@ struct TerminalDisplayOptionsTests {
             #expect(sidebar.mode == mode)
         }
 
-        let optionsCenter: CGFloat = 49
+        let optionsCenter: CGFloat = 48
         if #available(macOS 26.0, *) {
             // AppKit leaves another five points outside the accessory.
-            let trailingInset = host.fittingSize.width - (optionsCenter + 15)
+            let trailingInset = host.fittingSize.width - (optionsCenter + 14)
             #expect((16...20).contains(trailingInset))
         }
         try clickButton(at: optionsCenter)
@@ -199,10 +206,13 @@ struct TerminalDisplayOptionsTests {
     }
 
     @available(macOS 26.0, *)
-    @Test func displayOptionsPopoverClearsItsButtonWhenFlipped() async throws {
+    @Test(arguments: TerminalInterfaceTheme.supportsLiquidGlass ? TerminalInterfaceTheme.allCases : [.classic])
+    func displayOptionsPopoverClearsItsButtonWhenFlipped(theme: TerminalInterfaceTheme) async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TerminalThemeStore(defaults: defaults)
+        store.select(theme)
         let screen = try #require(NSScreen.screens.first).visibleFrame
 
         func check(rightInset: CGFloat, nearBottom: Bool) async throws {
@@ -212,7 +222,8 @@ struct TerminalDisplayOptionsTests {
                 sidebar.showsDisplayOptions = false
                 window.close()
             }
-            sidebar.attach(to: window, config: Ghostty.Config(config: nil), defaults: defaults)
+            sidebar.attach(to: window, config: Ghostty.Config(config: nil), themeStore: store, defaults: defaults)
+            try #require(sidebar.theme == theme)
             let controls = try #require(window.displayOptionsView)
             // AppKit can constrain the initial frame when ordering a window on screen.
             window.orderFront(nil)
@@ -220,9 +231,13 @@ struct TerminalDisplayOptionsTests {
             let top = nearBottom ? screen.minY + 100 : screen.maxY - 20
             window.setFrameTopLeftPoint(NSPoint(x: screen.maxX - rightInset - window.frame.width, y: top))
             try #require(abs(window.frame.maxY - top) <= 1)
-            controls.layoutSubtreeIfNeeded()
-            let center = controls.convert(NSPoint(x: 49, y: controls.bounds.midY), to: nil)
-            let button = window.convertPoint(toScreen: center)
+            // AppKit positions the accessory in the window's frame view. Its
+            // screen origin can still change while the popover is appearing.
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            var button: NSPoint {
+                let center = controls.convert(NSPoint(x: 48, y: controls.bounds.midY), to: nil)
+                return window.convertPoint(toScreen: center)
+            }
 
             // SwiftUI's popover isn't necessarily a child of its presenting window.
             let existing = Set(NSApp.windows.filter(\.isVisible))
@@ -232,7 +247,7 @@ struct TerminalDisplayOptionsTests {
                 try await Task.sleep(for: .milliseconds(20))
                 panel = NSApp.windows.first { candidate in
                     guard candidate.isVisible, !existing.contains(candidate),
-                          candidate.frame.insetBy(dx: 0, dy: -25).contains(button),
+                          candidate.frame.insetBy(dx: 0, dy: -28).contains(button),
                           let view = candidate.contentView else { return false }
                     return pickers(in: view).contains {
                         $0.segmentCount == 2 && $0.label(forSegment: 0) == localized("Compact") &&
@@ -241,13 +256,15 @@ struct TerminalDisplayOptionsTests {
                 }
             }
             let popover = try #require(panel)
+            let titleHeight: CGFloat = theme == .liquidGlass ? 40 : 32
+            #expect(window.frame.maxY - button.y == titleHeight / 2)
             let frameView = try #require(popover.contentView?.superview)
             #expect(frameView.hitTest(popover.convertPoint(fromScreen: button)) == nil)
-            // AppKit rounds the 25-point button's half-point edges to the screen grid.
+            // Allow one point for AppKit screen-grid rounding.
             if nearBottom {
-                #expect(popover.frame.minY >= button.y + 12.5 - 1)
+                #expect(popover.frame.minY >= button.y + 14 - 1)
             } else {
-                #expect(popover.frame.maxY <= button.y - 12.5 + 1)
+                #expect(popover.frame.maxY <= button.y - 14 + 1)
             }
             if rightInset > 0 { #expect(abs(popover.frame.midX - button.x) <= 1) }
         }

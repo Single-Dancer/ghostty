@@ -4,17 +4,37 @@ extension TerminalWindow {
     func installDisplayOptions(_ model: TerminalSidebarModel, store: TerminalThemeStore) {
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        accessory.view = NonDraggableHostingView(rootView: TerminalDisplayOptions(model: model, store: store))
+        let controls = TitlebarButtonsHostingView(rootView: TerminalDisplayOptions(model: model, store: store))
+        controls.buttonCount = 2
+        accessory.view = controls
         addTitlebarAccessoryViewController(accessory)
         accessory.view.translatesAutoresizingMaskIntoConstraints = false
         displayOptionsView = accessory.view
     }
 }
 
+/// Let AppKit drag the window through the padding of a leading-aligned accessory.
+final class TitlebarButtonsHostingView<Content: View>: NonDraggableHostingView<Content> {
+    var buttonCount = 1
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let size = TerminalDisplayOptions.buttonSize
+        let stride = size.width + TerminalDisplayOptions.buttonSpacing
+        for index in 0..<buttonCount {
+            let offset = CGFloat(index) * stride
+            let x = userInterfaceLayoutDirection == .rightToLeft ? bounds.maxX - offset - size.width : bounds.minX + offset
+            let origin = NSPoint(x: x, y: bounds.midY - size.height / 2)
+            if NSRect(origin: origin, size: size).contains(local) { return super.hitTest(point) }
+        }
+        return nil
+    }
+}
+
 struct TerminalDisplayOptions: View {
     @ObservedObject private var language = InterfaceLanguageStore.shared
-    static let buttonSize = CGSize(width: 30, height: 25)
-    static let buttonSpacing: CGFloat = 4
+    static let buttonSize = CGSize(width: WorkspaceMetrics.buttonSide, height: WorkspaceMetrics.buttonSide)
+    static let buttonSpacing: CGFloat = 6
     static let buttonRadius: CGFloat = 9
     private static let buttonsWidth = 2 * buttonSize.width + buttonSpacing
     static let accessoryWidth: CGFloat = {
@@ -29,8 +49,7 @@ struct TerminalDisplayOptions: View {
             let action = model.isVisible ? localized("Hide Sidebar") : localized("Show Sidebar")
             Button { model.current.window?.terminalController?.toggleTerminalSidebar(nil) } label: {
                 Image(systemName: "sidebar.left")
-                    .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
-                    .contentShape(Rectangle())
+                    .workspaceIconFrame()
             }
             .terminalToolbarControl(glass: store.selection == .liquidGlass)
             .help(action)
@@ -42,14 +61,13 @@ struct TerminalDisplayOptions: View {
         .font(.system(size: 14, weight: .medium))
         .focusable(false)
         .interfaceLanguage()
-        .frame(width: Self.accessoryWidth, height: Self.titleHeight, alignment: .leading)
+        .frame(width: Self.accessoryWidth, height: Self.titleHeight(for: store.selection), alignment: .leading)
     }
 
     private var displayOptionsButton: some View {
         Button { model.showsDisplayOptions.toggle() } label: {
             Image(systemName: "slider.horizontal.3")
-                .frame(width: Self.buttonSize.width, height: Self.buttonSize.height)
-                .contentShape(Rectangle())
+                .workspaceIconFrame()
         }
         .terminalToolbarControl(glass: store.selection == .liquidGlass)
         .help(localized("Display Options (\(currentOptions))"))
@@ -132,7 +150,10 @@ struct TerminalDisplayOptions: View {
         }
     }
 
-    static var titleHeight: CGFloat {
+    static let glassTitleHeight: CGFloat = 40
+
+    static func titleHeight(for theme: TerminalInterfaceTheme) -> CGFloat {
+        if theme == .liquidGlass { return glassTitleHeight }
         if #available(macOS 26.0, *) { return 32 }
         return 28
     }

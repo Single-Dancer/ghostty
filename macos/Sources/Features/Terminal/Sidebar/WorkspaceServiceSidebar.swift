@@ -29,17 +29,13 @@ struct WorkspaceServiceLink: View {
 
     var body: some View {
         Button { model.openServices() } label: {
-            HStack(spacing: model.usesGlass ? 12 : 9) {
-                Image(systemName: "server.rack").frame(width: 16)
+            WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "server.rack")) {
                 Text("Local Tasks").lineLimit(1)
                 Spacer(minLength: 0)
                 let count = services.rows.filter { $0.state.live }.count +
                     little.current.values.filter { $0.state == .running || $0.state == .jobs || !$0.ports.isEmpty }.count
                 if count > 0 { Text(verbatim: String(count)).monospacedDigit().foregroundStyle(.secondary) }
             }
-            .padding(.horizontal, model.usesGlass ? 7 : 8)
-            .font(.system(size: model.usesGlass ? 14 : 13, weight: .medium))
-            .frame(minHeight: 30).contentShape(Rectangle())
             .background(model.foreground.opacity(model.showsServices ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 7))
         }
         .accessibilityAddTraits(model.showsServices ? .isSelected : [])
@@ -54,6 +50,7 @@ struct WorkspaceServiceLink: View {
 }
 
 struct WorkspaceServiceSidebar: View {
+    @Environment(\.workspaceMetrics) private var metrics
     let model: TerminalSidebarModel
     let project: WorkspaceProject
     @ObservedObject var page: WorkspaceServicePage
@@ -76,11 +73,11 @@ struct WorkspaceServiceSidebar: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).frame(width: 14)
-                    Text("Services")
+                        .font(.system(size: metrics.labelSize - 4, weight: .semibold)).frame(width: 14)
+                    Text("Services").lineLimit(1)
                     Spacer(minLength: 0)
                     Text(verbatim: "\(count)/\(rows.count)").monospacedDigit().foregroundStyle(.secondary)
-                }.font(.system(size: 12, weight: .medium)).frame(minHeight: 27).contentShape(Rectangle())
+                }.font(.system(size: metrics.labelSize - 1, weight: .medium)).frame(minHeight: metrics.rowHeight).contentShape(Rectangle())
             }
             .accessibilityIdentifier("WorkspaceServiceDisclosure")
             .accessibilityValue(expanded ? localized("Expanded") : localized("Collapsed"))
@@ -93,13 +90,13 @@ struct WorkspaceServiceSidebar: View {
                                 Text(verbatim: row.displayName(hidden: hidden || services.protected))
                                     .lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
-                            }.contentShape(Rectangle())
+                            }.frame(minHeight: metrics.rowHeight).contentShape(Rectangle())
                         }
                         .accessibilityHint(row.state.title)
                         .help(row.state.title)
                         WorkspaceServicePort(model: model, row: row, protected: hidden || services.protected)
                     }
-                    .font(.system(size: 12)).frame(minHeight: 25)
+                    .font(.system(size: metrics.labelSize - 1))
                     .padding(.leading, model.contentWidth > 200 ? 16 : 0)
                     .contextMenu { WorkspaceServiceActions(model: model, row: row, protected: hidden || services.protected) }
                 }
@@ -129,6 +126,7 @@ struct WorkspaceServicePort: View {
                     model.servicePage.use(row, endpoint: endpoint, action: web ? .open : .copy, from: model)
                 } label: {
                     Text(verbatim: ":\(endpoint.port)").foregroundColor(web ? .accentColor : .secondary)
+                        .frame(minHeight: WorkspaceMetrics.buttonSide)
                 }
                 .buttonStyle(.feedback)
                 .help(web ? localized("Open Local Address") : localized("Copy Address"))

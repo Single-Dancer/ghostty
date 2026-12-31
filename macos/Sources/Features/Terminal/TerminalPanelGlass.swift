@@ -20,12 +20,16 @@ struct TerminalPanelGlass: ViewModifier {
 
 extension View {
     @ViewBuilder
-    func terminalToolbarControl(glass: Bool, horizontalInset: CGFloat = 0) -> some View {
+    func terminalToolbarControl(glass: Bool) -> some View {
         let radius = TerminalDisplayOptions.buttonRadius
         if glass {
-            self.buttonStyle(GlassToolbarButtonStyle(horizontalInset: horizontalInset))
+            // Inset only the material and feedback. The label still owns the full 28 pt target.
+            let inset = (WorkspaceMetrics.buttonSide - 24) / 2
+            self.buttonStyle(GlassToolbarButtonStyle())
+                .padding(-inset)
                 .clipShape(.rect(cornerRadius: radius))
                 .modifier(TerminalPanelGlass(enabled: true, cornerRadius: radius))
+                .padding(inset)
         } else {
             self.buttonStyle(FeedbackButtonStyle(cornerRadius: radius))
         }
@@ -33,7 +37,6 @@ extension View {
 }
 
 private struct GlassToolbarButtonStyle: ButtonStyle {
-    let horizontalInset: CGFloat
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -42,8 +45,6 @@ private struct GlassToolbarButtonStyle: ButtonStyle {
         let pressed = enabled && configuration.isPressed
         let shade = pressed ? 0.18 : enabled && hovered ? 0.075 : 0
         configuration.label
-            // Include the glass margins in each button's hit area, up to the divider.
-            .padding(.horizontal, horizontalInset)
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
             .background {

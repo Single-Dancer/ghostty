@@ -10,11 +10,9 @@ struct TerminalSidebarView: View {
                 if let previous = model.returnTarget {
                     let inset = model.mode == .workspace ? model.workspaceRowInset : 8
                     Button { model.returnToSession(previous) } label: {
-                        Label("Return to Previous Session", systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                            .padding(.horizontal, 7)
-                            .contentShape(Rectangle())
+                        WorkspaceRowLabel(glass: model.usesGlass, icon: Image(systemName: "arrow.uturn.backward")) {
+                            Text("Return to Previous Session").lineLimit(1)
+                        }
                     }
                     .buttonStyle(FeedbackButtonStyle(color: model.foreground))
                     .focusable(false)
@@ -140,6 +138,7 @@ struct GlassSidebarSelection: View {
 }
 
 private struct SidebarTabRow: View {
+    @Environment(\.workspaceMetrics) private var metrics
     @ObservedObject private var language = InterfaceLanguageStore.shared
     @ObservedObject var tab: TerminalSidebarTab
     let model: TerminalSidebarModel
@@ -156,23 +155,23 @@ private struct SidebarTabRow: View {
         Button(action: tab.select) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: metrics.labelSize - 1, weight: .medium))
                     .truncationMode(.middle)
                 if let directory = tab.directory {
                     HStack(spacing: 5) {
                         Image(systemName: "folder")
-                            .font(.system(size: 10))
+                            .font(.system(size: metrics.labelSize - 4))
                             .accessibilityHidden(true)
                         Text(verbatim: directory)
-                            .font(.system(size: 11))
+                            .font(.system(size: metrics.labelSize - 3))
                     }
                     .foregroundStyle(foreground.opacity(0.7))
                 }
             }
             .lineLimit(1)
             .padding(.leading, 13)
-            .padding(.trailing, pending.isEmpty ? 13 : 30)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .padding(.trailing, pending.isEmpty ? 13 : WorkspaceMetrics.buttonSide + 6)
+            .frame(maxWidth: .infinity, minHeight: metrics.sessionHeight, alignment: .leading)
             .contentShape(Rectangle())
             .background {
                 if model.usesGlass {
