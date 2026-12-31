@@ -14,7 +14,9 @@ final class LittleTerminalController: BaseTerminalController {
     private var previousApp: NSRunningApplication?
     private var titleObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
+    private static let transferButtonInset: CGFloat = 12
     private let transferButton = NSButton()
+    private var titleTrailing: NSLayoutConstraint?
     private let directoryTitle = NSTextField(labelWithString: "")
     private(set) var visible = false
     var transferring = false
@@ -75,19 +77,33 @@ final class LittleTerminalController: BaseTerminalController {
         transferButton.bezelStyle = .accessoryBarAction
         transferButton.target = self
         transferButton.action = #selector(transfer)
-        accessory.view = transferButton
+        let controls = NSStackView(views: [transferButton])
+        controls.alignment = .centerY
+        controls.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: Self.transferButtonInset)
+        let titlebarHeight = window.frame.height - window.contentLayoutRect.height
+        controls.heightAnchor.constraint(equalToConstant: titlebarHeight).isActive = true
+        accessory.view = controls
         window.addTitlebarAccessoryViewController(accessory)
-        if let bar = window.standardWindowButton(.closeButton)?.superview {
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        if let zoom = window.standardWindowButton(.zoomButton), let bar = zoom.superview {
             directoryTitle.translatesAutoresizingMaskIntoConstraints = false
             directoryTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
             directoryTitle.lineBreakMode = .byTruncatingMiddle
             directoryTitle.alignment = .center
-            directoryTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            // Truncate long paths before AppKit grows the window to fit them.
+            let compression = NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 1
+            directoryTitle.setContentCompressionResistancePriority(.init(compression), for: .horizontal)
             bar.addSubview(directoryTitle)
+            // Allow the title to shift before truncating it on narrow windows.
+            let centered = directoryTitle.centerXAnchor.constraint(equalTo: bar.centerXAnchor)
+            centered.priority = .defaultLow
+            let trailing = directoryTitle.rightAnchor.constraint(lessThanOrEqualTo: bar.rightAnchor)
+            titleTrailing = trailing
             NSLayoutConstraint.activate([
-                directoryTitle.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
+                centered,
                 directoryTitle.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-                directoryTitle.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, constant: -260)
+                directoryTitle.leftAnchor.constraint(greaterThanOrEqualTo: zoom.rightAnchor, constant: 8),
+                trailing
             ])
         } else {
             window.titleVisibility = .visible
@@ -258,7 +274,8 @@ final class LittleTerminalController: BaseTerminalController {
         window.collectionBehavior = config.littleTerminalSpaceBehavior.collectionBehavior
         let shortcut = config.keyboardShortcut(for: "move_to_workspace")?.keyList.joined() ?? ""
         transferButton.title = [localized("Move to Workspace"), shortcut].filter { !$0.isEmpty }.joined(separator: "  ")
-        transferButton.sizeToFit()
+        // AppKit owns the accessory's origin, so constrain the title within its own bar.
+        titleTrailing?.constant = -(transferButton.intrinsicContentSize.width + Self.transferButtonInset + 8)
         setDirectoryTitle(surfaceTree.first?.pwd)
         let surface = surfaceTree.first
         let style = surface?.derivedConfig ?? Ghostty.SurfaceView.DerivedConfig(config)

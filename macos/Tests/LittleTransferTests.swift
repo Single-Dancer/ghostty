@@ -3,8 +3,49 @@ import Testing
 @testable import Ghostty
 
 @MainActor
+func littleTerminalTransferButton(in window: NSWindow) throws -> NSButton {
+    let controls = window.titlebarAccessoryViewControllers.flatMap { $0.view.subviews }
+    return try #require(controls.compactMap { $0 as? NSButton }.first {
+        $0.action == #selector(LittleTerminalController.transfer)
+    })
+}
+
+@MainActor
 @Suite(.serialized, .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
 struct LittleTransferTests {
+    @Test func transferButtonKeepsItsNativeHeightAndHitAreaWhenHighlighted() throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let little = LittleTerminalController(app)
+        let window = try #require(little.window)
+        defer { window.close() }
+        window.setFrame(NSRect(x: 0, y: 0, width: 320, height: 240), display: true)
+        let bar = try #require(window.standardWindowButton(.closeButton)?.superview)
+        let button = try littleTerminalTransferButton(in: window)
+        window.layoutIfNeeded()
+        let frame = button.convert(button.bounds, to: bar)
+        #expect(abs(frame.height - button.intrinsicContentSize.height) <= 1)
+        let paddingCenter = (frame.maxX + bar.bounds.maxX) / 2
+
+        func hitsButton(at x: CGFloat) throws -> Bool {
+            let point = NSPoint(x: x, y: frame.midY)
+            try #require(bar.bounds.contains(point))
+            let hit = bar.hitTest(bar.convert(point, to: bar.superview))
+            return hit === button || hit?.isDescendant(of: button) == true
+        }
+
+        for highlighted in [false, true, false] {
+            button.highlight(highlighted)
+            bar.layoutSubtreeIfNeeded()
+            #expect(button.convert(button.bounds, to: bar) == frame)
+            for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
+                #expect(try hitsButton(at: x))
+            }
+            for x in [frame.minX - 1, frame.maxX + 1, paddingCenter] {
+                #expect(try !hitsButton(at: x))
+            }
+        }
+    }
+
     @Test func nativeDropCannotAddAnOrdinarySessionToLittleTerminal() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let ordinary = TerminalController(app)

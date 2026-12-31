@@ -54,6 +54,42 @@ struct LittleTerminalTests {
         }
     }
 
+    @Test func transferButtonHasClearanceInTheTitlebar() throws {
+        let controller = LittleTerminalController(try Self.layoutApp.get())
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let close = try #require(window.standardWindowButton(.closeButton))
+        let zoom = try #require(window.standardWindowButton(.zoomButton))
+        let bar = try #require(close.superview)
+        let button = try littleTerminalTransferButton(in: window)
+        let longPath = "/projects" + String(repeating: "/directory", count: 10)
+
+        for size in [NSSize(width: 320, height: 240), NSSize(width: 736, height: 552)] {
+            window.setFrame(NSRect(origin: .zero, size: size), display: true)
+            for path in ["/tmp", longPath] {
+                controller.setDirectoryTitle(path)
+                window.layoutIfNeeded()
+                #expect(window.frame.size == size)
+                #expect(bar.bounds.width == size.width)
+                // AppKit's hidden window title has the same string as the directory label.
+                let title = try #require(bar.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.stringValue == path && !$0.isHiddenOrHasHiddenAncestor
+                })
+                let alignment = title.alignmentRect(forFrame: title.frame)
+                let frame = button.convert(button.bounds, to: bar)
+                #expect(alignment.width > 0)
+                if path != longPath {
+                    #expect(alignment.width >= title.intrinsicContentSize.width - 1)
+                }
+                #expect(alignment.minX >= zoom.frame.maxX + 8)
+                #expect(alignment.maxX + 8 <= frame.minX)
+                #expect(abs(bar.bounds.maxX - frame.maxX - 12) <= 1)
+                #expect(abs(frame.midY - close.frame.midY) <= 1)
+                #expect(frame.width >= button.intrinsicContentSize.width - 1)
+            }
+        }
+    }
+
     @Test func temporaryWindowHasNormalControlsAndOneTerminal() throws {
         let app = try #require(NSApp.delegate as? AppDelegate).ghostty
         let controller = LittleTerminalController(app)
