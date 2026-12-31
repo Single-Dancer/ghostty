@@ -1,11 +1,110 @@
 import AppKit
 import CoreServices
+import SwiftUI
 import Testing
 @testable import Ghostty
 
 @MainActor
 struct WorkspaceGitPreviewTests {
     private typealias Repository = WorkspaceGitChangesTests.Repository
+
+    private func changedPreview(in repo: Repository) throws -> WorkspaceGitPreview {
+        try repo.write("base\n", "sample.txt")
+        try repo.git("add", "sample.txt")
+        try repo.git("commit", "-m", "base")
+        try repo.write("changed\n", "sample.txt")
+        let review = WorkspaceGitPreview(source: UUID(), directory: repo.root)
+        review.refresh()
+        return review
+    }
+
+    @Test(arguments: [CGFloat(320), 390, 679, 680, 768, 1440])
+    func sectionPickerStaysInPlaceWhenSwitchingHistory(width: CGFloat) async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        let review = try changedPreview(in: repo)
+        defer { review.stop() }
+        try await wait { review.canFind }
+
+        let host = NSHostingView(rootView: WorkspaceGitPreviewView(review: review, sidebar: TerminalSidebarModel())
+            .frame(width: width, height: 480))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+        func sectionPicker(in view: NSView) -> NSSegmentedControl? {
+            // Wide diffs have a second segmented control for unified/split mode.
+            if let control = view as? NSSegmentedControl,
+               (0..<44).contains(control.convert(control.bounds, to: host).midY) { return control }
+            return view.subviews.lazy.compactMap { sectionPicker(in: $0) }.first
+        }
+        let control = try #require(sectionPicker(in: host))
+        let frame = control.convert(control.bounds, to: host)
+        #expect(abs(frame.midX - host.bounds.midX) <= 1)
+        #expect(frame.maxX <= width - 68)
+        review.showDetail = true
+        review.hideFiles = true
+        host.layoutSubtreeIfNeeded()
+        try #require(sectionPicker(in: host) === control)
+        #expect(control.convert(control.bounds, to: host) == frame)
+        for segment in [1, 0] {
+            control.selectedSegment = segment
+            try #require(control.sendAction(control.action, to: control.target))
+            if segment == 1 {
+                try await wait { review.showingHistory && !review.history.loading && !review.history.graph.rows.isEmpty }
+            } else {
+                try await wait { review.canFind }
+            }
+            host.layoutSubtreeIfNeeded()
+            let current = try #require(sectionPicker(in: host))
+            #expect(current.convert(current.bounds, to: host) == frame)
+            #expect(current === control)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func compactDetailBackReturnsToFilesAndKeepsDraft(comparing: Bool) async throws {
+        let repo = try Repository()
+        defer { repo.cleanUp() }
+        let review = try changedPreview(in: repo)
+        defer { review.stop() }
+        try await wait { review.canFind }
+        review.commitMessage = "draft"
+        if comparing {
+            review.selectSection(.history)
+            try await wait { !review.history.loading }
+            let commit = try #require(review.history.graph.rows.first?.id)
+            review.showComparison(.commit(commit))
+            try await wait { review.canFind }
+        }
+        let comparison = review.comparison
+        let host = NSHostingView(rootView: WorkspaceGitPreviewView(review: review, sidebar: TerminalSidebarModel())
+            .environment(\.accessibilityEnabled, true).frame(width: 390, height: 480))
+        let probe = ControlFeedbackProbe(host: host)
+        let window = probe.show()
+        defer { window.close() }
+
+        // Locate the lazy file row by path, independent of the draft or commit summary height.
+        func fileRow() -> AnyObject? {
+            host.layoutSubtreeIfNeeded()
+            let bounds = host.accessibilityFrame()
+            for rowY in stride(from: bounds.maxY, to: bounds.minY, by: -12) {
+                let point = NSPoint(x: bounds.midX, y: rowY)
+                if let button = host.accessibilityHitTest(point) as AnyObject?,
+                   button.accessibilityHelp?() == "sample.txt" { return button }
+            }
+            return nil
+        }
+        try await wait { fileRow() != nil }
+        let row = try #require(fileRow())
+        try #require(row.accessibilityPerformPress?() == true)
+        try await wait { review.showDetail }
+        host.layoutSubtreeIfNeeded()
+        try probe.send(.leftMouseDown, x: 22, y: 22)
+        try probe.send(.leftMouseUp, x: 22, y: 22)
+        try await wait { !review.showDetail && fileRow() != nil }
+        #expect(review.comparison == comparison)
+        #expect(review.commitMessage == "draft")
+    }
 
     @Test func narrowWindowsNavigateWithoutShrinkingTheFileListOrEditor() {
         for width: CGFloat in [320, 390, 679] {

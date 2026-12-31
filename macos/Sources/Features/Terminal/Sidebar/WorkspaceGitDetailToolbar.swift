@@ -11,7 +11,7 @@ struct WorkspaceGitDetailToolbar: View {
     var body: some View {
         let narrow = layout.narrowDetail
         HStack(spacing: narrow ? 4 : 8) {
-            fileListButton
+            if !layout.compact { fileListButton }
             Text(verbatim: layout.compact ? (file.path as NSString).lastPathComponent : file.path)
                 .font(.headline).lineLimit(1).truncationMode(.middle).help(file.path)
             statistics
@@ -44,7 +44,7 @@ struct WorkspaceGitDetailToolbar: View {
         return Button {
             if hidden { review.showFileList() } else { review.hideFiles = true }
         } label: {
-            Image(systemName: layout.compact ? "chevron.backward" : "sidebar.left")
+            Image(systemName: "sidebar.left")
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .accessibilityLabel(title).help(title)

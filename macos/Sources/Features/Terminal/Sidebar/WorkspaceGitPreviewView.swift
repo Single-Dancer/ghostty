@@ -40,28 +40,16 @@ struct WorkspaceGitPreviewView: View {
             let layout = WorkspaceGitPreviewLayout(
                 width: geometry.size.width, detail: review.showDetail, hideFiles: review.hideFiles
             )
-            HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                header(geometry.size, compact: layout.compact)
+                    .background(background)
+                Divider()
+                    .background(background)
                 if review.showingHistory {
-                    history(geometry.size).background(background)
-                } else if layout.filesWidth > 0 {
-                    files(layout, availableSize: geometry.size)
-                        .frame(width: layout.filesWidth)
-                        .background {
-                            if sidebar.usesGlass && !layout.compact {
-                                Color.clear
-                            } else if sidebar.theme == .liquidGlass {
-                                Rectangle().fill(.regularMaterial)
-                                    .overlay(Color.indigo.opacity(scheme == .dark ? 0.30 : 0.11))
-                            } else {
-                                Color.primary.opacity(0.05).background(background)
-                            }
-                        }
-                }
-                if !review.showingHistory && layout.contentWidth > 0 {
-                    content(layout)
-                        .frame(width: layout.contentWidth)
+                    history(width: geometry.size.width)
                         .background(background)
-                        .overlay(alignment: .leading) { Divider() }
+                } else {
+                    changes(layout)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -127,15 +115,30 @@ struct WorkspaceGitPreviewView: View {
         return review.section == .history ? localized("Esc  Commit History") : localized("Esc  Git Changes")
     }
 
-    private var back: some View {
+    private func back(toFiles: Bool) -> some View {
         let comparing = review.comparison != nil
+        let destination = comparing ? review.section.title : localized("Back to Terminal")
+        let title = toFiles ? localized("Files") : destination
         return Button {
-            if comparing { review.showWorktree() } else { sidebar.current.window?.terminalController?.closeGitPreview() }
+            if toFiles {
+                review.showFileList()
+            } else if comparing {
+                review.showWorktree()
+            } else {
+                sidebar.current.window?.terminalController?.closeGitPreview()
+            }
         } label: {
             Image(systemName: "chevron.backward").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .accessibilityLabel(comparing ? review.section.title : localized("Back to Terminal"))
-        .help(review.showingHistory ? localized("Back to Terminal") : backHint)
+        .accessibilityLabel(title)
+        .help(toFiles || review.showingHistory ? title : backHint)
+    }
+
+    private var closePreview: some View {
+        Button { sidebar.current.window?.terminalController?.closeGitPreview() } label: {
+            Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Back to Terminal").help("Back to Terminal")
     }
 
     private var refresh: some View {
@@ -146,57 +149,83 @@ struct WorkspaceGitPreviewView: View {
         .disabled(review.loading || review.busy)
     }
 
-    private func header(_ size: CGSize) -> some View {
+    private func header(_ size: CGSize, compact: Bool) -> some View {
         HStack(spacing: 4) {
-            back
-            if review.comparison == nil {
-                let hint = localized("⌘[  Changes    ⌘]  History")
-                Picker("Git", selection: Binding(get: { review.section }, set: review.selectSection)) {
-                    Text("Changes").tag(WorkspaceGitPreview.Section.changes)
-                    Text("History").tag(WorkspaceGitPreview.Section.history)
-                }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
-                .frame(maxWidth: 160)
-                .accessibilityHint(hint).help(hint)
-                .disabled(review.operations == nil)
-            } else {
-                Text("Review Changes").font(.headline)
-            }
+            back(toFiles: compact && review.showDetail && !review.showingHistory)
             Spacer(minLength: 0)
-            if review.showingHistory && size.width >= 560 {
-                GitHistoryControls(review: review, history: review.history)
-            }
             refresh
             if review.comparison == nil {
                 GitRepositoryMenu(review: review, availableSize: size)
+            } else {
+                closePreview
             }
         }
         .padding(.horizontal, 8).frame(height: 44)
+        .overlay {
+            // Center navigation on the window, independently of either pane's controls.
+            Group {
+                if review.comparison == nil {
+                    let hint = localized("⌘[  Changes    ⌘]  History")
+                    Picker("Git", selection: Binding(get: { review.section }, set: review.selectSection)) {
+                        Text("Changes").tag(WorkspaceGitPreview.Section.changes)
+                        Text("History").tag(WorkspaceGitPreview.Section.history)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .accessibilityHint(hint).help(hint)
+                    .disabled(review.operations == nil)
+                } else {
+                    Text("Review Changes").font(.headline).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 72)
+        }
     }
 
-    private func history(_ size: CGSize) -> some View {
+    private func history(width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            header(size)
-            if size.width < 560 {
-                GitHistoryControls(review: review, history: review.history)
-                    .padding(.horizontal, 14).padding(.bottom, 8)
-            }
+            GitHistoryControls(review: review, history: review.history)
+                .padding(.horizontal, 14).frame(height: 44)
             Divider()
             GitOperationNotice(review: review)
             refreshNotice
             if review.loading || review.failure != nil {
                 status
             } else {
-                GitHistoryView(review: review, history: review.history, width: size.width)
+                GitHistoryView(review: review, history: review.history, width: width)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func files(_ layout: WorkspaceGitPreviewLayout, availableSize: CGSize) -> some View {
+    private func changes(_ layout: WorkspaceGitPreviewLayout) -> some View {
+        HStack(spacing: 0) {
+            if layout.filesWidth > 0 {
+                files(layout)
+                    .padding(.top, 10)
+                    .frame(width: layout.filesWidth)
+                    .background {
+                        if sidebar.usesGlass && !layout.compact {
+                            Color.clear
+                        } else if sidebar.theme == .liquidGlass {
+                            Rectangle().fill(.regularMaterial)
+                                .overlay(Color.indigo.opacity(scheme == .dark ? 0.30 : 0.11))
+                        } else {
+                            Color.primary.opacity(0.05).background(background)
+                        }
+                    }
+            }
+            if layout.contentWidth > 0 {
+                content(layout)
+                    .frame(width: layout.contentWidth)
+                    .background(background)
+                    .overlay(alignment: .leading) { Divider() }
+            }
+        }
+    }
+
+    private func files(_ layout: WorkspaceGitPreviewLayout) -> some View {
         let compact = layout.compact
         return VStack(spacing: 0) {
-            header(availableSize)
             if compact {
                 WorkspaceGitPreviewTitle(review: review, width: layout.filesWidth - 24)
                     .padding(.bottom, 10)
@@ -279,10 +308,10 @@ struct WorkspaceGitPreviewView: View {
 
     private func content(_ layout: WorkspaceGitPreviewLayout) -> some View {
         VStack(spacing: 0) {
-            if layout.filesWidth == 0 && (review.selected == nil || review.loading || review.failure != nil) {
+            if !layout.compact && layout.filesWidth == 0 && (review.selected == nil || review.loading || review.failure != nil) {
                 HStack {
                     Button { review.showFileList() } label: {
-                        Label("Files", systemImage: "chevron.backward").frame(minHeight: 28)
+                        Label("Files", systemImage: "sidebar.left").frame(minHeight: 28)
                     }
                     Spacer()
                 }
@@ -315,14 +344,13 @@ struct WorkspaceGitPreviewView: View {
                                              filtered: review.selected?.supportsHunks == true && !review.canApplyHunks)
                 }
                 Spacer(minLength: 0)
-                if layout.filesWidth == 0 {
-                    refresh
-                    Button { sidebar.current.window?.terminalController?.closeGitPreview() } label: {
-                        Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Back to Terminal").help("Back to Terminal (Esc)")
+                if layout.compact && review.comparison == nil {
+                    closePreview
                 } else {
-                    shortcuts(width: layout.contentWidth)
+                    ViewThatFits(in: .horizontal) {
+                        shortcuts(width: layout.contentWidth).fixedSize()
+                        EmptyView()
+                    }
                 }
             }
             .padding(.horizontal, layout.narrowDetail ? 6 : 10).frame(height: 36)
