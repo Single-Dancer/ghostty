@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,7 +71,9 @@ def verify_tests(logdir, suites, require_glass):
     if summary["result"] != "Passed" or not summary["passedTests"]:
         sys.exit("No passing test run. Inspect tests.xcresult")
     # Parallel Xcode processes can interleave or truncate the console's test lines.
-    results = json.loads(subprocess.check_output([*command, "tests", "--path", str(bundle)]))
+    raw = subprocess.check_output([*command, "tests", "--path", str(bundle)])
+    (logdir / "tests.json").write_bytes(raw)
+    results = json.loads(raw)
     if not suites or "ControlFeedbackTests" in suites:
         check_glass(logdir, results, require_glass)
     passed = {case.get("nodeIdentifier", "").partition("/")[0]
@@ -86,10 +89,12 @@ def main():
     parser.add_argument("suites", nargs="*", metavar="SuiteName")
     parser.add_argument("--require-glass", action="store_true",
                         help="Require the Liquid Glass ControlFeedbackTests cases and variants to pass")
+    parser.add_argument("--keep-result-bundle", action="store_true",
+                        help="Keep the raw .xcresult even after a verified successful test")
     options = parser.parse_intermixed_args()
     action, suites = options.action, options.suites
-    if action != "test" and (suites or options.require_glass):
-        parser.error("Suite names and --require-glass require the test action")
+    if action != "test" and (suites or options.require_glass or options.keep_result_bundle):
+        parser.error("Suite names, --require-glass and --keep-result-bundle require the test action")
     if any(not re.fullmatch(r"\w+", suite) for suite in suites):
         parser.error("Pass bare GhosttyTests suite names")
     if options.require_glass and suites and "ControlFeedbackTests" not in suites:
@@ -132,6 +137,15 @@ def main():
     if action == "test":
         verify_tests(logdir, suites, options.require_glass)
     (logdir / "verified.txt").write_text(f"{action} passed\n")
+    # The raw bundle can be hundreds of MB per invocation. Keep failures
+    # and explicit opt-ins; on success the exported results and log suffice.
+    if action == "test" and not options.keep_result_bundle:
+        try:
+            shutil.rmtree(logdir / "tests.xcresult")
+        except OSError as error:
+            print(f"Could not remove raw test bundle: {error}", file=sys.stderr)
+        else:
+            print("Removed raw test bundle; retained summary.json, tests.json and logs")
 
 
 if __name__ == "__main__":

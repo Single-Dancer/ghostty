@@ -9,8 +9,11 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+from retention import prune_instruments
+
 base = Path("/tmp").resolve()
-usage = "Usage: session start | session isolate [--reuse-kit] [--staged | FILE ...] | session sync FILE ... | session record LABEL COMMAND [ARG ...] | session cleanup"
+usage = "Usage: session start | session isolate [--reuse-kit] [--staged | FILE ...] | session sync FILE ... | session record LABEL COMMAND [ARG ...] | session cleanup | session prune"
 if sys.argv[1:] == ["start"]:
     if not Path("build.zig.zon").is_file() or not Path("macos/build.nu").is_file():
         sys.exit("Run from the Ghostty checkout root")
@@ -32,9 +35,10 @@ if (run.parent != base or not re.fullmatch(r"ghostty-verify\.[a-zA-Z0-9_]{8}", r
     sys.exit("Refusing an unknown or already cleaned session")
 
 if sys.argv[1:2] in (["isolate"], ["sync"]):
-    sys.dont_write_bytecode = True
     from workspace import main
     main(work, proof)
+elif sys.argv[1:] == ["prune"]:
+    prune_instruments(work)
 elif sys.argv[1:] == ["cleanup"]:
     # Xcode and a GUI shell can outlive the invoking terminal. Never signal them here.
     status = subprocess.run(["lsof", "-nP", "-Fpcftn", "+D", str(work)], capture_output=True)
