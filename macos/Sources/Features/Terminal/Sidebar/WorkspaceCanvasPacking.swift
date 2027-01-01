@@ -2,8 +2,18 @@ import CoreGraphics
 import Foundation
 
 extension WorkspaceCanvasLayout {
-    /// Grid order comes from the workspace, including the trailing notes.
+    /// A single MaxRects batch lets later tasks fill holes left by earlier ones.
+    func compacted(_ ids: [UUID], groups: [WorkspaceCanvasGroup], in size: CGSize) -> Self? {
+        arrangedWithoutGroups(ids, groups: groups, grid: false, in: size)
+    }
+
     func arrangedInGrid(_ ids: [UUID], groups: [WorkspaceCanvasGroup] = [], in size: CGSize) -> Self? {
+        arrangedWithoutGroups(ids, groups: groups, grid: true, in: size)
+    }
+
+    private func arrangedWithoutGroups(
+        _ ids: [UUID], groups: [WorkspaceCanvasGroup], grid: Bool, in size: CGSize
+    ) -> Self? {
         let live = ids.filter { frames[$0] != nil }
         let targets = Set(live)
         var layout = self
@@ -12,7 +22,7 @@ extension WorkspaceCanvasLayout {
             layout.setOutlines(outlinedGroups.intersection(untouched.compactMap { $0.task?.id }))
         }
         let fixed = fixedFrames(excluding: targets, groups: groups).map { $0.value.occupied }
-        return layout.bestArrangement([Batch(ids: live, fixed: fixed)], groups: groups, grid: true, in: size)
+        return layout.bestArrangement([Batch(ids: live, fixed: fixed)], groups: groups, grid: grid, in: size)
     }
 
     func packed(_ targets: Set<UUID>, groups: [WorkspaceCanvasGroup], in size: CGSize) -> Self? {
@@ -72,7 +82,7 @@ extension WorkspaceCanvasLayout {
 
     private enum Arrangement {
         case grid(columns: Int)
-        case grouped(width: CGFloat)
+        case packed(width: CGFloat)
     }
 
     /// Evaluate every candidate against the entire board, including fixed cards.
@@ -85,7 +95,7 @@ extension WorkspaceCanvasLayout {
         let origins = Self.startingPoints(for: frame, avoiding: batch.fixed)
         let options = grid
             ? (1...batch.ids.count).map(Arrangement.grid)
-            : packingWidths(in: size).map(Arrangement.grouped)
+            : packingWidths(in: size).map(Arrangement.packed)
 
         var best: Self?
         var bestScale: CGFloat = 0
@@ -96,7 +106,7 @@ extension WorkspaceCanvasLayout {
                 switch option {
                 case .grid(let columns):
                     candidate.placeRows([batch.ids], limit: .columns(columns), at: origin, avoiding: batch.fixed)
-                case .grouped(let width):
+                case .packed(let width):
                     candidate.place(batches, at: origin, width: width)
                 }
                 let bounds = candidate.frames.values.reduce(CGRect.null) { $0.union($1) }

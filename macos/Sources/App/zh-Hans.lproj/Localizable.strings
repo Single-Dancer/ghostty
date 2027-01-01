@@ -1442,6 +1442,8 @@
 "The shell was created. Reconnect from Persistent Sessions." = "已创建 Shell。请从「持久会话」重新连接。";
 "Persistent Shell" = "持久 Shell";
 "Checking session…" = "正在检查会话…";
+"Arrange Selection Compactly" = "紧凑整理所选";
+"Arrange All Compactly" = "紧凑整理全部";
 "Arrange Selection by Task Group" = "按任务组整理所选";
 "Arrange All by Task Group" = "按任务组整理全部";
 "Arrange Selection in Grid" = "按网格整理所选";

@@ -266,11 +266,14 @@ struct WorkspaceCanvasView: View {
                     Divider()
                 }
                 let subset = canvas.selection.count > 1
-                Button(subset ? localized("Arrange Selection by Task Group") : localized("Arrange All by Task Group")) {
+                Button(subset ? localized("Arrange Selection Compactly") : localized("Arrange All Compactly")) {
                     canvas.arrange()
                 }
+                Button(subset ? localized("Arrange Selection by Task Group") : localized("Arrange All by Task Group")) {
+                    canvas.arrange(.taskGroups)
+                }
                 Button(subset ? localized("Arrange Selection in Grid") : localized("Arrange All in Grid")) {
-                    canvas.arrange(grid: true)
+                    canvas.arrange(.grid)
                 }
                 if let project = canvas.selectedSection?.project, !hidden {
                     Menu("Move to Task Group") {

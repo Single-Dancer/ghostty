@@ -51,13 +51,13 @@ final class WorkspaceCanvas: ObservableObject {
         }
     }
     var size = CGSize.zero
-    private var needsFit: Bool
+    private var needsInitialLayout: Bool
 
     init(_ model: TerminalSidebarModel) {
         self.model = model
         let saved = model.windowCanvasLayout
         viewport = Viewport(saved ?? WorkspaceCanvasLayout())
-        needsFit = saved == nil
+        needsInitialLayout = saved == nil
         if let id = model.focusedSession?.id { selection = [id] }
     }
 
@@ -72,7 +72,14 @@ final class WorkspaceCanvas: ObservableObject {
         sections.flatMap(\.canvasGroups).compactMap(\.task)
     }
 
-    var ids: [UUID] { sessions.map(\.id) + groups.filter { $0.note != nil }.map(\.id) }
+    /// Compact and grid arrangements use workspace order, with notes last.
+    private var cards: (ids: [UUID], groups: [WorkspaceCanvasGroup]) {
+        let sections = self.sections
+        let groups = sections.flatMap(\.canvasGroups)
+        return (sections.flatMap(\.entries).map(\.id) + groups.compactMap(\.note), groups)
+    }
+
+    var ids: [UUID] { cards.ids }
 
     var selected: Ghostty.SurfaceView? {
         guard selection.count == 1, let id = selection.first else { return nil }
@@ -86,16 +93,18 @@ final class WorkspaceCanvas: ObservableObject {
 
     func update(size: CGSize) {
         self.size = size
-        let batches = sections.flatMap(\.canvasGroups)
-        let ids = batches.flatMap(\.ids)
-        if Set(layout.frames.keys).isDisjoint(with: ids) { needsFit = true }
-        layout.reconcile(ids, groups: batches, width: size.width)
+        let (ids, batches) = cards
+        if Set(layout.frames.keys).isDisjoint(with: ids) { needsInitialLayout = true }
+        var result = layout
+        result.reconcile(ids, groups: batches, width: size.width)
+        if needsInitialLayout, let compact = result.compacted(ids, groups: batches, in: size) {
+            result = compact
+            result.fit(in: size, groups: batches)
+            needsInitialLayout = false
+        }
+        layout = result
         selection.formIntersection(ids)
         if let editing, !ids.contains(editing) { self.editing = nil }
-        if needsFit, size.width > 0, size.height > 0, !ids.isEmpty {
-            layout.fit(in: size, groups: batches)
-            needsFit = false
-        }
         // A sibling or note can disappear during IME composition. Preserve
         // the live viewport only while the same renderer is still selected.
         if let inline, selected !== inline.surface || !repositionInline(in: size) {
@@ -111,6 +120,11 @@ final class WorkspaceCanvas: ObservableObject {
     }
 
     func resizeViewport(_ next: CGSize) {
+        // SwiftUI may first present the canvas before its viewport has a size.
+        if needsInitialLayout, next.width > 0, next.height > 0 {
+            update(size: next)
+            return
+        }
         // Keep a live card at its current scale while the window resizes.
         if repositionInline(in: next) {
             size = next
@@ -145,25 +159,30 @@ final class WorkspaceCanvas: ObservableObject {
         model?.current.window?.invalidateRestorableState()
     }
 
-    func arrange(grid: Bool = false) {
-        var result: WorkspaceCanvasLayout
-        let groups = sections.flatMap(\.canvasGroups)
-        if grid {
-            let targets = selection.count > 1 ? ids.filter(selection.contains) : ids
-            guard let grid = layout.arrangedInGrid(targets, groups: groups, in: size) else { return }
-            result = grid
-        } else {
-            let targets = selection.count > 1 ? selection : Set(groups.flatMap(\.ids))
-            guard let packed = layout.packed(targets, groups: groups, in: size) else { return }
-            result = packed
+    enum Arrangement {
+        case compact, taskGroups, grid
+    }
+
+    func arrange(_ mode: Arrangement = .compact) {
+        let (ids, groups) = cards
+        let targets = selection.count > 1 ? ids.filter(selection.contains) : ids
+        let candidate: WorkspaceCanvasLayout?
+        switch mode {
+        case .compact:
+            candidate = layout.compacted(targets, groups: groups, in: size)
+        case .taskGroups:
+            candidate = layout.packed(Set(targets), groups: groups, in: size)
+        case .grid:
+            candidate = layout.arrangedInGrid(targets, groups: groups, in: size)
         }
+        guard var result = candidate else { return }
         result.fit(in: size, groups: groups)
         layout = result
         save()
     }
 
     func save() {
-        guard let model, model.canvas === self else { return }
+        guard !needsInitialLayout, let model, model.canvas === self else { return }
         for tab in model.windowTabs {
             guard let owner = tab.window?.terminalController, owner.sidebar.mode == .workspace else { continue }
             guard owner.sidebar.savedCanvas != layout else { continue }

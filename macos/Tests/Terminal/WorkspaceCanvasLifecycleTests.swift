@@ -312,6 +312,40 @@ struct WorkspaceCanvasLifecycleTests {
 }
 
 extension WorkspaceCanvasLifecycleTests {
+    @Test func freshCanvasUsesCompactArrangementAndPreservesSavedPositions() throws {
+        let tab = try makeTab()
+        defer { tab.window?.close() }
+        let first = try #require(tab.surfaceTree.first)
+        var anchor = first
+        for _ in 0..<3 {
+            let next = try paused(in: tab.ghostty)
+            tab.surfaceTree = try tab.surfaceTree.inserting(view: next, at: anchor, direction: .right)
+            anchor = next
+        }
+        let board = WorkspaceCanvas(tab.sidebar)
+        let size = CGSize(width: 960, height: 600)
+        board.update(size: size)
+        let initial = board.layout
+        let bounds = initial.frames.values.reduce(CGRect.null) { $0.union($1) }
+        #expect(bounds.size == CGSize(width: 948, height: 576))
+        board.arrange()
+        #expect(board.layout == initial)
+
+        let deferred = WorkspaceCanvas(tab.sidebar)
+        deferred.update(size: .zero)
+        deferred.resizeViewport(size)
+        #expect(deferred.layout == initial)
+
+        var manual = board.layout
+        manual.frames[first.id]?.origin = CGPoint(x: -310, y: 140)
+        manual.center = CGPoint(x: 45, y: 72)
+        manual.scale = 0.68
+        tab.sidebar.savedCanvas = manual
+        let restored = WorkspaceCanvas(tab.sidebar)
+        restored.update(size: size)
+        #expect(restored.layout == manual)
+    }
+
     @Test func explicitGroupArrangementPublishesOnlyTheFittedLayoutAndRestoresIt() throws {
         let tab = try makeTab()
         defer { tab.window?.close() }
@@ -330,18 +364,18 @@ extension WorkspaceCanvasLifecycleTests {
         var updates = [WorkspaceCanvasLayout]()
         let subscription = canvas.viewport.$layout.dropFirst().sink { updates.append($0) }
         defer { subscription.cancel() }
-        canvas.arrange()
+        canvas.arrange(.taskGroups)
         let result = canvas.layout
         #expect(updates == [result])
         #expect(result.frames[last.id]?.origin == CGPoint(x: 488, y: 302))
         #expect(tab.sidebar.savedCanvas == result)
         #expect(first.canvasContentSize == manualSize)
         canvas.selection = []
-        canvas.arrange()
+        canvas.arrange(.taskGroups)
         #expect(canvas.layout == result)
         canvas.resizeViewport(.init(width: 390, height: 844))
         #expect(canvas.layout.frames == result.frames)
-        canvas.arrange()
+        canvas.arrange(.taskGroups)
         let portrait = canvas.layout
         #expect(portrait.frames[second.id]?.origin == CGPoint(x: 0, y: 604))
         tab.sidebar.closeCanvas()
@@ -349,13 +383,13 @@ extension WorkspaceCanvasLifecycleTests {
         #expect(reopened.layout == portrait)
         #expect(first.canvasContentSize == manualSize)
         // The reopened 960 × 600 viewport fits three columns at a larger scale than two.
-        reopened.arrange(grid: true)
+        reopened.arrange(.grid)
         let grid = reopened.layout
         #expect(grid.frames[last.id]?.origin == CGPoint(x: 976, y: 0))
         #expect(abs(grid.scale - 912.0 / 1436) < 0.000001)
         reopened.resizeViewport(.init(width: 390, height: 844))
         #expect(reopened.layout.frames == grid.frames)
-        reopened.arrange(grid: true)
+        reopened.arrange(.grid)
         #expect(reopened.layout.frames[last.id]?.origin == CGPoint(x: 0, y: 906))
         #expect(tab.sidebar.savedCanvas == reopened.layout)
         #expect(first.canvasContentSize == manualSize)

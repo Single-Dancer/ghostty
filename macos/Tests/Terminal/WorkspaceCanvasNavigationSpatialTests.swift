@@ -69,8 +69,10 @@ struct WorkspaceCanvasNavigationSpatialTests {
         owner.focusedSurface = first
         owner.sidebar.openCanvas()
         let board = try #require(owner.sidebar.canvas)
-        let size = CGSize(width: 1200, height: 520)
+        // Leave room for all three cards in the same row for repeated Right Arrow.
+        let size = CGSize(width: 1500, height: 520)
         board.update(size: size)
+        try #require(board.layout.neighbor(of: second.id, toward: .right, in: board.ids) == third.id)
         board.selection = []
         let input = WorkspaceCanvasInput.InputView(canvas: board)
         window.contentView?.addSubview(input)
