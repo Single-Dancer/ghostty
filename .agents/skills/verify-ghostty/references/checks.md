@@ -54,7 +54,7 @@ macOS 原生 C 检查显式关闭 XCFramework。若改到 Apple 打包，还要�
 "$V/macos-build" test WorkspaceGlobalSearchTests WorkspaceAgentActivityTests WorkspaceCommandPaletteTests WorkspaceAgentChannelTests ScriptKeyEventCommandTests
 ```
 
-按下表选用 `"$V/macos-build" test` 后的**类型名**，可一次传多个。`macos/Tests/` 改动至少运行改到的套件。宿主公共生命周期、默认值、跨窗口共享状态等改动需考虑完整非 UI 测试。检查 `xcode.log` 命中每个套件、`summary.json` 的顶层计数、`tests.xcresult` 和 SwiftLint 的文件数及零违规。启动失败、0 个用例或目标被跳过都不能算通过。
+按下表选用 `"$V/macos-build" test` 后的**类型名**，可一次传多个。`macos/Tests/` 改动至少运行改到的套件。宿主公共生命周期、默认值、跨窗口共享状态等改动需考虑完整非 UI 测试。检查 `xcode.log` 命中每个套件、`summary.json` 的顶层计数、`tests.json` 的逐项记录（或者用 `--keep-result-bundle` 保留的 `tests.xcresult`）和 SwiftLint 的文件数及零违规。启动失败、0 个用例或目标被跳过都不能算通过。
 
 | `macos/` 下的范围                                                    | 套件名                                                                                                                   | 还需留证                                                                                                                   |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
@@ -87,5 +87,5 @@ dbus-run-session -- env HOME="$W/gtk-home" XAUTHORITY="${XAUTHORITY:-$HOME/.Xaut
   "$W/gtk/bin/ghostty" > "$E/gtk.log" 2>&1
 ```
 
-- `docs/`、`.agents/skills/`、普通 Markdown 和仓库工具按实际文件跑 `prettier --check .agents/skills/verify-ghostty` 或 `nix develop -c prettier --check .agents/skills/verify-ghostty`，核验本地链接、可执行权限和脚本真实路径。改验证脚本要用新 RUN 执行一次完整流程，确认清理后证据可读。`git diff --check` 和 `git diff --cached --check` 只覆盖对应的已跟踪改动，新文件另查。保留检查日志，不为文档改动捏造 UI 截图。
+- `docs/`、`.agents/skills/`、普通 Markdown 和仓库工具按实际文件跑 `prettier --check .agents/skills/verify-ghostty` 或 `nix develop -c prettier --check .agents/skills/verify-ghostty`，核验本地链接、可执行权限和脚本真实路径。改验证脚本要用新 RUN 执行一次完整流程，确认清理后证据可读。产物清理逻辑的独立回归测试：`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .agents/skills/verify-ghostty/scripts/tests -v`（不并发触发真实 Xcode 构建）。`git diff --check` 和 `git diff --cached --check` 只覆盖对应的已跟踪改动，新文件另查。保留检查日志，不为文档改动捏造 UI 截图。
 - `.github/workflows/`、`dist/` 或打包脚本按所改文件检查语法和本地构建产物，不在验证中触发发布、上传或签名身份变更。

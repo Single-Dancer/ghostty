@@ -55,7 +55,7 @@ APP="$W/build/Debug/Ghostty.app"
 - 证据统一保存在 `$E`。按功能 ID、入口和状态命名，附基线、命令、退出码、实际断言、失败和重跑结果。先确认筛选确实命中目标，检查跳过数。保留原始失败，注明未执行项。
 - `session record` 的结果看 `command.txt`、`output.log` 和 `exit.txt`。macOS 构建与测试另存 `arguments.json`、`xcode.log` 和 `xcode.exit`。核对产物或用例后才写入 `verified.txt`，缺失时不能仅凭 Xcode 退出码判定通过。
 - 使用真实公开入口。记录操作前、操作动作、结果及独立复查，例如 CLI 输入文件逐字节对比、焦点终端 ID、Git 索引和 HEAD。只在已有外部边界使用替身并声明局限。遇到 dry-run 或预览，实际检查文件、引用、网络或外部进程等相关副作用。
-- 界面变更要有同场景、同尺寸的变更前后真图，以及关键交互中间态和日志。具体取证见[桌面流程](references/macos.md)。敏感内容用合成数据替代，原始日志和 `.xcresult` 仅本地留存，分享前脱敏。不要记录凭证或整个环境。
+- 界面变更要有同场景、同尺寸的变更前后真图，以及关键交互中间态和日志。具体取证见[桌面流程](references/macos.md)。敏感内容用合成数据替代，原始日志、截图与测试结果仅本地留存，分享前脱敏。成功的 `macos-build test` 导出原始 `summary.json`、`tests.json`（含逐用例和参数化结果），验证通过后自动删除大型 `tests.xcresult`；失败或验收未通过（包括严格模式缺测）时保留原始测试包。需要 Xcode Result Navigator、附件或诊断细节时显式加 `--keep-result-bundle`。不要记录凭证或整个环境。
 
 ## Cleanup
 
@@ -67,11 +67,11 @@ git status -sb -uall > "$E/after.txt"
 test ! -e "$W" && test -s "$E/baseline.txt" && ls -la "$E"
 ```
 
-清理只移除本次带所有权标记的 `work/`，包括 DerivedData、临时应用、配置和样例库。Xcode 构建结束后，允许 `ibtoold` 仅保留副本 `macos/` 的线程工作目录引用。若有其他占用，用 `lsof -nP +D "$W"` 核实 PID、路径、启动记录，结束自己创建的进程后重试。禁止按名称杀进程或清空用户偏好、`.zig-cache`、`zig-out`、`macos/build`、GhosttyKit 及其他任务的目录。对照基线检查工作区，确认关键日志、截图或测试包仍可读取。返回 `$E` 的绝对路径，需长期保留时复制到指定归档处，系统可能定期清理临时目录。
+清理工作区只移除本次带所有权标记的 `work/`，包括 DerivedData、临时应用、配置和样例库。Xcode 构建结束后，允许 `ibtoold` 仅保留副本 `macos/` 的线程工作目录引用。若有其他占用，用 `lsof -nP +D "$W"` 核实 PID、路径、启动记录，结束自己创建的进程后重试。禁止按名称杀进程或清空用户偏好、`.zig-cache`、`zig-out`、`macos/build`、GhosttyKit 及其他任务的目录。对照基线检查工作区，确认关键日志、截图、JSON 测试报告或保留的测试包仍可读取。返回 `$E` 的绝对路径，需长期保留时复制到指定归档处，系统可能定期清理临时目录。
 
 ## Helpers
 
-- `"$V/session" start` 分配私有目录。`"$V/session" record fmt zig fmt --check src/cli/args.zig` 将命令、合并输出和退出码放入独立子目录，并透传结果。`"$V/session" cleanup` 保留同级证据。
+- `"$V/session" start` 分配私有目录。`"$V/session" record fmt zig fmt --check src/cli/args.zig` 将命令、合并输出和退出码放入独立子目录，并透传结果。`"$V/session" cleanup` 保留同级证据。`"$V/session" prune` 只回收当前 RUN 的 work 目录顶层中超过两小时且未被打开的 Instruments 原始录制。所有命令都保留系统临时目录中的其他录制。
 - `"$V/session" isolate` 在 `$W/repo` 检出当前 HEAD。可追加指定文件或 `--staged` 导入暂存区。仅在底层库和资源匹配时加 `--reuse-kit` 复制 GhosttyKit 与 zig-out。后续从原仓库运行 `"$V/session" sync macos/build.nu` 等命令同步指定的普通文件。删除或重命名用新会话的 `--staged`。用 `(cd "$W/repo" && "$V/macos-build" build)` 在副本构建，Doctor 和测试也在副本执行，清理前回原仓库。
-- `"$V/macos-build" build` 和 `"$V/macos-build" test WorkspaceGlobalSearchTests` 直接调用 `macos/build.nu`，传入独立的 `--build-dir`、`--derived-data` 和锁定包选项。测试另传 `--result-bundle`，可用 `--test-suites` 指定逗号分隔的套件。省略套件时执行全部非 UI 测试。玻璃控件用[严格模式](references/checks.md#本地提交检查)和[真机截图](references/macos.md#液态玻璃标题栏截图)。
+- `"$V/macos-build" build` 和 `"$V/macos-build" test WorkspaceGlobalSearchTests` 直接调用 `macos/build.nu`，传入独立的 `--build-dir`、`--derived-data` 和锁定包选项。测试另传 `--result-bundle`，可用 `--test-suites` 指定逗号分隔的套件。省略套件时执行全部非 UI 测试。成功后保留 JSON 和日志并回收原始测试包；`--keep-result-bundle` 可保留原包。玻璃控件用[严格模式](references/checks.md#本地提交检查)和[真机截图](references/macos.md#液态玻璃标题栏截图)。
 - `"$V/cli-smoke" doctor` 与 `"$V/cli-smoke" validate` 只针对本次 macOS Debug 包。按上文套用 `session record` 保留完整控制台记录。
