@@ -331,18 +331,32 @@ extension WorkspaceCanvasLifecycleTests {
         board.arrange()
         #expect(board.layout == initial)
 
-        let deferred = WorkspaceCanvas(tab.sidebar)
+        tab.sidebar.openCanvas()
+        let deferred = try #require(tab.sidebar.canvas)
         deferred.update(size: .zero)
+        let earlySnapshot = tab.sidebar.windowCanvasLayout
+        #expect(earlySnapshot == nil)
+        #expect(tab.sidebar.savedCanvas == nil)
         deferred.resizeViewport(size)
         #expect(deferred.layout == initial)
+        #expect(tab.sidebar.windowCanvasLayout == initial)
+        tab.sidebar.closeCanvas()
+
+        let panes = Dictionary(uniqueKeysWithValues: initial.frames.keys.map { ($0, $0) })
+        tab.sidebar.savedCanvas = earlySnapshot?.restored(panes: panes, groups: [])
+        let recovered = try open(tab)
+        #expect(recovered.layout == initial)
 
         var manual = board.layout
         manual.frames[first.id]?.origin = CGPoint(x: -310, y: 140)
         manual.center = CGPoint(x: 45, y: 72)
         manual.scale = 0.68
-        tab.sidebar.savedCanvas = manual
-        let restored = WorkspaceCanvas(tab.sidebar)
-        restored.update(size: size)
+        recovered.layout = manual
+        let snapshot = try #require(tab.sidebar.windowCanvasLayout)
+        #expect(snapshot == manual)
+        tab.sidebar.closeCanvas()
+        tab.sidebar.savedCanvas = snapshot.restored(panes: panes, groups: [])
+        let restored = try open(tab)
         #expect(restored.layout == manual)
     }
 

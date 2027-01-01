@@ -181,8 +181,13 @@ final class WorkspaceCanvas: ObservableObject {
         save()
     }
 
+    // Restoring provisional frames would skip compact packing at the first usable viewport size.
+    fileprivate var restorableLayout: WorkspaceCanvasLayout? {
+        needsInitialLayout ? nil : layout
+    }
+
     func save() {
-        guard !needsInitialLayout, let model, model.canvas === self else { return }
+        guard let layout = restorableLayout, let model, model.canvas === self else { return }
         for tab in model.windowTabs {
             guard let owner = tab.window?.terminalController, owner.sidebar.mode == .workspace else { continue }
             guard owner.sidebar.savedCanvas != layout else { continue }
@@ -255,7 +260,7 @@ extension TerminalSidebarModel {
     var windowCanvasLayout: WorkspaceCanvasLayout? {
         guard mode == .workspace else { return nil }
         // A newly added tab may be asked to save before it ever opens the canvas.
-        return activeCanvas?.layout ?? savedCanvas ?? windowTabs.lazy.compactMap {
+        return activeCanvas?.restorableLayout ?? savedCanvas ?? windowTabs.lazy.compactMap {
             $0.window?.terminalController?.sidebar.savedCanvas
         }.first
     }
