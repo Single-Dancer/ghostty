@@ -70,6 +70,9 @@ env: ?*const EnvMap = null,
 /// working directory of the calling process is preserved.
 cwd: ?[:0]const u8 = null,
 
+/// Borrowed macOS directory descriptor. A restored shell may never inherit cwd.
+restore_fd: ?c_int = null,
+
 /// The file handle to set for stdin/out/err. If this isn't set, we do
 /// nothing explicitly so it is up to the behavior of the operating system.
 stdin: ?File = null,
@@ -214,7 +217,18 @@ fn startPosix(self: *Command, arena: Allocator) !void {
     // or if due to race conditions it doesn't exist or any various other
     // reasons. We don't want to crash the entire process if this fails so we
     // ignore it. We don't log because that'll show up in the output.
-    if (self.cwd) |cwd| _ = posix.system.chdir(cwd);
+    if (builtin.target.os.tag == .macos and self.restore_fd != null) {
+        const fd = self.restore_fd.?;
+        var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (self.cwd == null or std.c.fchdir(fd) != 0 or
+            std.c.fcntl(fd, std.c.F.GETPATH, &path) != 0 or
+            !std.mem.eql(u8, self.cwd.?, std.mem.sliceTo(&path, 0)))
+        {
+            posix.system.exit(126);
+        }
+    } else if (self.cwd) |cwd| {
+        _ = posix.system.chdir(cwd);
+    }
 
     // Restore any rlimits that were set by Ghostty. This might fail but
     // any failures are ignored (its best effort).
@@ -1031,4 +1045,33 @@ fn testingStart(self: *Command) !void {
         }
         return err;
     };
+}
+
+test "Command: a restored working directory must never fall back to the parent" {
+    if (builtin.target.os.tag != .macos) return error.SkipZigTest;
+    var directory = try std.Io.Dir.openDirAbsolute(testing.io, "/private/tmp", .{});
+    defer directory.close(testing.io);
+    var cmd: Command = .{
+        .path = "/usr/bin/true",
+        .args = &.{"/usr/bin/true"},
+        .cwd = "/dev/null/missing",
+        .restore_fd = directory.handle,
+        .os_pre_exec = null,
+        .rt_pre_exec = null,
+        .rt_post_fork = null,
+        .rt_pre_exec_info = undefined,
+        .rt_post_fork_info = undefined,
+    };
+    try cmd.testingStart();
+    const result = try cmd.wait(true);
+    try testing.expect(result == .Exited and result.Exited == 126);
+    cmd.cwd = "/private/tmp";
+    try cmd.testingStart();
+    const matched = try cmd.wait(true);
+    try testing.expect(matched == .Exited and matched.Exited == 0);
+}
+
+// The executable test runtime does not otherwise load the embedded surface.
+test {
+    if (builtin.os.tag == .macos) _ = @import("apprt/embedded.zig").Surface;
 }

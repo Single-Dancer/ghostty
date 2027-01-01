@@ -577,6 +577,7 @@ pub const Config = struct {
     shell_integration_features: configpkg.Config.ShellIntegrationFeatures = .{},
     cursor_blink: ?bool = null,
     working_directory: ?[]const u8 = null,
+    restore_fd: ?c_int = null,
     resources_dir: ?[]const u8,
     term: []const u8,
 
@@ -589,6 +590,7 @@ const Subprocess = struct {
 
     arena: std.heap.ArenaAllocator,
     cwd: ?[:0]const u8,
+    restore_fd: ?c_int = null,
     env: ?EnvMap,
     args: []const [:0]const u8,
     grid_size: renderer.GridSize,
@@ -827,30 +829,33 @@ const Subprocess = struct {
         }
 
         // Build our args list
-        const args: []const [:0]const u8 = execCommand(
-            alloc,
-            shell_command,
-            internal_os.passwd,
-        ) catch |err| switch (err) {
-            // If we fail to allocate space for the command we want to
-            // execute, we'd still like to try to run something so
-            // Ghostty can launch (and maybe the user can debug this further).
-            // Realistically, if you're getting OOM, I think other stuff is
-            // about to crash, but we can try.
-            error.OutOfMemory => oom: {
-                log.warn("failed to allocate space for command args, falling back to basic shell", .{});
+        const args: []const [:0]const u8 = if (cfg.restore_fd != null)
+            (try shell_command.clone(alloc)).direct
+        else
+            execCommand(
+                alloc,
+                shell_command,
+                internal_os.passwd,
+            ) catch |err| switch (err) {
+                // If we fail to allocate space for the command we want to
+                // execute, we'd still like to try to run something so
+                // Ghostty can launch (and maybe the user can debug this further).
+                // Realistically, if you're getting OOM, I think other stuff is
+                // about to crash, but we can try.
+                error.OutOfMemory => oom: {
+                    log.warn("failed to allocate space for command args, falling back to basic shell", .{});
 
-                // The comptime here is important to ensure the full slice
-                // is put into the binary data and not the stack.
-                break :oom comptime switch (builtin.target.os.tag) {
-                    .windows => &.{"cmd.exe"},
-                    else => &.{"/bin/sh"},
-                };
-            },
+                    // The comptime here is important to ensure the full slice
+                    // is put into the binary data and not the stack.
+                    break :oom comptime switch (builtin.target.os.tag) {
+                        .windows => &.{"cmd.exe"},
+                        else => &.{"/bin/sh"},
+                    };
+                },
 
-            // This logs on its own, this is a bad error.
-            error.SystemError => return err,
-        };
+                // This logs on its own, this is a bad error.
+                error.SystemError => return err,
+            };
 
         // We have to copy the cwd because there is no guarantee that
         // pointers in full_config remain valid.
@@ -868,10 +873,17 @@ const Subprocess = struct {
         // https://github.com/ghostty-org/ghostty/discussions/7769
         if (cwd) |pwd| try env.put("PWD", pwd);
 
+        // Surface creation returns before the IO thread forks.
+        const pinned = if (builtin.target.os.tag == .macos and cfg.restore_fd != null) fd: {
+            const copy = std.c.fcntl(cfg.restore_fd.?, std.c.F.DUPFD_CLOEXEC, @as(c_int, 3));
+            if (copy == -1) return error.InvalidWorkingDirectory;
+            break :fd copy;
+        } else null;
         return .{
             .arena = arena,
             .env = env,
             .cwd = cwd,
+            .restore_fd = pinned,
             .args = args,
 
             .rt_pre_exec_info = cfg.rt_pre_exec_info,
@@ -886,6 +898,9 @@ const Subprocess = struct {
     /// Clean up the subprocess. This will stop the subprocess if it is started.
     pub fn deinit(self: *Subprocess) void {
         self.stop();
+        if (builtin.target.os.tag == .macos) {
+            if (self.restore_fd) |fd| _ = std.c.close(fd);
+        }
         if (self.pty) |*pty| pty.deinit();
         if (self.env) |*env| env.deinit();
         self.arena.deinit();
@@ -945,7 +960,7 @@ const Subprocess = struct {
         // If we can't access the cwd, then don't set any cwd and inherit.
         // This is important because our cwd can be set by the shell (OSC 7)
         // and we don't want to break new windows.
-        const cwd: ?[:0]const u8 = if (self.cwd) |proposed| cwd: {
+        const cwd: ?[:0]const u8 = if (self.restore_fd != null) self.cwd else if (self.cwd) |proposed| cwd: {
             if ((comptime build_config.flatpak) and internal_os.isFlatpak()) {
                 // Flatpak sandboxing prevents access to certain reserved paths
                 // regardless of configured permissions. Perform a test spawn
@@ -1024,6 +1039,7 @@ const Subprocess = struct {
             .args = self.args,
             .env = if (self.env) |*env| env else null,
             .cwd = cwd,
+            .restore_fd = self.restore_fd,
             .stdin = if (builtin.target.os.tag == .windows) null else .{
                 .handle = pty.slave,
                 .flags = .{ .nonblocking = false },
@@ -1075,6 +1091,15 @@ const Subprocess = struct {
                 else => return err,
             }
         };
+        // The forked child owns its copy until exec. Keeping the parent's
+        // copy would pin the original volume even after the shell moves.
+        if (builtin.target.os.tag == .macos) {
+            if (self.restore_fd) |fd| {
+                _ = std.c.close(fd);
+                self.restore_fd = null;
+                cmd.restore_fd = null;
+            }
+        }
         errdefer killCommand(&cmd) catch |err| {
             log.warn("error killing command during cleanup err={}", .{err});
         };

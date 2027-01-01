@@ -275,13 +275,13 @@ pub const App = struct {
     }
 
     /// Create a new surface for the app.
-    fn newSurface(self: *App, opts: Surface.Options) !*Surface {
+    fn newSurface(self: *App, opts: Surface.Options, restore: ?Surface.Restore) !*Surface {
         // Grab a surface allocation because we're going to need it.
         var surface = try self.core_app.alloc.create(Surface);
         errdefer self.core_app.alloc.destroy(surface);
 
         // Create the surface
-        try surface.init(self, opts);
+        try surface.init(self, opts, restore);
         errdefer surface.deinit();
 
         return surface;
@@ -450,6 +450,8 @@ pub const Surface = struct {
     userdata: ?*anyopaque = null,
     core_surface: CoreSurface,
     defer_background_image: bool,
+    restore_fd: ?c_int,
+    standard_shell: bool = false,
     content_scale: apprt.ContentScale,
     size: apprt.SurfaceSize,
     cursor_pos: apprt.CursorPos,
@@ -505,13 +507,84 @@ pub const Surface = struct {
         context: apprt.surface.NewSurfaceContext = .window,
     };
 
-    pub fn init(self: *Surface, app: *App, opts: Options) !void {
+    // Only allow listed shells with startup scripts disabled to preserve the
+    // verified directory. Never evaluate a saved string through a shell.
+    fn standardShell(command: ?configpkg.Command) ?[]const [:0]const u8 {
+        const path = switch (command orelse return null) {
+            .shell => |value| value,
+            .direct => |args| if (args.len == 1) args[0] else return null,
+        };
+        if (std.mem.eql(u8, path, "/bin/zsh")) return &.{ "/bin/zsh", "-f" };
+        if (std.mem.eql(u8, path, "/bin/bash")) return &.{ "/bin/bash", "--noprofile", "--norc" };
+        if (builtin.os.tag != .macos) return null;
+        const argv = homebrewShell(path) orelse return null;
+        return if (trustedShell(path)) argv else null;
+    }
+
+    fn homebrewShell(path: []const u8) ?[]const [:0]const u8 {
+        inline for (.{ "/opt/homebrew/bin/", "/usr/local/bin/" }) |prefix| {
+            if (std.mem.eql(u8, path, prefix ++ "zsh")) return &.{ prefix ++ "zsh", "-f" };
+            if (std.mem.eql(u8, path, prefix ++ "bash")) return &.{ prefix ++ "bash", "--noprofile", "--norc" };
+            if (std.mem.eql(u8, path, prefix ++ "fish")) return &.{ prefix ++ "fish", "--no-config" };
+        }
+        return null;
+    }
+
+    fn trustedShell(path: [:0]const u8) bool {
+        // Homebrew links into the Cellar. Check the executable the link resolves to.
+        var info: std.c.Stat = undefined;
+        return std.c.stat(path.ptr, &info) == 0 and
+            std.c.S.ISREG(info.mode) and info.mode & 0o111 != 0 and info.mode & 0o002 == 0 and
+            (info.uid == 0 or info.uid == std.c.geteuid()) and
+            std.c.access(path.ptr, std.c.X_OK) == 0;
+    }
+
+    test "standardShell accepts only exact single-program commands" {
+        const expect = std.testing.expect;
+        const zsh = standardShell(.{ .shell = "/bin/zsh" }).?;
+        try expect(zsh.len == 2 and std.mem.eql(u8, zsh[1], "-f"));
+        const bash = standardShell(.{ .direct = &.{"/bin/bash"} }).?;
+        try expect(bash.len == 3 and std.mem.eql(u8, bash[1], "--noprofile") and std.mem.eql(u8, bash[2], "--norc"));
+        try expect(standardShell(null) == null);
+        try expect(standardShell(.{ .direct = &.{} }) == null);
+        try expect(standardShell(.{ .direct = &.{ "/bin/bash", "-l" } }) == null);
+        try expect(standardShell(.{ .shell = "/bin/zsh -c true" }) == null);
+        try expect(standardShell(.{ .shell = "/bin/echo" }) == null);
+        try expect(standardShell(.{ .shell = "/tmp/zsh" }) == null);
+        try expect(standardShell(.{ .shell = "/usr/local/bin/custom" }) == null);
+    }
+
+    test "standardShell verifies Homebrew executables" {
+        if (builtin.os.tag != .macos) return error.SkipZigTest;
+        try std.testing.expect(trustedShell("/bin/zsh"));
+        try std.testing.expect(!trustedShell("/bin"));
+        try std.testing.expect(!trustedShell("/dev/null"));
+        inline for (.{ "/opt/homebrew/bin/", "/usr/local/bin/" }) |prefix| {
+            inline for (.{ "zsh", "bash", "fish" }, .{ "-f", "--noprofile", "--no-config" }) |name, flag| {
+                const path = prefix ++ name;
+                const argv = standardShell(.{ .shell = path });
+                try std.testing.expect((argv != null) == trustedShell(path));
+                const args = homebrewShell(path).?;
+                try std.testing.expectEqualStrings(path, args[0]);
+                try std.testing.expectEqualStrings(flag, args[1]);
+                if (std.mem.eql(u8, name, "bash")) try std.testing.expectEqualStrings("--norc", args[2]);
+            }
+        }
+    }
+
+    const Restore = struct {
+        fd: c_int,
+        client: ?[]const [:0]const u8 = null,
+    };
+
+    pub fn init(self: *Surface, app: *App, opts: Options, restore: ?Restore) !void {
         self.* = .{
             .app = app,
             .platform = try .init(opts.platform_tag, opts.platform),
             .userdata = opts.userdata,
             .core_surface = undefined,
             .defer_background_image = opts.defer_background_image,
+            .restore_fd = if (restore) |request| request.fd else null,
             .content_scale = .{
                 .x = @floatCast(opts.scale_factor),
                 .y = @floatCast(opts.scale_factor),
@@ -528,8 +601,25 @@ pub const Surface = struct {
         var config = try apprt.surface.newConfig(app.core_app, &app.config, opts.context);
         defer config.deinit();
 
-        // If we have a working directory from the options then we set it.
-        if (opts.working_directory) |c_wd| {
+        // Classify the actual first launch before app.first is consumed.
+        const shell = standardShell(config.command);
+        // A per-surface script (e.g. an opened executable) is a one-off
+        // launch. An empty input only suppresses inherited startup input.
+        self.standard_shell = shell != null and opts.command == null and
+            (opts.initial_input == null or opts.initial_input.?[0] == 0) and
+            !(app.core_app.first and config.@"initial-command" != null);
+        if (restore) |request| {
+            const wd = std.mem.span(opts.working_directory orelse return error.InvalidWorkingDirectory);
+            if (wd.len == 0 or wd[0] != '/' or opts.command != null or opts.env_var_count != 0 or
+                opts.initial_input != null) return error.InvalidRestore;
+            config.@"working-directory" = .{ .path = wd };
+            config.@"initial-command" = null;
+            config.input = .{};
+            config.command = .{ .direct = request.client orelse shell orelse return error.UnsupportedShell };
+            config.@"shell-integration" = .none;
+            config.@"wait-after-command" = false;
+            self.standard_shell = request.client == null;
+        } else if (opts.working_directory) |c_wd| {
             const wd = std.mem.sliceTo(c_wd, 0);
             if (wd.len > 0) wd: {
                 var dir = std.Io.Dir.openDirAbsolute(global.io(), wd, .{}) catch |err| {
@@ -1871,7 +1961,44 @@ pub const CAPI = struct {
         app: *App,
         opts: *const apprt.Surface.Options,
     ) !*Surface {
-        return try app.newSurface(opts.*);
+        return try app.newSurface(opts.*, null);
+    }
+
+    export fn ghostty_surface_is_standard_shell(surface: *Surface) bool {
+        return surface.standard_shell;
+    }
+
+    export fn ghostty_app_can_restore_shell(app: *App) bool {
+        return builtin.target.os.tag == .macos and Surface.standardShell(app.config.command) != null;
+    }
+
+    export fn ghostty_surface_restore_shell(app: *App, opts: *const Surface.Options, fd: c_int) ?*Surface {
+        if (builtin.target.os.tag != .macos or fd < 0) return null;
+        return app.newSurface(opts.*, .{ .fd = fd }) catch |err| {
+            log.err("cannot restore shell err={}", .{err});
+            return null;
+        };
+    }
+
+    // The host constructs the private-server query locally. Use execve
+    // directly so neither user startup input nor a shell can rewrite it.
+    export fn ghostty_surface_restore_tmux(
+        app: *App,
+        opts: *const Surface.Options,
+        fd: c_int,
+        argv: [*]const ?[*:0]const u8,
+        argc: usize,
+    ) ?*Surface {
+        var args: [16][:0]const u8 = undefined;
+        if (builtin.target.os.tag != .macos or fd < 0 or argc < 5 or argc > args.len) return null;
+        for (argv[0..argc], 0..) |arg, i| args[i] = std.mem.span(arg orelse return null);
+        if (!std.fs.path.isAbsolute(args[0]) or !std.mem.endsWith(u8, args[0], "/tmux") or
+            !std.mem.eql(u8, args[1], "-N") or !std.mem.eql(u8, args[2], "-S") or
+            !std.mem.eql(u8, args[4], "if-shell")) return null;
+        return app.newSurface(opts.*, .{ .fd = fd, .client = args[0..argc] }) catch |err| {
+            log.err("cannot restore tmux client err={}", .{err});
+            return null;
+        };
     }
 
     export fn ghostty_surface_free(ptr: *Surface) void {

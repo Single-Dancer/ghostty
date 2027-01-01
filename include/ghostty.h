@@ -1188,6 +1188,18 @@ GHOSTTY_API ghostty_surface_config_s ghostty_surface_config_new();
 
 GHOSTTY_API ghostty_surface_t ghostty_surface_new(ghostty_app_t,
                                                      const ghostty_surface_config_s*);
+// The current surface was launched as a supported system shell.
+GHOSTTY_API bool ghostty_surface_is_standard_shell(ghostty_surface_t);
+// Preflight a user-requested replacement before discarding its old binding.
+// The launch itself validates the current shell again.
+GHOSTTY_API bool ghostty_app_can_restore_shell(ghostty_app_t);
+// macOS only. Borrows a verified directory fd for the duration of this call.
+GHOSTTY_API ghostty_surface_t ghostty_surface_restore_shell(ghostty_app_t,
+                                                           const ghostty_surface_config_s*, int);
+// macOS only. Uses locally constructed tmux arguments, never an archived command.
+GHOSTTY_API ghostty_surface_t ghostty_surface_restore_tmux(ghostty_app_t,
+                                                          const ghostty_surface_config_s*, int,
+                                                          const char* const*, size_t);
 GHOSTTY_API void ghostty_surface_free(ghostty_surface_t);
 GHOSTTY_API void* ghostty_surface_userdata(ghostty_surface_t);
 GHOSTTY_API ghostty_app_t ghostty_surface_app(ghostty_surface_t);
