@@ -2,12 +2,12 @@ import AppKit
 
 @MainActor
 final class WorkspaceRestore: ObservableObject {
-    // Keep the new startup path opt-in until the cross-launch matrix has passed.
     static let shared: WorkspaceRestore? = {
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "WorkspaceAutoRestore") { return WorkspaceRestore() }
-        #endif
-        return nil
+        // Hosted tests and UI fixtures use disposable preferences. They must
+        // never open or invalidate the user's Application Support database.
+        guard NSClassFromString("XCTestCase") == nil, UserDefaults.ghosttySuite == nil else { return nil }
+        // Even "never" needs the store to revoke earlier automatic opens.
+        return WorkspaceRestore()
     }()
     static var enabled: Bool { shared != nil }
     static let referenceKey = "workspaceGroup"
