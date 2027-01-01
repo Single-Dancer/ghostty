@@ -66,10 +66,10 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     private var viewModel = ViewModel()
 
     /// Reset split zoom button in titlebar
-    private let resetZoomAccessory = NSTitlebarAccessoryViewController()
+    private lazy var resetZoomAccessory = NSTitlebarAccessoryViewController()
 
     /// Update notification UI in titlebar
-    let updateAccessory = NSTitlebarAccessoryViewController()
+    private(set) lazy var updateAccessory = NSTitlebarAccessoryViewController()
 
     private let tabAccessory = TerminalTabAccessory()
 
@@ -112,6 +112,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
             guard tabColor != oldValue else { return }
             tabAccessory.color = tabColor.displayColor
             invalidateRestorableState()
+            WorkspaceRestore.shared?.changed()
         }
     }
 
@@ -126,8 +127,37 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         }
     }
 
+    private var needsWindowButtons = false
+
+    // Match the native and transparent terminal nibs, except for the three
+    // window buttons. AppKit builds a separate view hierarchy for each of
+    // them even when the window only exists as a background tab.
+    static func makeDeferredTab(transparent: Bool) -> TerminalWindow {
+        let rect = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let window = transparent
+            ? TransparentTitlebarTerminalWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: true)
+            : TerminalWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: true)
+        window.needsWindowButtons = true
+        window.isReleasedWhenClosed = false
+        window.autorecalculatesKeyViewLoop = false
+        window.title = "👻 Ghostty"
+        return window
+    }
+
+    func installWindowButtons() {
+        guard needsWindowButtons else { return }
+        needsWindowButtons = false
+        styleMask.formUnion([.closable, .miniaturizable, .resizable])
+        if let delegate = NSApp.delegate as? AppDelegate, delegate.ghostty.config.macosWindowButtons == .hidden {
+            hideWindowButtons()
+        }
+    }
+
     override func awakeFromNib() {
-        // Notify that this terminal window has loaded
+        configureTerminalWindow()
+    }
+
+    func configureTerminalWindow() {
         NotificationCenter.default.post(name: Self.terminalDidAwake, object: self)
 
         // This is fragile, but there doesn't seem to be an official API for customizing
@@ -177,6 +207,21 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
             hideWindowButtons()
         }
 
+        if terminalController?.deferredContent != true {
+            installTitlebarAccessories()
+        }
+
+        // Setup the accessory view for tabs that shows our keyboard shortcuts,
+        // zoomed state, etc. Note I tried to use SwiftUI here but ran into issues
+        // where buttons were not clickable on macOS 15.
+        tab.accessoryView = tabAccessory
+
+        // Get our saved level
+        level = UserDefaults.ghostty.value(forKey: Self.defaultLevelKey) as? NSWindow.Level ?? .normal
+    }
+
+    func installTitlebarAccessories() {
+        guard let appDelegate = NSApp.delegate as? AppDelegate else { return }
         // Create our reset zoom titlebar accessory. We have to have a title
         // to do this or AppKit triggers an assertion.
         if styleMask.contains(.titled) {
@@ -187,7 +232,9 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
                     guard let self else { return }
                     self.terminalController?.splitZoom(self)
                 }).interfaceLanguage())
-            addTitlebarAccessoryViewController(resetZoomAccessory)
+            if !titlebarAccessoryViewControllers.contains(where: isTabBar) {
+                addTitlebarAccessoryViewController(resetZoomAccessory)
+            }
             resetZoomAccessory.view.translatesAutoresizingMaskIntoConstraints = false
 
             // Create update notification accessory
@@ -201,14 +248,6 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
                 updateAccessory.view.translatesAutoresizingMaskIntoConstraints = false
             }
         }
-
-        // Setup the accessory view for tabs that shows our keyboard shortcuts,
-        // zoomed state, etc. Note I tried to use SwiftUI here but ran into issues
-        // where buttons were not clickable on macOS 15.
-        tab.accessoryView = tabAccessory
-
-        // Get our saved level
-        level = UserDefaults.ghostty.value(forKey: Self.defaultLevelKey) as? NSWindow.Level ?? .normal
     }
 
     // Both of these must be true for windows without decorations to be able to
@@ -370,6 +409,8 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
         // main and occlusion notifications. Prepare only the incoming window.
         isSelectingTab = true
         defer { isSelectingTab = false }
+        // Let AppKit adopt the outgoing tab's current size during selection.
+        installWindowButtons()
         terminalController?.sidebar.showWindowTabs()
         NotificationCenter.default.post(name: Self.willSelectTab, object: self)
         super.makeKeyAndOrderFront(sender)
@@ -488,6 +529,12 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     func syncSidebarTabBar() {
         guard styleMask.contains(.titled), let sidebar = terminalController?.sidebar, sidebar.isAvailable else { return }
+        // Native tab context menus target even the unselected windows.
+        if WorkspaceRestore.enabled, !sidebar.isVisible {
+            for case let tab as TerminalWindow in tabbedWindows ?? [] {
+                tab.installWindowButtons()
+            }
+        }
         for accessory in titlebarAccessoryViewControllers where isTabBar(accessory) {
             accessory.isHidden = sidebar.isVisible
         }
@@ -508,7 +555,7 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
     }
 
     private func tabBarDidDisappear() {
-        if styleMask.contains(.titled) {
+        if styleMask.contains(.titled), resetZoomAccessory.isViewLoaded {
             if titlebarAccessoryViewControllers.firstIndex(of: resetZoomAccessory) == nil {
                 addTitlebarAccessoryViewController(resetZoomAccessory)
             }
@@ -517,8 +564,12 @@ class TerminalWindow: NSWindow, TerminalShortcutWindow {
 
     // MARK: Tab Key Equivalents
 
+    private var shortcutWasKey = false
     var keyEquivalent: String? {
         didSet {
+            // Most siblings keep both their shortcut and color during a tab switch.
+            guard oldValue != keyEquivalent || shortcutWasKey != isKeyWindow else { return }
+            shortcutWasKey = isKeyWindow
             // A focus change can affect the color without changing the width.
             defer {
                 if oldValue != keyEquivalent { tabAccessory.updateSize() }

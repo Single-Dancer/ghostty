@@ -162,6 +162,7 @@ final class WorkspaceCatalog: ObservableObject {
 
     func remove(_ id: UUID) {
         projects.removeAll { $0.id == id }
+        if self === Self.shared { WorkspaceRestore.shared?.refreshUnopened() }
     }
 
     func recordConversation(

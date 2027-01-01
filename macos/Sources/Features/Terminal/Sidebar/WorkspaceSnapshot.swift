@@ -63,6 +63,15 @@ struct WorkspaceSnapshot: Codable, Identifiable {
         let checkout: WorkspaceCheckout?
         let agent: Agent?
         var persistent: WorkspacePersistentSession?
+        var deferred: DeferredReference?
+    }
+
+    // A copy of an unstarted external session must still go through the
+    // workspace checks. Never copy the original pane's execution binding.
+    struct DeferredReference: Codable {
+        let conversation: UUID?
+        let proof: WorkspacePersistentProof?
+        let directory: WorkspaceRestoreDirectory?
     }
 
     struct Agent: Codable {

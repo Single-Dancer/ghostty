@@ -12,6 +12,14 @@ FOUNDATION_EXPORT BOOL GhosttyAddTabbedWindowSafely(
     NSError * _Nullable * _Nullable error
 );
 
+/// Restore native tabs at their saved indexes without selecting intermediate tabs.
+FOUNDATION_EXPORT BOOL GhosttyRestoreTabsSafely(
+    id _Nonnull group,
+    NSArray * _Nonnull windows,
+    id _Nonnull selected,
+    NSError * _Nullable * _Nullable error
+);
+
 /// NSWindowController.showWindow wrapper
 FOUNDATION_EXPORT BOOL GhosttyShowWindowSafely(
     id _Nonnull controller,

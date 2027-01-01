@@ -122,7 +122,13 @@ class BaseTerminalController: NSWindowController,
     /// An override title for the tab/window set by the user via prompt_tab_title.
     /// When set, this takes precedence over the computed title from the terminal.
     var titleOverride: String? {
-        didSet { applyTitleToWindow() }
+        didSet {
+            applyTitleToWindow()
+            if oldValue != titleOverride, self is TerminalController {
+                window?.invalidateRestorableState()
+                WorkspaceRestore.shared?.changed()
+            }
+        }
     }
 
     /// The last computed title from the focused surface (without the override).

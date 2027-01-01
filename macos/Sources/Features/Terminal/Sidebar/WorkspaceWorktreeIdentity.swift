@@ -4,16 +4,22 @@ import Foundation
 /// A path may be reused after Git removes a registration. Neither the branch
 /// nor the commit identifies a checkout, and both can change while it is open.
 struct WorkspaceCheckoutIdentity: Codable, Equatable, Sendable {
-    private struct Directory: Codable, Equatable, Sendable {
+    struct Directory: Codable, Equatable, Sendable {
         let volume: String
         let inode: UInt64
         let birthSeconds: Int
         let birthNanoseconds: Int
 
+        func matches(_ info: stat) -> Bool {
+            info.st_ino == inode && info.st_birthtimespec.tv_sec == birthSeconds &&
+                info.st_birthtimespec.tv_nsec == birthNanoseconds
+        }
+
         init(_ url: URL) throws {
             var info = stat()
+            let physical = WorkspaceRestoreDirectory.physicalPath(url.path)
             guard url.isFileURL, url.resolvingSymlinksInPath().path == url.path,
-                  lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+                  lstat(physical, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
                   let volume = try url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else {
                 throw WorkspaceGitError.invalidWorktree
             }

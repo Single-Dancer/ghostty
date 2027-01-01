@@ -5,6 +5,7 @@ import os
 /// tmux keeps the client PTY in raw mode. Password prompts change termios
 /// on the inner PTY, which must be checked before exposing a live preview.
 final class WorkspacePersistentTTY: Sendable {
+    let proof: WorkspacePersistentProof?
     private let server: pid_t
     private let process: WorkspaceProcessID
     private let path: String
@@ -12,7 +13,8 @@ final class WorkspacePersistentTTY: Sendable {
     private let watcher: Int32
     private let solePane = OSAllocatedUnfairLock(initialState: false)
 
-    init(server: pid_t, process: WorkspaceProcessID, path: String) {
+    init(server: pid_t, process: WorkspaceProcessID, path: String, pane: UInt64) {
+        proof = WorkspacePersistentProof(server: server, process: process, path: path, pane: pane)
         self.server = server
         self.process = process
         self.path = path

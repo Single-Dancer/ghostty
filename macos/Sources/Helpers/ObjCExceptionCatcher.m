@@ -35,6 +35,33 @@ BOOL GhosttyAddTabbedWindowSafely(
     }
 }
 
+BOOL GhosttyRestoreTabsSafely(
+    id group,
+    NSArray *windows,
+    id selected,
+    NSError * _Nullable * _Nullable error
+) {
+    // AppKit may raise an Objective-C exception while moving a window
+    // between groups. The Swift caller closes the entire partial group.
+    @try {
+        NSWindowTabGroup *tabs = group;
+        NSInteger index = 0;
+        for (NSWindow *window in windows) {
+            if (window != selected) {
+                [tabs insertWindow:window atIndex:index];
+            }
+            index++;
+        }
+        tabs.selectedWindow = selected;
+        return YES;
+    } @catch (NSException *exception) {
+        if (error != NULL) {
+            *error = GhosttyErrorFromException(exception, 1);
+        }
+        return NO;
+    }
+}
+
 BOOL GhosttyShowWindowSafely(
     id controller,
     id _Nullable sender,

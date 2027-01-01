@@ -91,8 +91,11 @@ class AppDelegate: NSObject,
     /// The dock menu
     private var dockMenu: NSMenu = NSMenu()
 
-    /// This is only true before application has become active.
     private var applicationHasBecomeActive: Bool = false
+    private var workspaceLaunchPending = false
+    private var initialWindowsPresented = false
+    private var openedDuringLaunch = false
+    private weak var launchOpenWindow: NSWindow?
 
     /// This is set in applicationDidFinishLaunching with the system uptime so we can determine the
     /// seconds since the process was launched.
@@ -183,6 +186,7 @@ class AppDelegate: NSObject,
             UserDefaults.ghostty.removePersistentDomain(forName: suite)
         }
         #endif
+        WorkspaceRestore.shared?.prepare(ghostty)
         if let menu = NSApp.mainMenu { InterfaceLanguageMenu.shared.install(mainMenu: menu) }
         UserDefaults.ghostty.register(defaults: [
             // Disable the automatic full screen menu item because we handle
@@ -366,19 +370,42 @@ class AppDelegate: NSObject,
         // If we're back manually then clear the hidden state because macOS handles it.
         self.hiddenState = nil
 
-        // First launch stuff
-        if !applicationHasBecomeActive {
-            applicationHasBecomeActive = true
+        applicationHasBecomeActive = true
+        finishWorkspaceLaunch()
+    }
 
-            // Let's launch our first window. We only do this if we have no other windows. It
-            // is possible to have other windows in a few scenarios:
-            //   - if we're opening a URL since `application(_:openFile:)` is called before this.
-            //   - if we're restoring from persisted state
-            if TerminalController.all.isEmpty && !hasLittleTerminals && derivedConfig.initialWindow {
-                undoManager.disableUndoRegistration()
-                _ = TerminalController.newWindow(ghostty)
-                undoManager.enableUndoRegistration()
-            }
+    @MainActor func finishWorkspaceLaunch() {
+        guard applicationHasBecomeActive, !initialWindowsPresented, !workspaceLaunchPending,
+              WorkspaceRestore.shared?.systemFinished != false else { return }
+        if WorkspaceRestore.shared?.hasPendingPresentation == true {
+            // Let AppKit finish its launch and activation callbacks before
+            // constructing the tab group. Keep the initial window and Dock
+            // reopen paths behind the same barrier during this turn.
+            workspaceLaunchPending = true
+            perform(#selector(presentInitialWindows), with: nil, afterDelay: 0)
+            return
+        }
+        presentInitialWindows()
+    }
+
+    @objc @MainActor private func presentInitialWindows() {
+        defer { workspaceLaunchPending = false }
+        guard !initialWindowsPresented, WorkspaceRestore.shared?.frozen != true else { return }
+        initialWindowsPresented = true
+
+        // A file open may precede both activation and native restoration.
+        // Make it key before finishLaunch chooses a shell to start.
+        if NSApp.isActive, let window = launchOpenWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        }
+        WorkspaceRestore.shared?.finishLaunch(ghostty)
+        launchOpenWindow = nil
+        guard !openedDuringLaunch else { return }
+
+        if TerminalController.all.isEmpty && !hasLittleTerminals && derivedConfig.initialWindow {
+            undoManager.disableUndoRegistration()
+            _ = TerminalController.newWindow(ghostty)
+            undoManager.enableUndoRegistration()
         }
     }
 
@@ -387,6 +414,23 @@ class AppDelegate: NSObject,
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let decision = terminationDecision()
+        if decision == .terminateNow, !finishWorkspaceQuit() { return .terminateCancel }
+        return decision
+    }
+
+    @MainActor private func finishWorkspaceQuit() -> Bool {
+        guard let restore = WorkspaceRestore.shared else { return true }
+        return restore.quit {
+            let alert = NSAlert()
+            alert.messageText = localized("Workspace changes could not be saved.")
+            alert.addButton(withTitle: localized("Cancel"))
+            alert.addButton(withTitle: localized("Quit Without Saving")).hasDestructiveAction = true
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+    }
+
+    @MainActor private func terminationDecision() -> NSApplication.TerminateReply {
         let windows = NSApplication.shared.windows
         if windows.isEmpty { return .terminateNow }
 
@@ -421,6 +465,7 @@ class AppDelegate: NSObject,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        WorkspaceRestore.shared?.quit()
         // We have no notifications we want to persist after death,
         // so remove them all now. In the future we may want to be
         // more selective and only remove surface-targeted notifications.
@@ -440,10 +485,9 @@ class AppDelegate: NSObject,
         // the dock icon.
         guard TerminalController.all.isEmpty else { return true }
 
-        // If the application isn't active yet then we don't want to process
-        // this because we're not ready. This happens sometimes in Xcode runs
-        // but I haven't seen it happen in releases. I'm unsure why.
-        guard applicationHasBecomeActive else { return true }
+        // Startup owns the first window until restoration and external opens settle.
+        guard initialWindowsPresented, !workspaceLaunchPending,
+              WorkspaceRestore.shared?.systemFinished != false else { return true }
 
         if #available(macOS 27.0, *) {
             // It seems that with macOS 27, running an App Intent against an already
@@ -566,16 +610,21 @@ class AppDelegate: NSObject,
             }
         }
 
+        let controller: TerminalController?
+        let parent = TerminalController.preferredParent?.window
+        let activate = sender.isActive || NSAppleEventManager.shared().currentAppleEvent?.expectsActivation == true
         switch ghostty.config.macosDockDropBehavior {
         case .new_tab:
-            _ = TerminalController.newTab(
-                ghostty,
-                from: TerminalController.preferredParent?.window,
-                withBaseConfig: config
-            )
-        case .new_window: _ = TerminalController.newWindow(ghostty, withBaseConfig: config)
+            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config, activate: activate)
+        case .new_window:
+            controller = TerminalController.newWindow(ghostty, withBaseConfig: config, activate: activate)
         }
 
+        guard let window = controller?.window else { return false }
+        if !initialWindowsPresented {
+            openedDuringLaunch = true
+            if activate { launchOpenWindow = window }
+        }
         return true
     }
 
@@ -835,6 +884,7 @@ class AppDelegate: NSObject,
         // Depending on the "window-save-state" setting we have to set the NSQuitAlwaysKeepsWindows
         // configuration. This is the only way to carefully control whether macOS invokes the
         // state restoration system.
+        WorkspaceRestore.shared?.configure(config.windowSaveState)
         switch config.windowSaveState {
         case "never": UserDefaults.ghostty.setValue(false, forKey: "NSQuitAlwaysKeepsWindows")
         case "always": UserDefaults.ghostty.setValue(true, forKey: "NSQuitAlwaysKeepsWindows")
@@ -1419,7 +1469,7 @@ extension AppDelegate {
                 )
 
                 if [.OK, .alertFirstButtonReturn].contains(response) {
-                    NSApp.reply(toApplicationShouldTerminate: true)
+                    NSApp.reply(toApplicationShouldTerminate: finishWorkspaceQuit())
                 } else {
                     NSApp.reply(toApplicationShouldTerminate: false)
                 }
@@ -1453,8 +1503,8 @@ extension AppDelegate {
                 )
 
                 if [.OK, .alertFirstButtonReturn].contains(response) {
-                    // Close this window and until next review is cancelled
-                    await controller.window?.close()
+                    // Keep accepted windows in the manifest until every review succeeds.
+                    if await !WorkspaceRestore.enabled { await controller.window?.close() }
                     continue
                 } else {
                     await NSApp.reply(toApplicationShouldTerminate: false)
@@ -1462,7 +1512,7 @@ extension AppDelegate {
                     return
                 }
             }
-            await NSApp.reply(toApplicationShouldTerminate: true)
+            await NSApp.reply(toApplicationShouldTerminate: finishWorkspaceQuit())
         }
     }
 }

@@ -48,16 +48,26 @@ extension WorkspaceSnapshot {
             membership.groupID = project?.group(membership.groupID)?.id
             let active = surface.workspaceAgent
             let pending = surface.pendingWorkspaceLaunch
-            let agent = (active?.tool ?? pending?.workspaceAgent).map { tool -> Agent in
-                let launchID = active?.launchProjectID ?? pending?.workspaceSession.projectID
+            let restoration = pending?.restoration
+            let saved = restoration?.agent
+            let agent = (active?.tool ?? pending?.workspaceAgent ?? saved?.tool).map { tool -> Agent in
+                let launchID = active?.launchProjectID ?? saved?.projectID ?? pending?.workspaceSession.projectID
                 let launch = catalog.projects.first { $0.id == launchID }
-                let group = launch?.group(active?.launchGroupID ?? pending?.workspaceSession.groupID)
+                let group = launch?.group(active?.launchGroupID ?? saved?.groupID ?? pending?.workspaceSession.groupID)
                 return Agent(tool: tool, projectID: launch?.id, groupID: group?.id,
-                             sessionID: active?.resumableID ?? pending?.workspaceResumeID)
+                             sessionID: saved == nil ? active?.resumableID ?? pending?.workspaceResumeID : nil)
+            }
+            var deferred: DeferredReference?
+            if let restoration, saved != nil || restoration.workspacePersistent != nil {
+                let blocked = surface.restoreUnconfirmed || surface.restoreInvalidated
+                deferred = DeferredReference(conversation: saved?.sessionID,
+                                             proof: blocked ? nil : restoration.persistentProof,
+                                             directory: restoration.directory)
             }
             // Automatic titles may include user input, including passwords.
             return .pane(Pane(id: surface.id, title: surface.titleOverride, directory: directory, session: membership,
-                              checkout: surface.workspaceCheckout, agent: agent, persistent: surface.workspacePersistent))
+                              checkout: surface.workspaceCheckout, agent: agent,
+                              persistent: surface.workspacePersistent, deferred: deferred))
         }
     }
 

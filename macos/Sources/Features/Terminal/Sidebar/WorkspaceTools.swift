@@ -187,6 +187,9 @@ struct WorkspaceToolMenu: View {
             }
             .disabled(hidden || secure)
             .onReceive(WorkspaceServices.shared.$protected) { secure = $0 }
+            if let restore = WorkspaceRestore.shared {
+                WorkspaceProjectParkingMenu(restore: restore, model: model, project: project)
+            }
             Button { model.toolRequest = .init(page: .templates(project)) } label: {
                 Label("Launch Templates…", systemImage: "play.rectangle")
             }

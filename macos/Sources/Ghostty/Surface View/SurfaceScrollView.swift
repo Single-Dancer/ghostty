@@ -61,6 +61,19 @@ class SurfaceScrollView: NSView {
         // Our scroll view is our only view
         addSubview(scrollView)
 
+        // A restored placeholder needs the same responder and frame, but
+        // it has no scrollback. Keep its view hierarchy stable on attachment.
+        if surfaceView.pendingWorkspaceLaunch?.restoration != nil {
+            surfaceView.$pendingWorkspaceLaunch
+                .first { $0 == nil }
+                .sink { [weak self] _ in self?.installScrolling() }
+                .store(in: &cancellables)
+            return
+        }
+        installScrolling()
+    }
+
+    private func installScrolling() {
         // Apply initial scrollbar settings
         synchronizeAppearance()
 
@@ -172,6 +185,10 @@ class SurfaceScrollView: NSView {
         // Fill entire bounds with scroll view
         scrollView.frame = bounds
         surfaceView.frame.size = scrollView.bounds.size
+        if observers.isEmpty {
+            documentView.frame.size = bounds.size
+            return
+        }
 
         // We only set the width of the documentView here, as the height depends
         // on the scrollbar state and is updated in synchronizeScrollView

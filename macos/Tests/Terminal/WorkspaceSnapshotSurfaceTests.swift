@@ -5,6 +5,42 @@ import Testing
 @MainActor
 @Suite(.serialized, .enabled("Requires the Ghostty application host") { await NSApp?.delegate is AppDelegate })
 struct WorkspaceSnapshotSurfaceTests {
+    @Test func manualCopiesKeepUnverifiedSessionsDeferred() async throws {
+        let app = try #require(NSApp.delegate as? AppDelegate).ghostty
+        let handle = try #require(app.app)
+        let path = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let conversation = UUID()
+        for fields in [
+            #""kind":"agent","agent":{"tool":"Claude Code","sessionID":"\#(conversation)"}"#,
+            #""kind":"persistent","workspacePersistent":{"id":"\#(UUID())","user":\#(geteuid()),"server":42,"started":7,"number":1,"created":8}"#
+        ] {
+            let data = Data("""
+            {"uuid":"\(UUID())","binding":"\(UUID())","pwd":"\(path)",\(fields)}
+            """.utf8)
+            let record = try JSONDecoder().decode(WorkspacePaneRecord.self, from: data)
+            let view = record.makeView(handle, deferred: true)
+            let owner = TerminalController(app, withSurfaceTree: .init(view: view))
+            let window = try #require(owner.window)
+            defer { window.close() }
+            window.tabbingIdentifier = UUID().uuidString
+            owner.sidebar.setMode(.workspace)
+            let snapshot = try await WorkspaceSnapshot.capture(name: "Copy", from: owner.sidebar)
+            let copy = try JSONDecoder().decode(WorkspaceSnapshot.self, from: JSONEncoder().encode(snapshot))
+            let pane = try #require(copy.panes.first)
+            #expect(pane.agent?.sessionID == nil)
+            #expect(throws: (any Error).self) { try pane.configuration(resuming: true, in: []) }
+            let config = try pane.configuration(resuming: false, in: [])
+            #expect(!config.connectPersistent)
+            #expect(config.command == nil)
+            let reference = try #require(config.restoration)
+            #expect(reference.id != record.id)
+            #expect(reference.binding != record.binding)
+            #expect(reference.agent?.sessionID == record.agent?.sessionID)
+            #expect(reference.workspacePersistent == record.workspacePersistent)
+            #expect(reference.makeView(handle, deferred: true).surface == nil)
+        }
+    }
+
     // Keep PTYs unstarted while inspecting the real controller and split graph.
     private func paused(_ ghostty: Ghostty.App, conversation: UUID? = nil) throws -> Ghostty.SurfaceView {
         var config = Ghostty.SurfaceConfiguration()

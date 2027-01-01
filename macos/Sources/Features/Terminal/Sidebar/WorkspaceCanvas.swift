@@ -29,7 +29,12 @@ final class WorkspaceCanvas: ObservableObject {
             if let endpoint, !selection.contains(endpoint) { self.endpoint = nil }
         }
     }
-    var endpoint: UUID?
+    var endpoint: UUID? {
+        didSet {
+            // Selecting another visible card need not move the viewport.
+            if endpoint != oldValue, model?.canvas === self { WorkspaceRestore.shared?.changed() }
+        }
+    }
     @Published var creatingNeighbor = false
     @Published var marquee: CGRect?
     @Published var guides = [WorkspaceCanvasLayout.Guide]()

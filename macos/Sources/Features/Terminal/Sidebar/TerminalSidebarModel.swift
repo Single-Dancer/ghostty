@@ -88,7 +88,9 @@ final class TerminalSidebarModel: ObservableObject {
     @Published var showsDisplayOptions = false
     @Published var canvas: WorkspaceCanvas?
     @Published var canvasInput: UUID?
-    var savedCanvas: WorkspaceCanvasLayout?
+    var savedCanvas: WorkspaceCanvasLayout? {
+        didSet { WorkspaceRestore.shared?.changed() }
+    }
     @Published var showsServices = false {
         didSet {
             guard oldValue != showsServices else { return }
@@ -132,6 +134,10 @@ final class TerminalSidebarModel: ObservableObject {
         let previous = previousWorkspace
         previousWorkspace = nil
         previous?.objectWillChange.send()
+    }
+
+    func discardCachedRows() {
+        if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
     }
 
     func discardInactiveRows(in group: NSWindowTabGroup?) {
@@ -264,7 +270,8 @@ final class TerminalSidebarModel: ObservableObject {
         syncWorkspaceToolbar()
         container?.syncSidebarLayout()
         window.contentView?.invalidateIntrinsicContentSize()
-        window.terminalController?.syncAppearance()
+        // A restored tab applies appearance once after installing its hosting view.
+        if window.contentView is TerminalViewContainer { window.terminalController?.syncAppearance() }
     }
 
     func inheritLayout(from source: TerminalSidebarModel) {
@@ -299,6 +306,9 @@ final class TerminalSidebarModel: ObservableObject {
         guard self.mode != mode else { return }
         timeline?.close(restore: false)
         if mode == .light {
+            if let owner = current.window?.terminalController {
+                for pane in owner.surfaceTree { pane.stopObservingRestoreDirectory() }
+            }
             if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
             closeCanvas()
             canvasInput = nil
@@ -309,6 +319,7 @@ final class TerminalSidebarModel: ObservableObject {
         animatesWorkspaceEntrance = true
         collapsedHere = false
         self.mode = mode
+        WorkspaceRestore.shared?.changed(immediate: true)
         if mode == .workspace { WorkspaceServices.shared.attach(self) }
         // Switching between top tabs and a collapsed workspace changes the
         // titlebar material without changing sidebar visibility.
@@ -347,7 +358,12 @@ final class TerminalSidebarModel: ObservableObject {
         tabs = joiningTabGroup && isAvailable && mode == .workspace ? [] : [current]
         guard isAvailable else { return }
         updateWindowWidth(window.frame.width)
-        let store = themeStore ?? .shared
+        if window.terminalController?.deferredContent != true {
+            installControls(in: window, store: themeStore ?? .shared)
+        }
+    }
+
+    func installControls(in window: TerminalWindow, store: TerminalThemeStore = .shared) {
         // Install first so the button stays at the same edge even when a saved
         // glass preference adds its titlebar controls immediately on subscription.
         window.installDisplayOptions(self, store: store)
@@ -467,13 +483,14 @@ final class TerminalSidebarModel: ObservableObject {
     }
 
     func refresh() {
-        guard let window = current.window else { return }
+        guard let window = current.window, window.terminalController?.backgroundPresentation == nil else { return }
         let group = window.tabGroup
         if let selected = group?.selectedWindow, selected !== window {
             closeCanvas(restoreFocus: false)
         } else {
-            prepareCanvasForTabSelection()
-            syncVisibility()
+            if window.isVisible { window.terminalController?.mountRestoredContent() }
+            if !window.isSelectingTab { prepareCanvasForTabSelection() }
+            if !isVisible { syncVisibility() }
         }
         if observedGroup !== group {
             observedGroup = group
@@ -483,6 +500,7 @@ final class TerminalSidebarModel: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, let window = self.current.window else { return }
                     if Self.previousWorkspace === self { Self.discardPreviousWorkspace() }
+                    WorkspaceRestore.shared?.changed(immediate: true)
                     // Native reorders affect shortcuts even with a hidden sidebar.
                     // Only the selected controller needs to relabel the group.
                     if window.tabGroup?.selectedWindow === window, let controller = window.terminalController {
@@ -493,7 +511,10 @@ final class TerminalSidebarModel: ObservableObject {
                 }
             }
             selectionObservation = group?.observe(\.selectedWindow) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.refresh() }
+                DispatchQueue.main.async {
+                    self?.refresh()
+                    WorkspaceRestore.shared?.changed()
+                }
             }
         }
 
@@ -511,7 +532,7 @@ final class TerminalSidebarModel: ObservableObject {
             }
             return
         }
-        showWindowTabs()
+        if !window.isSelectingTab { showWindowTabs() }
     }
 
     func showWindowTabs() {

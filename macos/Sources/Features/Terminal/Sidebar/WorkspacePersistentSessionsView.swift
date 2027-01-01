@@ -22,16 +22,65 @@ struct WorkspacePersistentRecoveryView: View {
 private struct WorkspacePersistentReconnectView: View {
     @ObservedObject var model: TerminalSidebarModel
     @ObservedObject var surface: Ghostty.SurfaceView
+    @State private var generation = 0
+    @State private var status: WorkspacePersistentSession.State?
 
     var body: some View {
         if model.mode == .workspace {
-            if let failure = surface.workspaceCheckFailure {
+            if let failure = surface.workspaceCheckFailure, failure != status?.label {
                 Text(verbatim: failure).font(.callout)
             }
-            Button("Reconnect") { surface.reconnectPersistent() }
-                .buttonStyle(.borderedProminent)
+            if surface.restoreUnconfirmed || surface.restoreInvalidated {
+                if surface.restoreUnconfirmed && !surface.restoreInvalidated {
+                    Button("Verify Status") { surface.verifyUnconfirmedRestore() }
+                        .onAppear { surface.reportUnavailableRestore() }
+                }
+                Button("Close") { BaseTerminalController.controller(owning: surface)?.closeSurface(surface) }
+            } else if let record = surface.pendingWorkspaceLaunch?.restoration {
+                Text(verbatim: status == .ready ? localized("Ready to reconnect") :
+                         status?.label ?? (surface.workspaceCheckFailure == nil ? localized("Checking session…") : ""))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .task(id: generation) { await refresh(record) }
+                HStack {
+                    if let change = surface.branchChange {
+                        Button("Continue") { surface.confirmRestoredBranch(change) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(status != .ready && status != .running)
+                    } else {
+                        reconnect.disabled(status != .ready && status != .running)
+                    }
+                    Button {
+                        surface.refreshPersistentStatus()
+                        generation += 1
+                    } label: { Image(systemName: "arrow.clockwise") }
+                        .accessibilityLabel(localized("Refresh"))
+                }
+            } else {
+                reconnect
+            }
         } else {
             Text("Switch to workspace mode to reconnect.").font(.callout)
+        }
+    }
+
+    private var reconnect: some View {
+        Button("Reconnect") { surface.reconnectPersistent() }.buttonStyle(.borderedProminent)
+    }
+
+    private func refresh(_ record: WorkspacePaneRecord) async {
+        status = nil
+        do {
+            guard let session = record.workspacePersistent, let proof = record.persistentProof else {
+                throw WorkspacePersistentError.changed
+            }
+            try proof.verifyBoot()
+            let state = try await session.verifyDetached(using: WorkspacePersistentTool(), proof: proof)
+            if !Task.isCancelled {
+                surface.refreshPersistentStatus()
+                status = state
+            }
+        } catch {
+            if !Task.isCancelled { surface.failedRestoreCheck(error) }
         }
     }
 }

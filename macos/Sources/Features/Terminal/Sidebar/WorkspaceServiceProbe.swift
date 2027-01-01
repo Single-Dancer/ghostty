@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-struct WorkspaceProcessID: Hashable, Sendable {
+struct WorkspaceProcessID: Hashable, Codable, Sendable {
     let pid: pid_t
     let seconds: UInt64
     let microseconds: UInt64

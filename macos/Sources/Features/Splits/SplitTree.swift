@@ -2,7 +2,7 @@ import AppKit
 import Combine
 
 /// SplitTree represents a tree of views that can be divided.
-struct SplitTree<ViewType: NSView & Codable & Identifiable> {
+struct SplitTree<ViewType: AnyObject & Codable & Identifiable> {
     /// The root of the tree. This can be nil to indicate the tree is empty.
     let root: Node?
 
@@ -352,7 +352,7 @@ extension SplitTree {
     /// Ignores x/y coordinates and assumes views are laid out in a perfect grid.
     /// Also ignores any possible padding between views.
     /// - Returns: The total width and height needed to contain all views
-    func viewBounds() -> CGSize {
+    func viewBounds() -> CGSize where ViewType: NSView {
         guard let root else { return .zero }
         return root.viewBounds()
     }
@@ -440,7 +440,7 @@ extension SplitTree.Node {
     /// Returns the node in the tree that contains the given view.
     func node(view: ViewType) -> Node? {
         switch self {
-        case .leaf(view):
+        case .leaf(let candidate) where candidate === view:
             return self
 
         case .split(let split):
@@ -800,7 +800,7 @@ extension SplitTree.Node {
     /// Returns the total bounds of this subtree using NSView bounds.
     /// Ignores x/y coordinates and assumes views are laid out in a perfect grid.
     /// - Returns: The total width and height needed to contain all views in this subtree
-    func viewBounds() -> CGSize {
+    func viewBounds() -> CGSize where ViewType: NSView {
         switch self {
         case .leaf(let view):
             return view.bounds.size

@@ -79,7 +79,7 @@ struct WorkspacePersistentSession: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    private var arguments: [String] { ["-N", "-S", Self.socket(id)] }
+    var arguments: [String] { ["-N", "-S", Self.socket(id)] }
 
     private static func validateSocket(id: UUID, user: uid_t) throws {
         guard user == geteuid() else { throw WorkspacePersistentError.changed }
@@ -96,32 +96,44 @@ struct WorkspacePersistentSession: Codable, Equatable, Identifiable, Sendable {
         try await inspect(using: tool).state
     }
 
-    private func inspect(using tool: WorkspacePersistentTool) async throws -> (state: State, tty: WorkspacePersistentTTY?) {
+    func inspect(
+        using tool: WorkspacePersistentTool, attached: Bool = false, expecting proof: WorkspacePersistentProof? = nil
+    ) async throws -> (state: State, tty: WorkspacePersistentTTY?) {
         try Self.validateSocket(id: id, user: user)
-        let fields = Self.format + ":#{session_attached}:#{pane_dead}:#{pane_pid}:#{pane_tty}"
+        let fields = Self.format + ":#{session_attached}:#{pane_dead}:#{pane_pid}:#{pane_tty}:#{pane_id}"
         let result = try await tool.run(arguments + ["display-message", "-p", "-t", target + ":", fields])
         guard result.hasPrefix(identity + ":") else { throw WorkspacePersistentError.changed }
         let status = result.dropFirst(identity.count + 1).split(separator: ":", omittingEmptySubsequences: false)
-        guard status.count == 4, let count = Int(status[0]) else { throw WorkspacePersistentError.changed }
+        guard status.count == 5, let count = Int(status[0]), count >= 0,
+              status[4].first == "%", let pane = UInt64(status[4].dropFirst()) else { throw WorkspacePersistentError.changed }
+        // A detached session can point at a different window, even a dead
+        // one. Its state says nothing about the original live pane.
+        if let proof, pane != proof.pane {
+            throw proof.matches(self) ? WorkspacePersistentError.unavailable : WorkspacePersistentError.changed
+        }
         // remain-on-exit keeps an attached client alive even after the shell exits.
         if status[1] == "1" { return (.exited, nil) }
         guard status[1] == "0" else { throw WorkspacePersistentError.changed }
-        if count > 0 { return (.occupied, nil) }
+        if count != (attached ? 1 : 0) { return (.occupied, nil) }
         // Never read pane text or infer a successful exit from silence.
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
         guard let pid = pid_t(status[2]), pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
               info.pbi_uid == user, info.e_tpgid > 0 else { return (.disconnected, nil) }
         let process = WorkspaceProcessID(pid: pid, seconds: info.pbi_start_tvsec, microseconds: info.pbi_start_tvusec)
-        let tty = WorkspacePersistentTTY(server: server, process: process, path: String(status[3]))
+        let tty = WorkspacePersistentTTY(server: server, process: process, path: String(status[3]), pane: pane)
         return (pid_t(bitPattern: info.e_tpgid) == pid ? .ready : .running, tty)
     }
 
     // The server rechecks the condition in its command queue. A concurrent
     // restore can pass a client-side preflight, but cannot displace a peer.
-    func guardedArguments(ending: Bool) -> [String] {
-        let actual = Self.format + (ending ? "" : ":#{session_attached}:#{pane_dead}")
-        let expected = identity + (ending ? "" : ":0:0")
+    func guardedArguments(ending: Bool, proof: WorkspacePersistentProof? = nil) -> [String] {
+        var actual = Self.format + (ending ? "" : ":#{session_attached}:#{pane_dead}")
+        var expected = identity + (ending ? "" : ":0:0")
+        if let proof, !ending {
+            actual += ":#{pane_id}:#{pane_pid}:#{pane_tty}"
+            expected += ":%\(proof.pane):\(proof.process.pid):\(proof.path)"
+        }
         let action = ending ? "kill-session -t \(target)" : "attach-session -E -t \(target)"
         return arguments + ["if-shell", "-F", "-t", target + ":", "#{==:\(actual),\(expected)}",
                             action, "display-message -p 'Session unavailable'"]

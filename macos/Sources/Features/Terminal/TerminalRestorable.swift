@@ -35,7 +35,7 @@ extension TerminalRestorable {
         // version upgrading or something but for now we only have one version so we
         // don't bother.
         let current = aDecoder.decodeInteger(forKey: Self.versionKey)
-        guard current >= Self.minimumVersion else {
+        guard (Self.minimumVersion...Self.version).contains(current) else {
             AppDelegate.logger.error("error restoring terminal: version not supported: expected=\(Self.minimumVersion, privacy: .public), got=\(current, privacy: .public)")
             return nil
         }
@@ -61,11 +61,21 @@ final class TerminalRestorableState: TerminalRestorable {
     static var version: Int { 7 }
     static var minimumVersion: Int { 5 }
 
+    var paneIDs: Set<UUID> { Set(internalState.surfaceTree.map(\.id)) }
+
     var focusedSurface: String? {
         internalState.focusedSurface
     }
-    var surfaceTree: SplitTree<Ghostty.SurfaceView> {
-        internalState.surfaceTree
+    @MainActor
+    func makeTree(in app: Ghostty.App, deferWorkspace: Bool) throws -> SplitTree<Ghostty.SurfaceView> {
+        guard let handle = app.app else { throw TerminalRestoreError.delegateInvalid }
+        // Older archives predate sidebar modes and carry no launch authority.
+        // Only an explicitly light terminal uses the standard startup path.
+        let deferred = deferWorkspace && sidebarMode != .light
+        return internalState.surfaceTree.mappingLeaves {
+            let pane = deferred ? WorkspacePaneRecord(layoutOf: $0) : $0
+            return pane.makeView(handle, deferred: deferred)
+        }
     }
     var effectiveFullscreenMode: FullscreenMode? {
         internalState.effectiveFullscreenMode
@@ -84,8 +94,8 @@ final class TerminalRestorableState: TerminalRestorable {
     }
 
     @MainActor
-    func restoreSidebar(_ sidebar: TerminalSidebarModel) {
-        let mode = sidebarMode ?? .light
+    func restoreSidebar(_ sidebar: TerminalSidebarModel, deferWorkspace: Bool = false) {
+        let mode = sidebarMode ?? (deferWorkspace ? .workspace : .light)
         let position = internalState.lightTabPosition.flatMap(TerminalTabPosition.init(rawValue:))
         var visible = sidebarVisible
         if mode == .light, let position { visible = position == .left }
@@ -100,7 +110,7 @@ final class TerminalRestorableState: TerminalRestorable {
     /// Since we can't really change the type of `TerminalRestorableState`
     /// due to `CodableBridge<TerminalRestorableState>` supporting secure coding,
     /// we use an internal type to perform migration and tests
-    private let internalState: InternalState<Ghostty.SurfaceView>
+    private let internalState: InternalState<WorkspacePaneRecord>
 
     @MainActor
     init(from controller: TerminalController) {
@@ -115,7 +125,11 @@ final class TerminalRestorableState: TerminalRestorable {
     ///
     /// - Important: If you intend to add more things, go to `InternalState`.
     init(from decoder: any Decoder) throws {
-        self.internalState = try InternalState<Ghostty.SurfaceView>(from: decoder)
+        var state = try InternalState<WorkspacePaneRecord>(from: decoder)
+        state.surfaceTree = state.surfaceTree.sanitizingRestoreGeometry()
+        var ids = Set<UUID>()
+        try state.surfaceTree.root?.validateRestore(ids: &ids)
+        self.internalState = state
     }
 
     /// This is just wrapper around internalState
@@ -164,9 +178,24 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
             return
         }
 
+        if state.containsValue(forKey: WorkspaceRestore.referenceKey) {
+            do {
+                completionHandler(try WorkspaceRestore.shared?.restore(reference: state, app: appDelegate.ghostty), nil)
+            } catch {
+                completionHandler(nil, error)
+            }
+            return
+        }
+
         // Decode the state. If we can't decode the state, then we can't restore.
         guard let state = TerminalRestorableState(coder: state) else {
             completionHandler(nil, TerminalRestoreError.stateDecodeFailed)
+            return
+        }
+
+        if state.sidebarMode != .light, let restore = WorkspaceRestore.shared,
+           !restore.reserveLegacyWorkspace(state.paneIDs) {
+            completionHandler(nil, nil)
             return
         }
 
@@ -174,10 +203,12 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         // can be found for events from libghostty. This uses the low-level
         // createWindow so that AppKit can place the window wherever it should
         // be.
-        let c = TerminalController.init(
-            appDelegate.ghostty,
-            withSurfaceTree: state.surfaceTree)
-        state.restoreSidebar(c.sidebar)
+        guard let tree = try? state.makeTree(in: appDelegate.ghostty, deferWorkspace: WorkspaceRestore.enabled) else {
+            completionHandler(nil, TerminalRestoreError.stateDecodeFailed)
+            return
+        }
+        let c = TerminalController(appDelegate.ghostty, withSurfaceTree: tree)
+        state.restoreSidebar(c.sidebar, deferWorkspace: WorkspaceRestore.enabled)
         guard let window = c.window else {
             completionHandler(nil, TerminalRestoreError.windowDidNotLoad)
             return
@@ -219,7 +250,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
     /// This restores the focus state of the surfaceview within the given window. When restoring,
     /// the view isn't immediately attached to the window since we have to wait for SwiftUI to
     /// catch up. Therefore, we sit in an async loop waiting for the attachment to happen.
-    private static func restoreFocus(to: Ghostty.SurfaceView, inWindow: NSWindow, attempts: Int = 0) {
+    static func restoreFocus(to: Ghostty.SurfaceView, inWindow: NSWindow, attempts: Int = 0) {
         // For the first attempt, we schedule it immediately. Subsequent events wait a bit
         // so we don't just spin the CPU at 100%. Give up after some period of time.
         let after: DispatchTime
@@ -242,7 +273,13 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
             // If the view is attached to some other window, we give up
             guard viewWindow == inWindow else { return }
 
+            guard let owner = inWindow.windowController as? TerminalController,
+                  owner.focusedSurface === to, owner.sidebar.canvas == nil,
+                  owner.workspaceFocus.accepts(to.id, firstResponder: (inWindow.firstResponder as? Ghostty.SurfaceView)?.id)
+            else { return }
             inWindow.makeFirstResponder(to)
+            WorkspaceRestore.shared?.activateSelection()
+            if WorkspaceRestore.enabled, owner.sidebar.mode == .workspace { return }
 
             // If the window is main, then we also make sure it comes forward. This
             // prevents a bug found in #1177 where sometimes on restore the windows

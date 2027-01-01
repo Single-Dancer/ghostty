@@ -187,7 +187,12 @@ extension LittleTerminalTests {
         let tasks = LittleTasks.shared
         let controller = tasks.create(app, directory: files.root.directory.path)
         controller.animateIn()
-        defer { controller.window?.close() }
+        let window = try #require(controller.window)
+        defer { window.close() }
+        // Other suites can take key focus while we await the PTY. Pin only
+        // across awaits so each explicit hide still exercises normal release.
+        let originalLevel = window.level
+        window.level = .floating
         let session = controller.sessionID
         try await waitFor("integrated prompt") { controller.execution.safeToRelease }
         let group = try #require(controller.surfaceTree.first?.surfaceModel?.foregroundPID)
@@ -201,16 +206,20 @@ extension LittleTerminalTests {
 
         type("echo failed-marker && false")
         try await waitFor("draft") { tasks.current[session]?.state == .draft }
+        window.level = originalLevel
         controller.toggle()
         #expect(!controller.execution.safeToRelease)
         controller.animateIn()
+        window.level = .floating
         submit()
         try await waitFor("failure") { tasks.current[session]?.state == .failed(1) }
         let original = try #require(tasks.current[session])
         #expect(original.output?.contains("failed-marker") == true)
+        window.level = originalLevel
         controller.toggle()
         #expect(!controller.execution.safeToRelease)
         controller.animateIn()
+        window.level = .floating
         #expect(WorkspaceProcessID.read(shell.pid) == shell)
         controller.surfaceTree.first?.passwordInput = true
         #expect(tasks.current[session]?.state == .hidden)
@@ -228,6 +237,7 @@ extension LittleTerminalTests {
         #expect(original.id != retry.id)
         #expect(retry.output?.contains("retry-marker") == true)
         #expect(retry.output?.contains("failed-marker") == false)
+        window.level = originalLevel
         #expect(controller.window?.isVisible == true)
         controller.toggle()
         try await waitFor("idle window release") { tasks.current[session] == nil }

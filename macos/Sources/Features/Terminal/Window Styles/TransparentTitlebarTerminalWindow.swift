@@ -23,16 +23,17 @@ class TransparentTitlebarTerminalWindow: TerminalWindow {
     override func awakeFromNib() {
         super.awakeFromNib()
 
-        // Setup all the KVO we will use, see the docs for the respective functions
-        // to learn why we need KVO.
-        setupKVO()
+        // Restored tabs bind observations in syncAppearance on first mount.
+        if terminalController?.deferredContent != true { setupKVO() }
     }
 
     override func becomeMain() {
+        let wasDeferred = terminalController?.deferredContent == true
         super.becomeMain()
 
         guard let lastSurfaceConfig else { return }
-        syncAppearance(lastSurfaceConfig)
+        // The delegate already applied the surface config if super mounted this tab.
+        if !wasDeferred { syncAppearance(lastSurfaceConfig) }
 
         // This is a nasty edge case. If we're going from 2 to 1 tab and the tab bar
         // automatically disappears, then we need to resync our appearance because

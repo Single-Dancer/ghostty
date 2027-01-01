@@ -58,6 +58,9 @@ struct TerminalWorkspaceView: View {
         VStack(spacing: 0) {
             WorkspaceAgentShortcuts(model: model)
             projectHeader
+            if let restore = WorkspaceRestore.shared {
+                WorkspaceRecoverySummaryBanner(restore: restore, model: model)
+            }
             if let error = catalog.storageError {
                 Text(verbatim: error).font(.caption).padding(10)
             }
@@ -324,6 +327,8 @@ struct TerminalWorkspaceView: View {
                 catalog.setCollapsed(false, for: project.id)
                 if let session = current.mostRecent {
                     model.selectSession(session)
+                } else if let restore = WorkspaceRestore.shared, restore.canReopen(project.id) {
+                    restore.reopen(project.id, from: model)
                 } else {
                     model.openSession(in: project)
                 }

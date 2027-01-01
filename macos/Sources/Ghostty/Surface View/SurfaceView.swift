@@ -92,11 +92,13 @@ extension Ghostty {
                 }
 
                 // Show key state indicator for active key tables and/or pending key sequences
-                KeyStateIndicator(
-                    keyTables: surfaceView.keyTables,
-                    keySequence: surfaceView.keySequence
-                )
-                .zIndex(1)
+                if surfaceView.pendingWorkspaceLaunch?.restoration == nil {
+                    KeyStateIndicator(
+                        keyTables: surfaceView.keyTables,
+                        keySequence: surfaceView.keySequence
+                    )
+                    .zIndex(1)
+                }
 
                 VStack(spacing: 0) {
                     // If we have a URL from hovering a link, we show that.
@@ -133,12 +135,12 @@ extension Ghostty {
                 }
 
                 // Show bell border if enabled
-                if ghostty.config.bellFeatures.contains(.border) {
-                    BellBorderOverlay(bell: surfaceView.bell)
+                if surfaceView.pendingWorkspaceLaunch?.restoration == nil {
+                    if ghostty.config.bellFeatures.contains(.border) {
+                        BellBorderOverlay(bell: surfaceView.bell)
+                    }
+                    HighlightOverlay(highlighted: surfaceView.highlighted)
                 }
-
-                // Show a highlight effect when this surface needs attention
-                HighlightOverlay(highlighted: surfaceView.highlighted)
 
                 // If our surface is not healthy, then we render an error view over it.
                 if surfaceView.isCheckingWorkspace {
@@ -148,7 +150,29 @@ extension Ghostty {
                         ProgressView("Verifying worktree…")
                     }
                 } else if let pending = surfaceView.pendingWorkspaceLaunch {
-                    if pending.workspacePersistent != nil {
+                    if let record = pending.restoration, isSplit {
+                        if isFocusedSurface || surfaceView.workspaceCheckFailure != nil ||
+                            surfaceView.branchChange != nil || surfaceView.restoreUnconfirmed {
+                            WorkspaceSplitRecovery(surface: surfaceView, record: record)
+                        } else {
+                            // Keep inactive splits out of the geometry and popover layout path.
+                            Button {
+                                surfaceView.window?.makeFirstResponder(surfaceView)
+                            } label: {
+                                Image(systemName: record.agent != nil ? "bubble.left" :
+                                    (record.workspacePersistent != nil ? "link" : "terminal"))
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: 14, maxHeight: 14)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .clipped()
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: record.agent?.tool.rawValue ??
+                                localized(record.workspacePersistent != nil ? "Persistent Shell" : "Terminal")))
+                        }
+                    } else if pending.workspacePersistent != nil {
                         WorkspacePersistentRecoveryView(surface: surfaceView)
                     } else {
                         WorkspaceDirectoryRecoveryView(surface: surfaceView, path: pending.workingDirectory)
@@ -598,6 +622,7 @@ extension Ghostty {
         var inheritedWorkspaceProjectID: UUID?
         var workspaceResumeID: UUID?
         var workspaceTitle: String?
+        var restoration: WorkspacePaneRecord?
 
         /// Explicit font size to use in points
         var fontSize: Float32?

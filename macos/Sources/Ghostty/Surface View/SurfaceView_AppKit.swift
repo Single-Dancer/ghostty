@@ -11,6 +11,8 @@ extension Ghostty {
         var workspaceSession = WorkspaceSession() {
             didSet {
                 guard workspaceSession != oldValue else { return }
+                WorkspaceRestore.shared?.changed(immediate: workspaceSession.projectID != oldValue.projectID ||
+                                                   workspaceSession.groupID != oldValue.groupID)
                 if let workspacePersistent, workspaceSession.projectID == oldValue.projectID,
                    workspaceSession.groupID != oldValue.groupID {
                     WorkspacePersistentStore.shared.updateMetadata(for: workspacePersistent, in: workspaceSession.projectID) {
@@ -249,12 +251,46 @@ extension Ghostty {
         @Published private(set) var isCheckingWorkspace = false
         private var workspaceCheckError: Swift.Error?
         var workspaceCheckFailure: String? { workspaceCheckError?.localizedDescription }
+        var branchChange: WorkspaceRestoreDirectory.BranchChange? {
+            workspaceCheckError as? WorkspaceRestoreDirectory.BranchChange
+        }
         private(set) var workspaceCheckout: WorkspaceCheckout?
         private(set) var workspacePersistent: WorkspacePersistentSession?
         private(set) var persistentTTY: WorkspacePersistentTTY?
         private(set) var workspaceAgent: WorkspaceAgentSession?
         /// Follows the live pane through transfers and undo without archiving a command.
         let hasCustomCommand: Bool
+        var restoreBinding = UUID()
+        var restoreDirectory: WorkspaceRestoreDirectory?
+        var isStandardShell = false
+        var restoredShell: WorkspaceProcessID?
+        var restoreObservation: AnyCancellable?
+        var restoreDirectoryTask: Task<Void, Never>?
+        var restoreGitWatch: WorkspaceGitWatch?
+        var restoreStructureOnly = false
+        var restoreAttempted = false
+        private(set) var restoreUnconfirmed = false
+        private var reportedUnavailable = false
+        private(set) var restoreInvalidated = false
+
+        func reportUnavailableRestore() {
+            guard !reportedUnavailable, pendingWorkspaceLaunch?.restoration != nil,
+                  let restore = WorkspaceRestore.shared else { return }
+            reportedUnavailable = true
+            restore.recordUnavailablePane()
+        }
+
+        func failedRestoreCheck(_ error: Swift.Error) {
+            workspaceCheckError = error
+            if (error as? WorkspaceRestoreDirectory.Failure)?.isPermanent == true ||
+                error is WorkspacePersistentProof.RestoreFailure ||
+                (error as? WorkspacePersistentError) == .changed || (error as? WorkspacePersistentError) == .exited {
+                restoreInvalidated = true
+            }
+            objectWillChange.send()
+            reportUnavailableRestore()
+        }
+
         private var overviewModifiers = WorkspaceOverview.Modifiers()
 
         /// Returns the underlying C value for the surface. See "note" on surfaceModel.
@@ -309,7 +345,8 @@ extension Ghostty {
         init(_ app: ghostty_app_t, baseConfig: SurfaceConfiguration? = nil, uuid: UUID? = nil) {
             self.markedText = NSMutableAttributedString()
             self.workspaceSession = baseConfig?.workspaceSession ?? WorkspaceSession()
-            self.hasCustomCommand = baseConfig?.command?.isEmpty == false || baseConfig?.workspaceAgent != nil
+            self.hasCustomCommand = baseConfig?.command?.isEmpty == false || baseConfig?.workspaceAgent != nil ||
+                baseConfig?.initialInput?.isEmpty == false
 
             // Our initial config always is our application wide config.
             if let appDelegate = NSApplication.shared.delegate as? AppDelegate {
@@ -329,6 +366,63 @@ extension Ghostty {
             // can do SOMETHING.
             super.init(id: uuid, frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
+            var config = baseConfig ?? SurfaceConfiguration()
+            if let title = config.workspaceTitle { titleOverride = title }
+            workspaceCheckout = config.workspaceCheckout
+            if let record = config.restoration {
+                restoreBinding = record.binding ?? UUID()
+                if WorkspaceRestore.shared?.snapshot.unconfirmed.contains(restoreBinding) == true {
+                    restoreUnconfirmed = true
+                    workspaceCheckError = WorkspaceRestoreError.uncertain
+                    restoreAttempted = true
+                }
+                restoreDirectory = record.directory
+                workspacePersistent = record.workspacePersistent
+                pendingWorkspaceLaunch = config
+                pwd = record.pwd
+                return
+            }
+            installSurfaceObservers()
+            if let session = config.workspacePersistent {
+                workspacePersistent = session
+                pendingWorkspaceLaunch = config
+                pwd = config.workingDirectory
+                if config.connectPersistent { beginPersistentConnection() }
+                return
+            }
+            if workspaceSession.projectID != nil || config.workspaceAgent != nil || config.workspaceWorktree != nil {
+                do {
+                    try config.prepareWorkspaceDirectory(in: .shared)
+                } catch {
+                    pendingWorkspaceLaunch = config
+                    if config.workspaceResumeID != nil, error as? WorkspaceLaunchError != .conversationInUse {
+                        WorkspaceConversationRegistry.shared.register(self)
+                    }
+                    pwd = config.workingDirectory
+                    return
+                }
+                pwd = config.workingDirectory
+            }
+            if let tree = config.workspaceWorktree {
+                checkWorkspace(tree, config: config)
+            } else {
+                startSurface(app, config: config)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // A restored background tab has no input or rendering work until
+            // its views join a window. Keep pending panes clickable on mount.
+            if window != nil, eventMonitor == nil { installEventMonitor() }
+        }
+
+        private var observingSurface = false
+
+        private func installSurfaceObservers() {
+            guard !observingSurface else { return }
+            observingSurface = true
+            if eventMonitor == nil { installEventMonitor() }
             // Our cache of screen data
             cachedScreenContents = .init(duration: .milliseconds(500)) { [weak self] in
                 guard let self else { return "" }
@@ -445,7 +539,9 @@ extension Ghostty {
                 selector: #selector(windowDidChangeScreen),
                 name: NSWindow.didChangeScreenNotification,
                 object: nil)
+        }
 
+        private func installEventMonitor() {
             // Listen for local events that we need to know of outside of
             // single surface handlers.
             self.eventMonitor = NSEvent.addLocalMonitorForEvents(
@@ -461,35 +557,6 @@ extension Ghostty {
                     .leftMouseDown,
                 ]
             ) { [weak self] event in self?.localEventHandler(event) }
-
-            var config = baseConfig ?? SurfaceConfiguration()
-            if let title = config.workspaceTitle { titleOverride = title }
-            workspaceCheckout = config.workspaceCheckout
-            if let session = config.workspacePersistent {
-                workspacePersistent = session
-                pendingWorkspaceLaunch = config
-                pwd = config.workingDirectory
-                if config.connectPersistent { beginPersistentConnection() }
-                return
-            }
-            if workspaceSession.projectID != nil || config.workspaceAgent != nil || config.workspaceWorktree != nil {
-                do {
-                    try config.prepareWorkspaceDirectory(in: .shared)
-                } catch {
-                    pendingWorkspaceLaunch = config
-                    if config.workspaceResumeID != nil, error as? WorkspaceLaunchError != .conversationInUse {
-                        WorkspaceConversationRegistry.shared.register(self)
-                    }
-                    pwd = config.workingDirectory
-                    return
-                }
-                pwd = config.workingDirectory
-            }
-            if let tree = config.workspaceWorktree {
-                checkWorkspace(tree, config: config)
-            } else {
-                startSurface(app, config: config)
-            }
         }
 
         private func startSurface(_ app: ghostty_app_t, config: SurfaceConfiguration) {
@@ -513,7 +580,13 @@ extension Ghostty {
                 self.error = Ghostty.Error.apiFailed
                 return
             }
-            self.surfaceModel = Ghostty.Surface(cSurface: surface)
+            installSurface(Ghostty.Surface(cSurface: surface))
+        }
+
+        private func installSurface(_ model: Ghostty.Surface) {
+            let surface = model.unsafeCValue
+            isStandardShell = ghostty_surface_is_standard_shell(surface)
+            self.surfaceModel = model
             // Deferred workspace launches can attach their view before creating the PTY.
             if backgroundImageMode != GHOSTTY_BACKGROUND_IMAGE_HIDDEN {
                 ghostty_surface_set_background_image_mode(surface, backgroundImageMode)
@@ -557,8 +630,33 @@ extension Ghostty {
             (BaseTerminalController.controller(owning: self) as? TerminalController)?.sidebar
         }
 
+        func refreshPersistentStatus() {
+            if workspaceCheckError is WorkspacePersistentError {
+                workspaceCheckError = nil
+                objectWillChange.send()
+            }
+        }
+
         func reconnectPersistent() {
+            reconnectPersistent(using: WorkspaceRestore.shared)
+        }
+
+        func reconnectPersistent(using restore: WorkspaceRestore?) {
             guard persistentSidebar?.mode == .workspace else { return }
+            if let record = pendingWorkspaceLaunch?.restoration {
+                do {
+                    guard let session = workspacePersistent, record.persistentProof != nil else {
+                        throw WorkspacePersistentError.changed
+                    }
+                    guard record.directory != nil else { throw WorkspaceLaunchError.directoryChanged }
+                    try session.requireNoLocalClient()
+                    startRestoredPane(record, retry: true, using: restore)
+                } catch {
+                    workspaceCheckError = error
+                    objectWillChange.send()
+                }
+                return
+            }
             beginPersistentConnection()
         }
 
@@ -630,7 +728,7 @@ extension Ghostty {
         }
 
         func retryWorkspaceLaunch(in directory: URL? = nil) throws {
-            guard workspacePersistent == nil, !isCheckingWorkspace, var config = pendingWorkspaceLaunch, surface == nil else { return }
+            guard workspacePersistent == nil, !isCheckingWorkspace, var config = pendingWorkspaceLaunch, config.restoration == nil, surface == nil else { return }
             try config.prepareWorkspaceDirectory(in: .shared, excluding: self, selection: directory)
             if let tree = config.workspaceWorktree {
                 checkWorkspace(tree, config: config)
@@ -646,15 +744,217 @@ extension Ghostty {
             pendingWorkspaceLaunch = nil
             pwd = config.workingDirectory
             startSurface(app, config: config)
+            attachPendingSurface(owner)
+        }
+
+        private func attachPendingSurface(_ owner: BaseTerminalController) {
             guard let surface, let window else { return }
 
             // The placeholder is already attached. Replay the initial view callbacks.
             ghostty_surface_set_display_id(surface, window.screen?.displayID ?? 0)
             viewDidChangeBackingProperties()
             owner.syncSurfaceTreeOcclusionState()
-            if !isCheckingWorkspace || owner.focusedSurface === self { window.makeFirstResponder(self) }
+            if window.isKeyWindow, owner.focusedSurface === self, !owner.workspaceFocus.isSelecting,
+               (owner as? TerminalController)?.sidebar.canvas == nil, !(window.firstResponder is NSTextView) {
+                window.makeFirstResponder(self)
+            }
             owner.syncFocusToSurfaceTree()
             window.invalidateRestorableState()
+        }
+
+        func verifyUnconfirmedRestore() {
+            guard restoreUnconfirmed, !restoreInvalidated, !isCheckingWorkspace, surface == nil,
+                  let record = pendingWorkspaceLaunch?.restoration, let restore = WorkspaceRestore.shared,
+                  canUseRestore(restore) else { return }
+            let binding = restoreBinding
+            isCheckingWorkspace = true
+            Task { @MainActor in
+                defer { isCheckingWorkspace = false }
+                do {
+                    switch record.kind {
+                    case .persistent:
+                        guard let session = record.workspacePersistent, let proof = record.persistentProof else {
+                            throw WorkspacePersistentError.changed
+                        }
+                        try proof.verifyBoot()
+                        _ = try await session.verifyDetached(using: WorkspacePersistentTool(), proof: proof)
+                    case .shell:
+                        try await record.verifyUnconfirmedShell(mounted: surface != nil, path: pwd, accepting: branchChange)
+                    default: return
+                    }
+                    guard canUseRestore(restore), surface == nil, restoreBinding == binding, pendingWorkspaceLaunch?.restoration === record,
+                          let owner = BaseTerminalController.controller(owning: self) as? TerminalController,
+                          !owner.restoreClosed, owner.surfaceTree.contains(self) else { return }
+                    try restore.resolveUnconfirmed(binding: binding)
+                    restoreUnconfirmed = false
+                    workspaceCheckError = nil
+                    // Keep restoreAttempted set. Only a separate user action can launch.
+                } catch {
+                    guard restoreBinding == binding, pendingWorkspaceLaunch?.restoration === record else { return }
+                    failedRestoreCheck(error)
+                }
+            }
+        }
+
+        private func canUseRestore(_ restore: WorkspaceRestore) -> Bool {
+            guard restore.saving, !restore.frozen, persistentSidebar?.mode == .workspace else {
+                failedRestoreCheck(WorkspaceRestoreError.unavailable)
+                return false
+            }
+            return true
+        }
+
+        private func ownsRestoreFocus(_ owner: TerminalController) -> Bool {
+            guard let window = owner.window, window.isKeyWindow, owner.sidebar.canvas == nil,
+                  !owner.restoreClosed, !owner.workspaceFocus.isSelecting, owner.surfaceTree.contains(self),
+                  owner.focusedSurface === self, !(window.firstResponder is NSTextView) else { return false }
+            if let responder = window.firstResponder as? Ghostty.SurfaceView { return responder === self }
+            return true
+        }
+
+        func replaceRestoredShell(at url: URL) {
+            replaceRestoredShell(at: url, using: WorkspaceRestore.shared)
+        }
+
+        func replaceRestoredShell(at url: URL, using restore: WorkspaceRestore?) {
+            guard let previous = pendingWorkspaceLaunch, let record = previous.restoration, !isCheckingWorkspace,
+                  let restore, canUseRestore(restore),
+                  let owner = BaseTerminalController.controller(owning: self) as? TerminalController,
+                  ownsRestoreFocus(owner) else { return }
+            let binding = restoreBinding
+            isCheckingWorkspace = true
+            Task { @MainActor [weak owner] in
+                var committed = false
+                defer {
+                    isCheckingWorkspace = false
+                    if committed { activateRestoredShell(retry: true, using: restore) }
+                }
+                do {
+                    let directory = try await WorkspaceRestoreDirectory.inspect(url.path)
+                    guard let owner, restoreBinding == binding, pendingWorkspaceLaunch?.restoration === record,
+                          canUseRestore(restore), ownsRestoreFocus(owner) else { return }
+                    guard let app = owner.ghostty.app, ghostty_app_can_restore_shell(app) else {
+                        throw WorkspaceRestoreError.unavailable
+                    }
+                    let previousSession = workspacePersistent
+                    restoreBinding = UUID()
+                    workspaceCheckout = nil
+                    workspacePersistent = nil
+                    pwd = directory.path
+                    var config = SurfaceConfiguration()
+                    config.workingDirectory = directory.path
+                    config.restoration = WorkspacePaneRecord(replacing: self, directory: directory)
+                    pendingWorkspaceLaunch = config
+                    guard restore.capture(flush: true) else {
+                        restoreBinding = binding
+                        workspaceCheckout = previous.workspaceCheckout
+                        workspacePersistent = previousSession
+                        pendingWorkspaceLaunch = previous
+                        pwd = record.pwd
+                        restore.changed(immediate: true)
+                        throw WorkspaceRestoreError.unavailable
+                    }
+                    restoreUnconfirmed = false
+                    restoreInvalidated = false
+                    persistentTTY = nil
+                    workspaceCheckError = nil
+                    restoreDirectory = directory
+                    committed = true
+                } catch {
+                    workspaceCheckError = error
+                    objectWillChange.send()
+                }
+            }
+        }
+
+        func confirmRestoredBranch(_ change: WorkspaceRestoreDirectory.BranchChange) {
+            guard change == branchChange, let record = pendingWorkspaceLaunch?.restoration else { return }
+            if let session = workspacePersistent {
+                do {
+                    try session.requireNoLocalClient()
+                } catch {
+                    workspaceCheckError = error
+                    objectWillChange.send()
+                    return
+                }
+            }
+            startRestoredPane(record, retry: true, accepting: change, using: WorkspaceRestore.shared)
+        }
+
+        func activateRestoredShell(retry: Bool = false) {
+            activateRestoredShell(retry: retry, using: WorkspaceRestore.shared)
+        }
+
+        func activateRestoredShell(retry: Bool = false, using restore: WorkspaceRestore?) {
+            guard let record = pendingWorkspaceLaunch?.restoration, record.kind == .shell else { return }
+            startRestoredPane(record, retry: retry, using: restore)
+        }
+
+        private func startRestoredPane(
+            _ record: WorkspacePaneRecord, retry: Bool,
+            accepting change: WorkspaceRestoreDirectory.BranchChange? = nil, using restore: WorkspaceRestore?
+        ) {
+            guard let restore, !isCheckingWorkspace, !restoreUnconfirmed, !restoreInvalidated,
+                  retry || !restoreStructureOnly, canUseRestore(restore),
+                  surface == nil,
+                  !restoreAttempted || retry, let directory = record.directory, directory.path == pwd,
+                  let owner = BaseTerminalController.controller(owning: self) as? TerminalController else { return }
+            isCheckingWorkspace = true
+            workspaceCheckError = nil
+            let binding = restoreBinding
+            Task { @MainActor [weak owner] in
+                defer { isCheckingWorkspace = false }
+                do {
+                    let client = try await record.prepareClient()
+                    let handle = try await directory.openVerified(accepting: change)
+                    guard let owner, canUseRestore(restore), ownsRestoreFocus(owner),
+                          retry || owner.window?.firstResponder === self,
+                          restoreBinding == binding, pendingWorkspaceLaunch?.restoration === record else { return }
+                    guard let app = owner.ghostty.app, client != nil || ghostty_app_can_restore_shell(app) else {
+                        throw WorkspaceRestoreError.unavailable
+                    }
+                    let request = UUID()
+                    try restore.writer.sync { try $0.claim(pane: id, binding: binding, request: request) }
+                    restoreAttempted = true
+                    restoreUnconfirmed = true
+                    installSurfaceObservers()
+                    var config = SurfaceConfiguration()
+                    config.workingDirectory = directory.path
+                    let raw = config.withCValue(view: self) { options in
+                        if let client {
+                            return client.launch(app, options: &options, directory: handle)
+                        }
+                        return ghostty_surface_restore_shell(app, &options, handle.fileDescriptor)
+                    }
+                    // The IO thread can fork before a later surface initialization
+                    // failure. A missing handle is not a negative execution receipt.
+                    guard let raw else { throw WorkspaceRestoreError.uncertain }
+                    let model = Ghostty.Surface(cSurface: raw)
+                    let tty: WorkspacePersistentTTY?
+                    if let client {
+                        tty = try await client.session.verifyClient(model, using: client.tool, proof: client.proof)
+                    } else {
+                        restoredShell = try await WorkspaceRestoreDirectory.verifyProcess(model, path: directory.path)
+                        tty = nil
+                    }
+                    try restore.writer.sync { try $0.confirm(binding: binding, request: request) }
+                    guard restoreBinding == binding, pendingWorkspaceLaunch?.restoration === record,
+                          !owner.restoreClosed, owner.surfaceTree.contains(self) else { return }
+                    restoreUnconfirmed = false
+                    workspaceCheckError = nil
+                    restoreDirectory = change?.current ?? directory
+                    persistentTTY = tty
+                    if restoredShell != nil { observeShellSubmissions(model) }
+                    installSurface(model)
+                    pendingWorkspaceLaunch = nil
+                    restore.changed(immediate: change != nil)
+                    attachPendingSurface(owner)
+                } catch {
+                    restoreAttempted = true
+                    if error as? WorkspaceRestoreError == .uncertain { restoreUnconfirmed = true }
+                    failedRestoreCheck(error)
+                }
+            }
         }
 
         required init?(coder: NSCoder) {
@@ -662,6 +962,7 @@ extension Ghostty {
         }
 
         deinit {
+            restoreDirectoryTask?.cancel()
             if workspaceAgent != nil || pendingWorkspaceLaunch?.workspaceResumeID != nil {
                 // Undo expiry can be the only signal that a detached PTY was released.
                 DispatchQueue.main.async { WorkspaceConversationRegistry.shared.changed() }
@@ -891,6 +1192,7 @@ extension Ghostty {
 
             set {
                 defer {
+                    WorkspaceRestore.shared?.changed()
                     if let workspacePersistent {
                         WorkspacePersistentStore.shared.updateMetadata(for: workspacePersistent, in: workspaceSession.projectID) {
                             $0.title = titleOverride
@@ -1133,7 +1435,12 @@ extension Ghostty {
 
         override func becomeFirstResponder() -> Bool {
             let result = super.becomeFirstResponder()
-            if result { focusDidChange(true) }
+            if result {
+                focusDidChange(true)
+                if pendingWorkspaceLaunch?.restoration != nil {
+                    DispatchQueue.main.async { WorkspaceRestore.shared?.activateSelection() }
+                }
+            }
             return result
         }
 

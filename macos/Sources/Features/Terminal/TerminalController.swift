@@ -49,6 +49,30 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     private var surfaceAppearanceCancellables: Set<AnyCancellable> = []
 
     let sidebar = TerminalSidebarModel()
+    var restoreTabID = UUID()
+    var restoreGroupID = UUID() {
+        didSet {
+            if oldValue != restoreGroupID, isWindowLoaded { window?.invalidateRestorableState() }
+        }
+    }
+    var restoreClosed = false
+    private var usesWorkspaceArchive: Bool {
+        WorkspaceRestore.enabled && (sidebar.mode == .workspace || WorkspaceRestore.shared?.manages(restoreGroupID) == true)
+    }
+    // NSWindow.windowController is weak. Until the hosting view takes
+    // ownership, keep the controller alive for sidebar navigation and saves.
+    private final class DeferredTab: NSView {
+        var owner: TerminalController?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            owner?.mountRestoredContent()
+        }
+    }
+    var backgroundPresentation: (browsing: Bool, target: UUID?, fullscreen: FullscreenMode?)?
+    private var retainedWindowControls = false
+    private(set) var deferredContent: Bool
     private let startsAsNewTab: Bool
 
     // Until the first responder is confirmed, closing this tab returns the
@@ -58,8 +82,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     init(_ ghostty: Ghostty.App,
          withBaseConfig base: Ghostty.SurfaceConfiguration? = nil,
          withSurfaceTree tree: SplitTree<Ghostty.SurfaceView>? = nil,
-         parent: NSWindow? = nil
+         parent: NSWindow? = nil,
+         deferRestoredContent: Bool = false
     ) {
+        deferredContent = deferRestoredContent
         // Setup our initial derived config based on the current app config
         self.derivedConfig = DerivedConfig(ghostty.config)
 
@@ -163,10 +189,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         syncRestoration()
+        WorkspaceRestore.shared?.changed(immediate: from.map(\.id) != to.map(\.id))
         // Whenever our surface tree changes in any way (new split, close split, etc.)
         // we want to invalidate our state.
         invalidateRestorableState()
-        sidebar.workspaceTreeDidChange()
+        if !deferredContent || !from.isEmpty { sidebar.workspaceTreeDidChange() }
 
         // A detached Agent or pending resume can still be retained by undo.
         if trackedSurfaces(from) != trackedSurfaces(to) {
@@ -247,7 +274,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     static func newWindow(
         _ ghostty: Ghostty.App,
         withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil,
-        withParent explicitParent: NSWindow? = nil
+        withParent explicitParent: NSWindow? = nil,
+        activate: Bool = true
     ) -> TerminalController {
         let c = TerminalController.init(ghostty, withBaseConfig: baseConfig)
 
@@ -256,6 +284,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let parent: NSWindow? = explicitParent ?? preferredParent?.window
         if let parentController = parent?.windowController as? TerminalController {
             c.isBackgroundOpaque = parentController.isBackgroundOpaque
+        }
+
+        // Entering fullscreen may switch spaces even without NSApp.activate.
+        if !activate {
+            c.showInBackground()
+            return c
         }
 
         if let parent, parent.styleMask.contains(.fullScreen) {
@@ -418,7 +452,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         _ ghostty: Ghostty.App,
         from parent: NSWindow? = nil,
         withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil,
-        projectID: UUID? = nil
+        projectID: UUID? = nil,
+        activate: Bool = true
     ) -> TerminalController? {
         var config = baseConfig ?? Ghostty.SurfaceConfiguration()
         config.workspaceSession.projectID = projectID
@@ -427,13 +462,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // then we just create a new window.
         guard let parent,
               let parentController = parent.windowController as? TerminalController else {
-            return newWindow(ghostty, withBaseConfig: config, withParent: parent)
+            return newWindow(ghostty, withBaseConfig: config, withParent: parent, activate: activate)
         }
 
         // If our parent is in non-native fullscreen, then new tabs do not work.
         // See: https://github.com/mitchellh/ghostty/issues/392
         if let fullscreenStyle = parentController.fullscreenStyle,
            fullscreenStyle.isFullscreen && !fullscreenStyle.supportsTabs {
+            guard activate else { return nil }
             LocalizedAlert(
                 message: localized("Cannot Create New Tab"),
                 detail: localized("New tabs are unsupported while in non-native fullscreen. Exit fullscreen and try again.")
@@ -448,7 +484,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors
         // so we have to bring it back out.
-        if parent.isMiniaturized { parent.deminiaturize(self) }
+        if activate && parent.isMiniaturized { parent.deminiaturize(self) }
 
         // If our parent tab group already has this window, macOS added it and
         // we need to remove it so we can set the correct order in the next line.
@@ -464,6 +500,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // If we don't allow tabs then we create a new window instead.
         if window.tabbingMode != .disallowed {
+            let selected = parent.tabGroup?.selectedWindow ?? parent
             let tabCreated: Bool
             // Add the window to the tab group and show it.
             switch ghostty.config.windowNewTabPosition {
@@ -480,13 +517,23 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             default:
                 tabCreated = parent.addTabbedWindowSafely(window, ordered: .above)
             }
-            if tabCreated {
+            if tabCreated && (activate || parent.tabGroup?.windows.contains(window) == true) {
                 // We set the selectedWindow early here because we want the next window
                 // to become first responder as quickly as possible. Usually this is
                 // set while `-[NSWindowController showWindow:]` is called, but we're
                 // dispatching it to resolve other issues.
-                parent.tabGroup?.selectedWindow = window
+                parent.tabGroup?.selectedWindow = activate ? window : selected
+                if !activate {
+                    parentController.relabelTabs()
+                    WorkspaceRestore.shared?.changed(immediate: true)
+                    return controller
+                }
             }
+        }
+
+        if !activate {
+            controller.showInBackground()
+            return controller
         }
 
         // showWindow makes regular windows key and ordered front. AppKit can
@@ -586,9 +633,18 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     /// Preserve ordinary shells in mixed layouts. A command-only window would
     /// restore as unrelated empty shells because commands are never archived.
-    private func syncRestoration() {
+    func syncRestoration() {
         guard isWindowLoaded, let window else { return }
-        window.isRestorable = derivedConfig.saveWindowState && surfaceTree.contains { !$0.hasCustomCommand }
+        if deferredContent && backgroundPresentation == nil {
+            // Reading tabGroup before insertion creates a separate AppKit
+            // group (and forces layout) for each background window.
+            window.isRestorable = false
+        } else if backgroundPresentation != nil || usesWorkspaceArchive {
+            window.isRestorable = derivedConfig.saveWindowState && !surfaceTree.isEmpty &&
+                (window.tabGroup?.selectedWindow ?? window) === window
+        } else {
+            window.isRestorable = derivedConfig.saveWindowState && surfaceTree.contains { !$0.hasCustomCommand }
+        }
     }
 
     /// Refresh every sidebar, but update shortcuts just once per native group.
@@ -658,7 +714,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     private func syncAppearance(_ surfaceConfig: Ghostty.SurfaceView.DerivedConfig) {
         // Let our window handle its own appearance
-        guard let window = window as? TerminalWindow else { return }
+        guard !deferredContent, let window = window as? TerminalWindow else { return }
 
         // Sync our zoom state for splits
         window.surfaceIsZoomed = surfaceTree.isZoomed
@@ -1131,6 +1187,22 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     // MARK: - NSWindowController
 
+    override func loadWindow() {
+        guard deferredContent, ghostty.config.windowDecorations else {
+            super.loadWindow()
+            return
+        }
+        let style = ghostty.config.macosTitlebarStyle
+        guard style == .native || style == .transparent else {
+            super.loadWindow()
+            return
+        }
+        let tab = TerminalWindow.makeDeferredTab(transparent: style == .transparent)
+        tab.delegate = self
+        window = tab
+        tab.configureTerminalWindow()
+    }
+
     override func windowWillLoad() {
         // We do NOT want to cascade because we handle this manually from the manager.
         shouldCascadeWindows = false
@@ -1159,30 +1231,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
 
         if let terminalWindow = window as? TerminalWindow {
-            sidebar.attach(to: terminalWindow, config: config, joiningTabGroup: startsAsNewTab)
-            if sidebar.isAvailable {
+            sidebar.attach(to: terminalWindow, config: config, joiningTabGroup: startsAsNewTab || deferredContent)
+            if sidebar.isAvailable && !deferredContent {
                 terminalWindow.installWorkspaceContext(sidebar)
             }
         }
 
-        // Keep the split tree in a stable sibling when the sidebar is toggled.
-        let container = TerminalViewContainer {
-            WorkspaceServicesPresenter(model: sidebar, terminal: TerminalView(ghostty: ghostty, viewModel: self, delegate: self))
-            .modifier(TimelinePresenter(model: sidebar))
-            .modifier(TerminalWindowBackground(ghostty: ghostty, sidebar: sidebar))
-            .modifier(WorkspaceOverviewBackdrop(model: sidebar))
-            .modifier(WorkspaceToolPresenter(model: sidebar))
-            .modifier(WorkspaceSessionSwitcherPresenter(model: sidebar))
+        if deferredContent {
+            installDeferredContent(in: window)
+        } else {
+            installTerminalContent(in: window)
         }
-
-        // Set the initial content size on the container so that
-        // intrinsicContentSize returns the correct value immediately,
-        // without waiting for @FocusedValue to propagate through the
-        // SwiftUI focus chain.
-        container.sidebar = sidebar
-        container.initialContentSize = focusedSurface?.initialSize
-
-        window.contentView = container
 
         // If we have a default size, we want to apply it.
         if let defaultSize {
@@ -1231,10 +1290,129 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         syncAppearance(.init(config))
     }
 
+    private func installDeferredContent(in window: NSWindow) {
+        let placeholder = DeferredTab(frame: window.contentView?.frame ?? .zero)
+        placeholder.owner = self
+        window.contentView = placeholder
+    }
+
+    func evictUnstartedRestoredContent() {
+        guard !deferredContent, !restoreClosed, sidebar.mode == .workspace, sidebar.canvas == nil,
+              let window, !window.isKeyWindow, window.contentView is TerminalViewContainer,
+              !surfaceTree.isEmpty, surfaceTree.allSatisfy({ $0.surface == nil && !$0.isCheckingWorkspace }),
+              let selected = window.tabGroup?.selectedWindow, selected !== window
+        else { return }
+
+        sidebar.discardCachedRows()
+        closeGitPreview(restoreFocus: false)
+        retainedWindowControls = true
+        deferredContent = true
+        installDeferredContent(in: window)
+        syncRestoration()
+    }
+
+    override func windowDidChangeOcclusionState(_ notification: Notification) {
+        super.windowDidChangeOcclusionState(notification)
+        mountVisibleBackgroundContent()
+    }
+
+    func mountVisibleBackgroundContent() {
+        guard backgroundPresentation != nil else { return }
+        // Ordering a group can temporarily expose other windows. Check again
+        // after AppKit has placed the front window, including on other screens.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            self.mountBackgroundContent(ifExposed: window.occlusionState)
+        }
+    }
+
+    func mountBackgroundContent(ifExposed visibility: NSWindow.OcclusionState) {
+        guard backgroundPresentation != nil, let window, visibility.contains(.visible),
+              window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
+        mountRestoredContent()
+    }
+
+    // AppKit needs every native tab in order immediately. Only a selected
+    // tab needs a hosting view, sidebar and split renderers.
+    func mountRestoredContent() {
+        // AppKit selects each remaining tab in turn during teardown.
+        guard deferredContent, !restoreClosed, WorkspaceRestore.shared?.frozen != true, let window else { return }
+        let presentation = backgroundPresentation
+        let originalFrame = window.frame
+        backgroundPresentation = nil
+        deferredContent = false
+        (window as? TerminalWindow)?.installWindowButtons()
+        syncRestoration()
+        if !retainedWindowControls, let terminalWindow = window as? TerminalWindow {
+            terminalWindow.installTitlebarAccessories()
+            if sidebar.isAvailable {
+                sidebar.installControls(in: terminalWindow)
+                terminalWindow.installWorkspaceContext(sidebar)
+            }
+        }
+        if presentation != nil {
+            if window.frame != originalFrame { window.setFrame(originalFrame, display: false) }
+            sidebar.showWindowTabs()
+        }
+        window.initialFirstResponder = focusedSurface
+        installTerminalContent(in: window)
+        if presentation?.browsing == true {
+            sidebar.openCanvas()
+            if let target = presentation?.target { sidebar.canvas?.selection = [target] }
+        } else if let focus = focusedSurface, focus.window === window, window.isKeyWindow,
+                  !workspaceFocus.isSelecting, sidebar.canvas == nil {
+            if window.firstResponder === window { window.makeFirstResponder(focus) }
+            if window.firstResponder === focus { WorkspaceRestore.shared?.activateSelection() }
+        } else if presentation != nil, let focus = focusedSurface {
+            TerminalWindowRestoration.restoreFocus(to: focus, inWindow: window)
+        }
+        syncAppearance(focusedSurface?.derivedConfig ?? .init(ghostty.config))
+        if let mode = presentation?.fullscreen, mode != .native {
+            DispatchQueue.main.async { [weak self] in self?.toggleFullscreen(mode: mode) }
+        }
+    }
+
+    private func installTerminalContent(in window: NSWindow) {
+        // Keep the split tree in a stable sibling when the sidebar is toggled.
+        let container = TerminalViewContainer {
+            WorkspaceServicesPresenter(model: sidebar, terminal: TerminalView(ghostty: ghostty, viewModel: self, delegate: self))
+            .modifier(TimelinePresenter(model: sidebar))
+            .modifier(TerminalWindowBackground(ghostty: ghostty, sidebar: sidebar))
+            .modifier(WorkspaceOverviewBackdrop(model: sidebar))
+            .modifier(WorkspaceToolPresenter(model: sidebar))
+            .modifier(WorkspaceSessionSwitcherPresenter(model: sidebar))
+        }
+
+        // Set the initial content size on the container so that
+        // intrinsicContentSize returns the correct value immediately,
+        // without waiting for @FocusedValue to propagate through the
+        // SwiftUI focus chain.
+        container.sidebar = sidebar
+        container.initialContentSize = focusedSurface?.initialSize
+
+        window.contentView = container
+    }
+
     /// Setup correct window frame before showing the window
     override func showWindow(_ sender: Any?) {
         guard let terminalWindow = window as? TerminalWindow else { return }
+        positionWindow(terminalWindow)
+        super.showWindow(sender)
+        syncAppearance()
+    }
 
+    private func showInBackground() {
+        guard let window = window as? TerminalWindow else { return }
+        positionWindow(window)
+        window.orderFront(nil)
+        syncAppearance()
+        if sidebar.isAvailable, sidebar.mode == .workspace { sidebar.refresh() }
+        let fixed = derivedConfig.windowPositionX != nil && derivedConfig.windowPositionY != nil
+        Self.applyCascade(to: window, hasFixedPos: fixed)
+        WorkspaceRestore.shared?.changed(immediate: true)
+    }
+
+    private func positionWindow(_ terminalWindow: TerminalWindow) {
         // Set the initial window position. This must happen after the window
         // is fully set up (content view, toolbar, default size) so that
         // decorations added by subclass awakeFromNib (e.g. toolbar for tabs
@@ -1255,17 +1433,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // This doesn't work in `windowDidLoad` somehow
             terminalWindow.center()
         }
-
-        super.showWindow(sender)
-
-        syncAppearance()
     }
 
     // Shows the "+" button in the tab bar, responds to that click.
     override func newWindowForTab(_ sender: Any?) {
-        // Trigger the ghostty core event logic for a new tab.
-        guard let surface = self.focusedSurface?.surface else { return }
-        ghostty.newTab(surface: surface)
+        newTab(sender)
     }
 
     // MARK: NSWindowDelegate
@@ -1294,6 +1466,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     override func windowWillClose(_ notification: Notification) {
+        restoreClosed = true
+        (window?.contentView as? DeferredTab)?.owner = nil
+        WorkspaceRestore.shared?.changed(immediate: true)
         sidebar.timeline?.close(restore: false)
         sidebar.closeCanvas(restoreFocus: false)
         if sidebar.mode == .workspace { WorkspaceServices.shared.detach(sidebar) }
@@ -1338,7 +1513,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     override func windowDidBecomeKey(_ notification: Notification) {
+        mountRestoredContent()
         super.windowDidBecomeKey(notification)
+        if let restore = WorkspaceRestore.shared {
+            restoreClosed = false
+            restore.changed(immediate: true)
+            if let focus = focusedSurface, window?.firstResponder === focus {
+                restore.activateSelection()
+            } else {
+                DispatchQueue.main.async { restore.activateSelection() }
+            }
+        }
         WorkspacePendingCenter.shared.becameKey(self)
         sidebar.recordWorkspaceFocus(window?.firstResponder as? Ghostty.SurfaceView ?? focusedSurface)
         self.relabelTabs()
@@ -1349,6 +1534,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowDidMove(_ notification: Notification) {
         super.windowDidMove(notification)
+        guard !deferredContent else { return }
+        WorkspaceRestore.shared?.changed()
         self.fixTabBar()
 
         // Whenever we move save our last position for the next start.
@@ -1357,6 +1544,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
     override func windowDidResize(_ notification: Notification) {
         super.windowDidResize(notification)
+        guard !deferredContent else { return }
+        WorkspaceRestore.shared?.changed()
 
         // Whenever we resize save our last position and size for the next start.
         LastWindowPosition.shared.save(window)
@@ -1371,7 +1560,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     }
 
     func windowDidBecomeMain(_ notification: Notification) {
-        sidebar.refresh()
+        mountRestoredContent()
+        // Key windows already refresh as part of relabelTabs.
+        if window?.isKeyWindow != true { sidebar.refresh() }
 
         // Whenever we get focused, use that as our last window position for
         // restart. This differs from Terminal.app but matches iTerm2 behavior
@@ -1385,6 +1576,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // Called when the window will be encoded. We handle the data encoding here in the
     // window controller.
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
+        if usesWorkspaceArchive {
+            guard (window.tabGroup?.selectedWindow ?? window) === window else { return }
+            state.encode(restoreGroupID.uuidString as NSString, forKey: WorkspaceRestore.referenceKey)
+            state.encode(restoreTabID.uuidString as NSString, forKey: "workspaceTab")
+            state.encode(1, forKey: "workspaceFormat")
+            state.encode(TerminalSidebarMode.workspace.rawValue as NSString, forKey: "workspaceMode")
+            state.encode(WorkspaceRestore.shared?.writer.committedGeneration ?? 0, forKey: "workspaceGeneration")
+            return
+        }
         let data = TerminalRestorableState(from: self)
         data.encode(with: state)
     }
@@ -1392,13 +1592,19 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // MARK: First Responder
 
     @IBAction func newWindow(_ sender: Any?) {
-        guard let surface = focusedSurface?.surface else { return }
-        ghostty.newWindow(surface: surface)
+        if let surface = focusedSurface?.surface {
+            ghostty.newWindow(surface: surface)
+        } else if focusedSurface?.pendingWorkspaceLaunch?.restoration != nil {
+            _ = Self.newWindow(ghostty, withParent: window)
+        }
     }
 
     @IBAction func newTab(_ sender: Any?) {
-        guard let surface = focusedSurface?.surface else { return }
-        ghostty.newTab(surface: surface)
+        if let surface = focusedSurface?.surface {
+            ghostty.newTab(surface: surface)
+        } else if focusedSurface?.pendingWorkspaceLaunch?.restoration != nil {
+            _ = Self.newTab(ghostty, from: window)
+        }
     }
 
     @IBAction func closeTab(_ sender: Any?) {
@@ -1601,6 +1807,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // MARK: - TerminalViewDelegate
 
     override func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
+        if let restore = WorkspaceRestore.shared {
+            restore.changed()
+            DispatchQueue.main.async { restore.activateSelection() }
+        }
         let selectionChanged = focusedSurface !== to
         bindFocusedSurface(to)
         sidebar.recordWorkspaceFocus(to, selectionChanged: selectionChanged)

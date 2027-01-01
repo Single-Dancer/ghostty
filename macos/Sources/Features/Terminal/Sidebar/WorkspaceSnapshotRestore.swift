@@ -18,6 +18,14 @@ extension WorkspaceSnapshot.Pane {
         config.initialInput = ""
         config.workspaceSession = session
         config.workspaceTitle = title
+        if let deferred {
+            guard !resuming, (agent == nil) != (persistent == nil),
+                  deferred.directory.map({ $0.path == WorkspaceRestoreDirectory.physicalPath(directory.path) }) ?? true
+            else { throw WorkspaceSnapshotError.invalid }
+            config.inheritWorkspaceCheckout(checkout)
+            config.restoration = WorkspacePaneRecord(copying: self, reference: deferred)
+            return config
+        }
         if let persistent {
             guard agent == nil, !resuming else { throw WorkspaceSnapshotError.invalid }
             config.workspacePersistent = persistent
@@ -89,7 +97,7 @@ extension WorkspaceSnapshot {
         var results = [UUID: Ghostty.SurfaceConfiguration]()
         for (index, tab) in tabs.enumerated() {
             for (split, pane) in tab.root.panes.enumerated() {
-                try pane.persistent?.requireNoLocalClient()
+                if pane.deferred == nil { try pane.persistent?.requireNoLocalClient() }
                 var config = try pane.configuration(resuming: ids.contains(pane.id), in: projects)
                 if let tool = config.workspaceAgent, let id = config.workspaceResumeID,
                    !seen.insert("\(tool.rawValue)/\(id)").inserted { throw WorkspaceLaunchError.conversationInUse }
@@ -111,8 +119,10 @@ extension WorkspaceSnapshot {
         from model: TerminalSidebarModel, resuming ids: Set<UUID>, confirmed: Confirmation?
     ) async throws -> Confirmation? {
         try validate()
-        for session in panes.compactMap(\.persistent) {
-            _ = try await session.connection(using: WorkspacePersistentTool())
+        for pane in panes where pane.deferred == nil {
+            if let session = pane.persistent {
+                _ = try await session.connection(using: WorkspacePersistentTool())
+            }
         }
         let actual = try await Self.inspect(panes)
         try Task.checkCancellation()
@@ -143,7 +153,7 @@ extension WorkspaceSnapshot {
             let root = try tab.root.materialize { pane in
                 guard let config = configs[pane.id] else { throw WorkspaceSnapshotError.invalid }
                 // Always allocate a fresh native ID, including on repeat restores.
-                let surface = Ghostty.SurfaceView(app, baseConfig: config)
+                let surface = Ghostty.SurfaceView(app, baseConfig: config, uuid: config.restoration?.id)
                 surface.workspaceSession = pane.session
                 restoredIDs[pane.id] = surface.id
                 if pane.id == tab.focused { focus = surface }
