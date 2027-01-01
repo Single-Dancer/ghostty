@@ -5,13 +5,14 @@ import Foundation
 struct WorkspaceCanvasGroup {
     let members: [UUID]
     var note: UUID?
+    var task: WorkspaceTaskGroup?
     var ids: [UUID] { members + (note.map { [$0] } ?? []) }
 }
 
 extension WorkspaceCanvasLayout {
     private static let cardSize = CGSize(width: 460, height: 274)
     private static let noteSize = CGSize(width: 340, height: 232)
-    private static let gap: CGFloat = 28
+    static let gap: CGFloat = 28
 
     /// Only new boards are packed. Valid saved rectangles are fixed obstacles,
     /// including those from old grid snapshots and manually positioned notes.
@@ -19,6 +20,9 @@ extension WorkspaceCanvasLayout {
         let live = Set(ids)
         frames = frames.filter { live.contains($0.key) && Self.valid($0.value) }
         resized.formIntersection(frames.keys)
+        if let outlinedGroups {
+            setOutlines(outlinedGroups.intersection(groups.compactMap { $0.task?.id }))
+        }
         guard frames.count < live.count else { return }
 
         let fresh = frames.isEmpty
@@ -35,7 +39,12 @@ extension WorkspaceCanvasLayout {
                 anchor = id
             }
         }
-        if fresh { arrange(ids, groups: groups, width: width) }
+        if fresh {
+            let limit: RowLimit = groups.isEmpty
+                ? .columns(Int(ceil(sqrt(Double(ids.count)))))
+                : .width(Self.previewWrap(width: width))
+            placeRows(batches.map(\.ids), limit: limit)
+        }
     }
 
     mutating func insert(_ id: UUID, beside anchor: UUID?, size: CGSize? = nil) {
@@ -61,38 +70,41 @@ extension WorkspaceCanvasLayout {
         }
     }
 
-    /// An empty grouping requests the original square grid for this operation only.
-    mutating func arrange(_ ids: [UUID], groups: [WorkspaceCanvasGroup] = [], width: CGFloat = 0) {
-        let targets = Set(ids)
-        let fixed = frames.compactMap { targets.contains($0.key) ? nil : $0.value }
-        let batches = groups.isEmpty ? [ids] : groups.map { $0.ids.filter(targets.contains) }
-        let columns = max(1, Int(ceil(sqrt(Double(ids.count)))))
-        // Keep ordinary terminals above the preview threshold when fitting horizontally.
-        let wrap = max(Self.cardSize.width, (width - 48) * Self.cardSize.width / 232)
-        var origin: CGPoint?
-        var next = CGPoint.zero
+    /// Keep ordinary terminals above the preview threshold when fitting horizontally.
+    static func previewWrap(width: CGFloat) -> CGFloat {
+        max(cardSize.width, (width - 48) * cardSize.width / 232)
+    }
+
+    enum RowLimit {
+        case columns(Int)
+        case width(CGFloat)
+
+        func wraps(index: Int, nextEdge: CGFloat) -> Bool {
+            switch self {
+            case .columns(let count): return index.isMultiple(of: count)
+            case .width(let width): return nextEdge > width
+            }
+        }
+    }
+
+    /// Keep row-major order even when later cards would fit holes in previous rows.
+    mutating func placeRows(
+        _ batches: [[UUID]], limit: RowLimit, at origin: CGPoint = .zero, avoiding fixed: [CGRect] = []
+    ) {
+        var next = origin
         var rowHeight: CGFloat = 0
-        for batch in batches where !batch.isEmpty {
+        for batch in batches {
             for (index, id) in batch.enumerated() {
-                guard let frame = frames[id] else { continue }
-                guard let start = origin else {
-                    let point = fixed.isEmpty ? .zero : frame.origin
-                    let first = Self.freeSlot(at: point, size: frame.size, obstacles: fixed)
-                    frames[id] = first
-                    origin = first.origin
-                    next = CGPoint(x: first.maxX + Self.gap, y: first.minY)
-                    rowHeight = first.height
-                    continue
-                }
-                var slot = Self.freeSlot(at: next, size: frame.size, obstacles: fixed)
-                if index == 0 || (groups.isEmpty ? index.isMultiple(of: columns) : slot.maxX > start.x + wrap) {
-                    next = CGPoint(x: start.x, y: next.y + rowHeight + Self.gap)
+                guard var frame = frames[id] else { continue }
+                if rowHeight > 0 && (index == 0 || limit.wraps(index: index, nextEdge: next.x + frame.width - origin.x)) {
+                    next = CGPoint(x: origin.x, y: next.y + rowHeight + Self.gap)
                     rowHeight = 0
-                    slot = Self.freeSlot(at: next, size: frame.size, obstacles: fixed)
                 }
-                frames[id] = slot
-                next.x = slot.maxX + Self.gap
-                rowHeight = max(rowHeight, slot.height)
+                frame.origin = next
+                frame.origin.x = Self.clearedRight(frame, avoiding: fixed)
+                frames[id] = frame
+                next.x = frame.maxX + Self.gap
+                rowHeight = max(rowHeight, frame.height)
             }
         }
     }

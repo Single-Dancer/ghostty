@@ -69,10 +69,7 @@ final class WorkspaceCanvas: ObservableObject {
     var sessions: [Ghostty.SurfaceView] { sections.flatMap(\.sessions) }
 
     var groups: [WorkspaceTaskGroup] {
-        sections.flatMap { section in
-            let ids = Set(section.sessions.compactMap { $0.workspaceSession.groupID })
-            return (section.project?.groups ?? []).filter { ids.contains($0.id) }
-        }
+        sections.flatMap(\.canvasGroups).compactMap(\.task)
     }
 
     var ids: [UUID] { sessions.map(\.id) + groups.filter { $0.note != nil }.map(\.id) }
@@ -96,7 +93,7 @@ final class WorkspaceCanvas: ObservableObject {
         selection.formIntersection(ids)
         if let editing, !ids.contains(editing) { self.editing = nil }
         if needsFit, size.width > 0, size.height > 0, !ids.isEmpty {
-            layout.fit(in: size)
+            layout.fit(in: size, groups: batches)
             needsFit = false
         }
         // A sibling or note can disappear during IME composition. Preserve
@@ -121,11 +118,12 @@ final class WorkspaceCanvas: ObservableObject {
         }
         endInline()
         var fitted = layout
-        fitted.fit(in: size)
+        let groups = layout.outlinedGroups == nil ? [] : sections.flatMap(\.canvasGroups)
+        fitted.fit(in: size, groups: groups)
         size = next
         // Keep manual views anchored. A fitted view should stay fitted.
         if fitted == layout {
-            layout.fit(in: next)
+            layout.fit(in: next, groups: groups)
             save()
         }
     }
@@ -148,9 +146,19 @@ final class WorkspaceCanvas: ObservableObject {
     }
 
     func arrange(grid: Bool = false) {
-        let targets = selection.count > 1 ? ids.filter(selection.contains) : ids
-        layout.arrange(targets, groups: grid ? [] : sections.flatMap(\.canvasGroups), width: size.width)
-        layout.fit(in: size)
+        var result: WorkspaceCanvasLayout
+        let groups = sections.flatMap(\.canvasGroups)
+        if grid {
+            let targets = selection.count > 1 ? ids.filter(selection.contains) : ids
+            guard let grid = layout.arrangedInGrid(targets, groups: groups, in: size) else { return }
+            result = grid
+        } else {
+            let targets = selection.count > 1 ? selection : Set(groups.flatMap(\.ids))
+            guard let packed = layout.packed(targets, groups: groups, in: size) else { return }
+            result = packed
+        }
+        result.fit(in: size, groups: groups)
+        layout = result
         save()
     }
 

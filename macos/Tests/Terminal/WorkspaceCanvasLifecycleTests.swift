@@ -310,3 +310,54 @@ struct WorkspaceCanvasLifecycleTests {
         #expect(Set(rows.map(\.id)) == canvas.selection)
     }
 }
+
+extension WorkspaceCanvasLifecycleTests {
+    @Test func explicitGroupArrangementPublishesOnlyTheFittedLayoutAndRestoresIt() throws {
+        let tab = try makeTab()
+        defer { tab.window?.close() }
+        let first = try #require(tab.surfaceTree.first)
+        let second = try paused(in: tab.ghostty)
+        let last = try paused(in: tab.ghostty)
+        tab.surfaceTree = try tab.surfaceTree.inserting(view: second, at: first, direction: .right)
+            .inserting(view: last, at: second, direction: .right)
+        let canvas = try open(tab)
+        canvas.resizeViewport(.init(width: 760, height: 480))
+        canvas.layout.frames[first.id]?.size.height = 576
+        canvas.layout.resized = [first.id]
+        canvas.applySize(first.id)
+        let manualSize = first.canvasContentSize
+        canvas.selection = [last.id]
+        var updates = [WorkspaceCanvasLayout]()
+        let subscription = canvas.viewport.$layout.dropFirst().sink { updates.append($0) }
+        defer { subscription.cancel() }
+        canvas.arrange()
+        let result = canvas.layout
+        #expect(updates == [result])
+        #expect(result.frames[last.id]?.origin == CGPoint(x: 488, y: 302))
+        #expect(tab.sidebar.savedCanvas == result)
+        #expect(first.canvasContentSize == manualSize)
+        canvas.selection = []
+        canvas.arrange()
+        #expect(canvas.layout == result)
+        canvas.resizeViewport(.init(width: 390, height: 844))
+        #expect(canvas.layout.frames == result.frames)
+        canvas.arrange()
+        let portrait = canvas.layout
+        #expect(portrait.frames[second.id]?.origin == CGPoint(x: 0, y: 604))
+        tab.sidebar.closeCanvas()
+        let reopened = try open(tab)
+        #expect(reopened.layout == portrait)
+        #expect(first.canvasContentSize == manualSize)
+        // The reopened 960 × 600 viewport fits three columns at a larger scale than two.
+        reopened.arrange(grid: true)
+        let grid = reopened.layout
+        #expect(grid.frames[last.id]?.origin == CGPoint(x: 976, y: 0))
+        #expect(abs(grid.scale - 912.0 / 1436) < 0.000001)
+        reopened.resizeViewport(.init(width: 390, height: 844))
+        #expect(reopened.layout.frames == grid.frames)
+        reopened.arrange(grid: true)
+        #expect(reopened.layout.frames[last.id]?.origin == CGPoint(x: 0, y: 906))
+        #expect(tab.sidebar.savedCanvas == reopened.layout)
+        #expect(first.canvasContentSize == manualSize)
+    }
+}

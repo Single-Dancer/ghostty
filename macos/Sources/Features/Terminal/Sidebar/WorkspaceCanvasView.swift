@@ -11,10 +11,17 @@ struct WorkspaceCanvasView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            let groups = canvas.groups.filter { $0.note != nil }
+            let batches = canvas.sections.flatMap(\.canvasGroups)
+            let groups = batches.compactMap(\.task).filter { $0.note != nil }
             Board(viewport: canvas.viewport) { size, layout in
                 ZStack(alignment: .topLeading) {
                     grid(size, layout: layout)
+                    if !hidden {
+                        ForEach(layout.regions(for: batches, in: size)) { region in
+                            WorkspaceCanvasGroupBackdrop(region: region)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     Tiles(canvas: canvas, sessions: sessions, groups: groups, hidden: hidden,
                           size: size, layout: layout.visibleTiles(in: size))
                         .offset(x: -layout.center.x * layout.scale, y: -layout.center.y * layout.scale)
@@ -238,7 +245,8 @@ struct WorkspaceCanvasView: View {
                 tool("plus", localized("Zoom In")) { zoom(1.25) }
             } else { Spacer(minLength: 2) }
             tool("arrow.up.left.and.arrow.down.right", localized("Fit All")) {
-                canvas.layout.fit(in: canvas.size)
+                let groups = canvas.sections.flatMap(\.canvasGroups)
+                canvas.layout.fit(in: canvas.size, groups: groups)
                 canvas.save()
             }
             Menu {

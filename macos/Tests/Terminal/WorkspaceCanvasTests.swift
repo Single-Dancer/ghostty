@@ -70,7 +70,7 @@ struct WorkspaceCanvasTests {
         #expect(layout.frames[ids[2]] == frames[ids[2]])
         let inserted = try #require(layout.frames[incoming])
         #expect(!layout.frames.filter { $0.key != incoming }.values.contains(where: inserted.intersects))
-        layout.arrange([ids[0], incoming])
+        layout = try #require(layout.arrangedInGrid([ids[0], incoming], in: .init(width: 960, height: 600)))
         #expect(layout.frames[ids[3]] == frames[ids[3]])
     }
 

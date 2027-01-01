@@ -8,7 +8,7 @@ extension WorkspaceSection {
         var result = [WorkspaceCanvasGroup]()
         for group in project?.groups ?? [] {
             guard let entries = grouped[group.id], !entries.isEmpty else { continue }
-            result.append(.init(members: entries.map(\.id), note: group.note == nil ? nil : group.id))
+            result.append(.init(members: entries.map(\.id), note: group.note == nil ? nil : group.id, task: group))
         }
         if let ungrouped = grouped[nil] {
             result.append(.init(members: ungrouped.map(\.id)))
